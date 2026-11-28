@@ -220,7 +220,9 @@ test('审查总开关关闭时直接入库；补审任务：不合格帖隐藏�
   } finally { await b.close(); }
 });
 
-test('补审时 AI 不可用：计入 skipped，保持未审', async () => {
+test('补审时 AI 不可用：任务暂停、不断点，保持未审；恢复后从断点继续', async () => {
+  // Bug 5（2.1.4）：AI 不可用时补审任务改为暂停（不是把剩下全记 skipped），没审成的不计入 done，
+  // 下次从断点继续，而不是永远跳过。
   const b = await boot();
   try {
     await b.call('POST', '/api/admin/ai-moderation/import', {enabled: false}, b.adm);
@@ -230,10 +232,17 @@ test('补审时 AI 不可用：计入 skipped，保持未审', async () => {
     b.ai.down = true;
     await b.call('POST', '/api/admin/ai-moderation/import/backfill', {scope: 'all'}, b.adm);
     const job = await b.srv.aiReview.waitJob();
-    assert.equal(job.status, 'done');
-    assert.equal(job.skipped, 2);
+    assert.equal(job.status, 'paused');
+    assert.equal(job.skipped, 0);
+    assert.equal(job.done, 0);
     assert.ok(job.error);
     assert.equal(count(b.db, 'SELECT COUNT(*) n FROM posts WHERE source IS NOT NULL AND ai_review IS NULL AND deleted_at IS NULL'), 2);
+    b.ai.down = false;
+    await b.call('POST', '/api/admin/ai-moderation/import/backfill/resume', {}, b.adm);
+    const job2 = await b.srv.aiReview.waitJob();
+    assert.equal(job2.status, 'done');
+    assert.equal(job2.done, 2);
+    assert.equal(count(b.db, 'SELECT COUNT(*) n FROM posts WHERE source IS NOT NULL AND ai_review IS NULL AND deleted_at IS NULL'), 0);
   } finally { await b.close(); }
 });
 

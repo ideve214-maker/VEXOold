@@ -8,6 +8,18 @@ import {normalizePostCategory, POST_CATEGORIES} from './post-category.mjs';
 
 const nid = () => 'po_' + randomBytes(12).toString('base64url');
 const len = s => [...String(s)].length;
+// 2.0.3 之前的转帖只是一条文字帖：「🔁 转帖 @某人：摘要\n<链接>/#/post/<id>」，引用时前面还有自己的话。
+// 读出时按这个格式还原成转帖，旧数据不用迁移。
+const LEGACY_RT = /(?:^|\n\n)🔁 转帖 @[^\n]*\n\S*(?:#\/post\/|:\/\/post\/)([A-Za-z0-9_-]+)\s*$/;
+// 转帖的原帖 id：新数据用 repost_of 列；旧数据按「🔁 转帖」文本格式还原。不是转帖时返回 null。
+// 首页/推荐流用它把同一条原帖的多次转帖折叠成一条。
+export function repostKeyOf(row) {
+  if (!row) return null;
+  if (row.repost_of) return String(row.repost_of);
+  const m = LEGACY_RT.exec(row.text || '');
+  if (!m || m[1] === row.id) return null;
+  return m[1];
+}
 const AUDIENCES = new Set(['public', 'followers', 'friends', 'self']);
 const AUD_LABEL = {public: '公开', followers: '仅粉丝', friends: '仅好友', self: '仅自己'};
 function normAud(v) {
@@ -93,6 +105,10 @@ export function createPosts(db, {vip, profile, now}) {
     ${vis}
     AND (created_at < ? OR (created_at = ? AND id < ?))
     ORDER BY created_at DESC, id DESC LIMIT ?`);
+  // 资料页帖子总数：按受众权限过滤后，该作者可见的帖子数。
+  const authorTotal = db.prepare(`SELECT COUNT(*) n FROM posts WHERE deleted_at IS NULL
+    AND author_id=?
+    ${vis}`);
 
   function visArgs(me) {
     const id = Number(me && me.id);
@@ -131,8 +147,7 @@ export function createPosts(db, {vip, profile, now}) {
     try { return JSON.parse(s); } catch { return undefined; }
   }
   // 2.0.3 之前的转帖只是一条文字帖：「🔁 转帖 @某人：摘要\n<链接>/#/post/<id>」，引用时前面还有自己的话。
-  // 读出时按这个格式还原成转帖，旧数据不用迁移。
-  const LEGACY_RT = /(?:^|\n\n)🔁 转帖 @[^\n]*\n\S*(?:#\/post\/|:\/\/post\/)([A-Za-z0-9_-]+)\s*$/;
+  // 读出时按这个格式还原成转帖，旧数据不用迁移（LEGACY_RT 与 repostKeyOf 见模块顶部）。
   function repostInfo(row) {
     if (row.repost_of) return {of: String(row.repost_of), text: row.text || ''};
     const m = LEGACY_RT.exec(row.text || '');
@@ -232,6 +247,10 @@ export function createPosts(db, {vip, profile, now}) {
     return row;
   }
   function create(user, body) {
+    // 2.1.3：管理员单独禁发帖。user 是调用方传的整行或快照，再查一次库为准；
+    // 旧库没有 can_post 列时该字段是 undefined，视为允许。
+    const author = user && user.id != null ? userBy.get(Number(user.id)) : null;
+    if ((author && author.can_post === 0) || (user && user.can_post === 0)) throw new ApiError(403, 'POST_FORBIDDEN', '该账号已被管理员禁止发帖');
     const text = String((body && body.text) != null ? body.text : '').trim();
     const f0 = fields(body);
     const target = repostTarget(user, body && body.repostOf);
@@ -298,43 +317,74 @@ export function createPosts(db, {vip, profile, now}) {
   function list(user, q = {}) {
     const limit = Math.min(Math.max(+(q.limit) || 20, 1), 50);
     const author = q.author === 'me' && user ? user.id : (q.author || null);
-    const take = limit + 1;
     const authors = q.authors || null;
     const va = visArgs(user);
     const topic = q.feed === 'topic' || q.topic;
-    let rows;
-    try {
-      if (topic) {
-        if (q.cursor) {
-          const cur = byId.get(String(q.cursor));
-          if (!cur) throw new ApiError(400, 'BAD_CURSOR', '分页游标不正确');
-          rows = listTopic.all(...va, cur.created_at, cur.created_at, cur.id, take);
-        } else rows = newestTopic.all(...va, take);
-      } else if (authors) {
-        const js = JSON.stringify(authors.map(Number));
-        if (q.cursor) {
-          const cur = byId.get(String(q.cursor));
-          if (!cur) throw new ApiError(400, 'BAD_CURSOR', '分页游标不正确');
-          rows = listIn.all(js, ...va, cur.created_at, cur.created_at, cur.id, take);
-        } else rows = newestIn.all(js, ...va, take);
-      } else if (q.cursor) {
-        const cur = byId.get(String(q.cursor));
-        if (!cur) throw new ApiError(400, 'BAD_CURSOR', '分页游标不正确');
-        rows = listSql.all(author, author, ...va, cur.created_at, cur.created_at, cur.id, take);
-      } else {
-        rows = newest.all(author, author, ...va, take);
-      }
-    } catch (e) {
-      // post_hashtags 表在极旧库可能不存在，话题流退化为带 # 的文本过滤已在 SQL 中 OR。
-      if (topic && /no such table/i.test(String(e.message))) {
-        const fbNew = db.prepare(`SELECT * FROM posts WHERE deleted_at IS NULL AND text LIKE '%#%' ${vis} ORDER BY created_at DESC, id DESC LIMIT ?`);
-        rows = fbNew.all(...va, take);
-      } else throw e;
+    let cursorRow = null;
+    if (q.cursor) {
+      cursorRow = byId.get(String(q.cursor));
+      if (!cursorRow) throw new ApiError(400, 'BAD_CURSOR', '分页游标不正确');
     }
-    const more = rows.length > limit;
-    if (more) rows = rows.slice(0, limit);
-    const last = rows[rows.length - 1];
-    return {posts: rows.map(r => pub(r, user)), nextCursor: more && last ? last.id : null};
+    // 取一批（cursorRow 之后、时间倒序）。take 为本批上限。
+    function fetchBatch(cur, take) {
+      try {
+        if (topic) {
+          if (cur) return listTopic.all(...va, cur.created_at, cur.created_at, cur.id, take);
+          return newestTopic.all(...va, take);
+        }
+        if (authors) {
+          const js = JSON.stringify(authors.map(Number));
+          if (cur) return listIn.all(js, ...va, cur.created_at, cur.created_at, cur.id, take);
+          return newestIn.all(js, ...va, take);
+        }
+        if (cur) return listSql.all(author, author, ...va, cur.created_at, cur.created_at, cur.id, take);
+        return newest.all(author, author, ...va, take);
+      } catch (e) {
+        // post_hashtags 表在极旧库可能不存在，话题流退化为带 # 的文本过滤已在 SQL 中 OR。
+        if (topic && /no such table/i.test(String(e.message))) {
+          const fbNew = db.prepare(`SELECT * FROM posts WHERE deleted_at IS NULL AND text LIKE '%#%' ${vis} ORDER BY created_at DESC, id DESC LIMIT ?`);
+          const fbList = db.prepare(`SELECT * FROM posts WHERE deleted_at IS NULL AND text LIKE '%#%' ${vis} AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC, id DESC LIMIT ?`);
+          if (cur) return fbList.all(...va, cur.created_at, cur.created_at, cur.id, take);
+          return fbNew.all(...va, take);
+        }
+        throw e;
+      }
+    }
+    // 指定作者（资料页）：不过滤转帖，自己的每条帖子都返回；附总数，资料页直接用总数显示帖子数。
+    if (author) {
+      const take = limit + 1;
+      const rows = fetchBatch(cursorRow, take);
+      const more = rows.length > limit;
+      const kept = more ? rows.slice(0, limit) : rows;
+      const last = kept[kept.length - 1];
+      let total = null;
+      try { total = authorTotal.get(author, ...va).n; } catch {}
+      return {posts: kept.map(r => pub(r, user)), nextCursor: more && last ? last.id : null, total};
+    }
+    // 首页 / 关注 / 话题流：同一条原帖的多次转帖只保留最新的一条，避免同一原帖刷屏；
+    // 时间倒序不变。去重后不足一页时继续向后取，最多补 3 批。
+    // 分页游标仍用最后返回的那条（或最后取到的那条），保证不丢不重。
+    const seen = new Set();
+    const kept = [];
+    let cur = cursorRow;
+    let exhausted = false;
+    let overflow = false;
+    for (let round = 0; round < 3 && kept.length < limit && !exhausted; round++) {
+      const batch = fetchBatch(cur, limit * 3 + 1);
+      if (!batch.length) { exhausted = true; break; }
+      exhausted = batch.length < limit * 3 + 1;
+      cur = batch[batch.length - 1];
+      for (const r of batch) {
+        if (kept.length >= limit) { overflow = true; break; }
+        const key = repostKeyOf(r);
+        if (key) { if (seen.has(key)) continue; seen.add(key); }
+        kept.push(r);
+      }
+    }
+    const more = overflow || !exhausted;
+    const last = kept[kept.length - 1];
+    const cursorOut = more ? (last ? last.id : (cur ? cur.id : null)) : null;
+    return {posts: kept.map(r => pub(r, user)), nextCursor: cursorOut};
   }
   // 「为你推荐」候选池：按可见性取最近的一批，排序交给 feed-personalize。
   function candidates(user, {limit = 300} = {}) {

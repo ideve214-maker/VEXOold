@@ -11,6 +11,7 @@
 // 6. 自动切换写 audit_log：ai.provider.failover（from / to / reason），全部用完写 ai.provider.all_exhausted。
 // 7. “额度用完自动切换”开关（ai.autoFailover，默认开）关掉时：只用排第一的那家，它用完就直接报错，也不会继续花钱。
 import {ApiError} from './errors.mjs';
+import {purposeLabel} from './ai-providers.mjs';
 import {ENV_ID} from './ai-providers.mjs';
 
 /** 调用失败时，按 HTTP 状态和响应体判断是不是“余额不足 / 欠费 / 额度用完”。返回原因代码或 null。 */
@@ -50,10 +51,14 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
   const log = (action, target, detail) => { try { audit(null, action, target, null, detail); } catch {} };
   let lastAllExhausted = 0;
 
-  /** 按顺序列出可用（有密钥、已启用、没被禁用）的服务商，并标上是否用完。 */
-  async function chain() {
+  /** 按顺序列出可用（有密钥、已启用、没被禁用）的服务商，并标上是否用完。
+   *  purpose：只在同一个用途里找——指定了用途的调用先用管这个用途的接口，额度用完也只在同用途里切，
+   *  不会串到别的模块去；没指定用途（或这个用途没人管）时按原来的全局顺序。 */
+  async function chain(purpose = null) {
     const out = [];
-    for (const p of providers.ordered()) {
+    const all = providers.ordered();
+    const list = purpose ? [...all.filter(p => p.purpose === purpose), ...all.filter(p => p.purpose !== purpose)] : all;
+    for (const p of list) {
       if (!p.usable) continue;
       out.push({p, ex: await quota.exhaustion(p)});
     }
@@ -64,14 +69,15 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
     q.setSet.run('ai.lastFailover', JSON.stringify(ev), now());
     log('ai.provider.failover', 'ai_provider:' + (to ? to.id : 'none'), {from: ev.from, to: ev.to, reason, kind});
   }
-  function allExhausted(kind, list) {
+  function allExhausted(kind, list, purpose = null) {
     if (now() - lastAllExhausted > 10 * 60e3) {
       lastAllExhausted = now();
-      log('ai.provider.all_exhausted', 'ai_provider:none', {kind, providers: list.map(x => ({id: x.p.id, reason: x.ex.reason}))});
+      log('ai.provider.all_exhausted', 'ai_provider:none', {kind, purpose, providers: list.map(x => ({id: x.p.id, reason: x.ex.reason}))});
     }
-    q.setSet.run('ai.lastFailover', JSON.stringify({at: now(), from: list[0] ? list[0].p.id : null, fromName: list[0] ? list[0].p.name : null, to: null, toName: null, reason: 'all_exhausted', kind}), now());
+    q.setSet.run('ai.lastFailover', JSON.stringify({at: now(), from: list[0] ? list[0].p.id : null, fromName: list[0] ? list[0].p.name : null, to: null, toName: null, reason: 'all_exhausted', kind, purpose}), now());
+    const scope = purpose ? `负责「${purposeLabel(purpose) || purpose}」的 AI 接口` : '所有 AI 接口';
     return new ApiError(503, 'AI_ALL_EXHAUSTED', list.length > 1 || enabled()
-      ? '所有 AI 接口的额度都用完了，已停止调用（防止欠费）。请充值或在「AI 接口与额度」里添加新的接口'
+      ? `${scope}的额度都用完了，已停止调用（防止欠费）。请充值或在「AI 接口与额度」里添加新的接口`
       : '当前 AI 接口的额度已用完，已停止调用（防止欠费）。可以打开「额度用完自动切换」或换一个接口');
   }
   function remember(p) {
@@ -80,13 +86,15 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
     return prev;
   }
 
-  /** 对话类调用：fn(provider) 发请求；余额不足时抛 BillingError。 */
-  async function call(kind, fn) {
-    const list = await chain();
+  /** 对话类调用：fn(provider) 发请求；余额不足时抛 BillingError。
+   *  opts.purpose：指定用途时只在同用途的接口里选、切（见 chain）；不指定时走原来的全局顺序。 */
+  async function call(kind, fn, opts = {}) {
+    const purpose = opts.purpose || null;
+    const list = await chain(purpose);
     if (!list.length) throw new ApiError(503, 'AI_NOT_CONFIGURED', 'AI 助手还没有配置智谱密钥（或管理端选定的 AI 服务商不可用）');
     const pool = enabled() ? list : list.slice(0, 1);
     const live = pool.filter(x => !x.ex.exhausted);
-    if (!live.length) throw allExhausted(kind, pool);
+    if (!live.length) throw allExhausted(kind, pool, purpose);
     let cur = live[0];
     // 排在前面的因为额度被跳过：记一次切换（同一个目标只记一次）
     const prev = remember(cur.p);
@@ -96,7 +104,7 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
       if (!(e instanceof BillingError)) throw e;
       quota.markExhausted(cur.p, e.reason);
       const next = enabled() ? live.find(x => x !== cur) : null;
-      if (!next) throw allExhausted(kind, pool);
+      if (!next) throw allExhausted(kind, pool, purpose);
       noteSwitch(cur.p, next.p, e.reason, kind);
       remember(next.p);
       try { return await fn(next.p); }
@@ -104,12 +112,14 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
         if (!(e2 instanceof BillingError)) throw e2;
         quota.markExhausted(next.p, e2.reason);
         // 只重试一次：还有别家没用完时，这次先报错，下一次请求会直接用下一家
-        const rest = (await chain()).filter(x => !x.ex.exhausted);
+        const rest = (await chain(purpose)).filter(x => !x.ex.exhausted);
         if (rest.length) { throw new ApiError(503, 'AI_UNAVAILABLE', '这次调用的两个 AI 接口额度都不够，已自动切换到「' + rest[0].p.name + '」，请再试一次'); }
-        throw allExhausted(kind, pool);
+        throw allExhausted(kind, pool, purpose);
       }
     }
   }
+  /** 按用途调用：fn(provider) 发请求，只在管这个用途的接口里选、切。 */
+  async function callFor(purpose, kind, fn) { return call(kind, fn, {purpose}); }
 
   /** 联网搜索：只用智谱（当前这家是智谱就用它，否则服务器默认智谱，再否则第一家智谱）；智谱用完就明确报不可用。 */
   async function search(fn) {
@@ -139,5 +149,5 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
   }
   function setEnabled(on) { q.setSet.run('ai.autoFailover', on ? '1' : '0', now()); return status(); }
 
-  return {call, search, status, setEnabled, enabled, chain};
+  return {call, callFor, search, status, setEnabled, enabled, chain};
 }

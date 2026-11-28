@@ -31,6 +31,13 @@ export function zhipuThinkingExtras(model, base = '') {
 export function minTokensFor(model, maxTokens, n = 4096) {
   return /^glm-5/i.test(String(model || '')) ? Math.max(Number(maxTokens) || 0, n) : maxTokens;
 }
+/** GLM-5.x 只允许 temperature=1（智谱会报 400 invalid temperature: only 1 is allowed for this model）。
+ *  其它模型用调用方给的期望值，缺省 0.7。所有 chat/completions 请求都要走这里，免得「测试连接」过了、正式调用却 400。 */
+export function temperatureFor(model, wanted) {
+  if (/^glm-5/i.test(String(model || ''))) return 1;
+  const w = Number(wanted);
+  return Number.isFinite(w) ? w : 0.7;
+}
 
 export function createAiModel(db, {now = Date.now, env = {}} = {}) {
   const getFlag = db.prepare('SELECT value, updated_at FROM app_flags WHERE key=?');

@@ -50,8 +50,8 @@ export function createAdminOps(db, {now, vip, profile, pay, audit, notifications
       avatar: p && p.avatar ? p.avatar : '',
       bio: (p && p.bio) || '',
       posts,
-      canPost: u.status === 'active',
-      canComment: u.status === 'active',
+      canPost: u.status === 'active' && u.can_post !== 0,
+      canComment: u.status === 'active' && u.can_comment !== 0,
       followerBonus,
       follower_bonus: followerBonus,
       followerCountReal,
@@ -81,7 +81,7 @@ export function createAdminOps(db, {now, vip, profile, pay, audit, notifications
       where.push("u.status!='deleted' AND u.deleted_at IS NULL");
     }
     if (search) {
-      where.push('(u.username LIKE ? OR u.email LIKE ? OR IFNULL(p.display_name,"") LIKE ?)');
+      where.push('(u.username LIKE ? OR u.email LIKE ? OR IFNULL(p.display_name,\'\') LIKE ?)');
       const like = '%' + search.replace(/%/g, '') + '%';
       args.push(like, like, like);
     }
@@ -118,6 +118,28 @@ export function createAdminOps(db, {now, vip, profile, pay, audit, notifications
     const reason = String(body.reason || body.note || '').trim().slice(0, 500);
     db.prepare("UPDATE users SET status='active' WHERE id=?").run(u.id);
     if (audit) audit(admin.id, 'admin.user.unban', 'user:' + u.id, ip, {reason, username: u.username, adminUsername: admin.username});
+    return {user: userRow(getUser(u.id)), already: false};
+  }
+
+  // 2.1.3：单独开关发帖 / 评论权限。只改权限列，不删会话、不改 status；
+  // 被禁用的发帖 / 评论在 posts.create / comments.add 里以 403 拒绝。
+  // 封禁账号不接受单独改权限（管理端也不展示开关），先解禁再改。
+  function setUserPermissions(admin, id, body = {}, ip = null) {
+    const u = getUser(id);
+    if (u.status === 'banned') throw new ApiError(409, 'BANNED', '封禁账号不能单独改权限，请先解除封禁');
+    const hasPost = body.canPost !== undefined || body.can_post !== undefined;
+    const hasComment = body.canComment !== undefined || body.can_comment !== undefined;
+    if (!hasPost && !hasComment) throw new ApiError(400, 'BAD_REQUEST', '请指定 canPost 或 canComment');
+    const norm = v => {
+      if (v === true || v === 1 || v === '1') return 1;
+      if (v === false || v === 0 || v === '0') return 0;
+      throw new ApiError(400, 'BAD_REQUEST', 'canPost / canComment 只能是 true 或 false');
+    };
+    const sets = [], args = [], changed = {};
+    if (hasPost) { const v = norm(body.canPost !== undefined ? body.canPost : body.can_post); sets.push('can_post=?'); args.push(v); changed.canPost = v === 1; }
+    if (hasComment) { const v = norm(body.canComment !== undefined ? body.canComment : body.can_comment); sets.push('can_comment=?'); args.push(v); changed.canComment = v === 1; }
+    db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id=?`).run(...args, u.id);
+    if (audit) audit(admin.id, 'admin.user.permissions', 'user:' + u.id, ip, {...changed, username: u.username, adminUsername: admin.username});
     return {user: userRow(getUser(u.id)), already: false};
   }
 
@@ -513,14 +535,39 @@ export function createAdminOps(db, {now, vip, profile, pay, audit, notifications
   function cmModFields(r) {
     return {status: cmStatus(r), takenDownAt: r.taken_down_at || null, takedownReason: r.takedown_reason || null};
   }
+  // 游标 = "created_at:id"，按 (created_at DESC, id DESC) 翻页；id 打破 created_at 相同的一页边界
+  // （时钟冻结的测试里同一毫秒会建多条记录，只用 created_at 做游标会丢行）。
+  function parseTimeCursor(v) {
+    if (v == null || v === '') return null;
+    const s = String(v);
+    const i = s.indexOf(':');
+    if (i <= 0) return null;
+    const at = Number(s.slice(0, i));
+    const id = s.slice(i + 1);
+    if (!Number.isFinite(at) || !id) return null;
+    return {at, id};
+  }
+  function timeCursorOf(r) { return r ? `${r.created_at}:${r.id}` : null; }
+  function timeCursorWhere(cur) {
+    if (!cur) return {clause: '', args: []};
+    return {clause: '(created_at<? OR (created_at=? AND id<?))', args: [cur.at, cur.at, cur.id]};
+  }
+
   function listCommunities(q = {}) {
     const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 100);
-    const rows = db.prepare(`SELECT * FROM communities WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT ?`).all(limit);
+    const cur = parseTimeCursor(q.cursor);
+    const cw = timeCursorWhere(cur);
+    const where = ['deleted_at IS NULL'];
+    const args = [];
+    if (cw.clause) { where.push(cw.clause); args.push(...cw.args); }
+    const rows = db.prepare(`SELECT * FROM communities WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...args, limit + 1);
+    const more = rows.length > limit;
+    const slice = more ? rows.slice(0, limit) : rows;
     const nMem = db.prepare("SELECT COUNT(*) AS n FROM community_members WHERE community_id=? AND status='active'");
-    return {communities: rows.map(r => ({
+    return {communities: slice.map(r => ({
       id: r.id, name: r.name, description: r.description, visibility: r.visibility,
       ownerId: r.owner_id, memberCount: nMem.get(r.id).n, createdAt: r.created_at, ...cmModFields(r), cover: r.cover || null,
-    }))};
+    })), nextCursor: more ? timeCursorOf(slice[slice.length - 1]) : null};
   }
   function getCommunity(id) {
     const row = db.prepare('SELECT * FROM communities WHERE id=?').get(id);
@@ -645,20 +692,29 @@ export function createAdminOps(db, {now, vip, profile, pay, audit, notifications
     const ch = db.prepare('SELECT * FROM community_channels WHERE id=?').get(chId);
     if (!ch || ch.deleted_at) throw new ApiError(404, 'NOT_FOUND', '频道不存在');
     const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
-    const rows = db.prepare('SELECT * FROM community_messages WHERE channel_id=? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT ?').all(ch.id, limit);
-    return {channel: {id: ch.id, name: ch.name, communityId: ch.community_id, kind: ch.kind},
-      messages: rows.reverse().map(r => {
-        const u = db.prepare('SELECT * FROM users WHERE id=?').get(r.author_id);
-        return {
-          id: r.id, channelId: ch.id, authorId: r.author_id,
-          author: u ? {id: u.id, username: u.username, displayName: (profile && profile.publicOf ? (String((profile.publicOf(u).displayName||'')).trim() || u.username) : u.username)} : null,
-          text: r.text, createdAt: r.created_at, createdAtUtc: new Date(r.created_at).toISOString(),
-        };
-      })};
+    const cur = parseTimeCursor(q.cursor);
+    const cw = timeCursorWhere(cur);
+    const where = ['channel_id=?', 'deleted_at IS NULL'];
+    const args = [ch.id];
+    if (cw.clause) { where.push(cw.clause); args.push(...cw.args); }
+    const rows = db.prepare(`SELECT * FROM community_messages WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...args, limit + 1);
+    const more = rows.length > limit;
+    const slice = more ? rows.slice(0, limit) : rows;
+    // 先取游标：DESC 页的最后一行就是这页最旧的一条；reverse() 会原地反转，必须在它之前读。
+    const nextCursor = more ? timeCursorOf(slice[slice.length - 1]) : null;
+    const messages = slice.reverse().map(r => {
+      const u = db.prepare('SELECT * FROM users WHERE id=?').get(r.author_id);
+      return {
+        id: r.id, channelId: ch.id, authorId: r.author_id,
+        author: u ? {id: u.id, username: u.username, displayName: (profile && profile.publicOf ? (String((profile.publicOf(u).displayName||'')).trim() || u.username) : u.username)} : null,
+        text: r.text, createdAt: r.created_at, createdAtUtc: new Date(r.created_at).toISOString(),
+      };
+    });
+    return {channel: {id: ch.id, name: ch.name, communityId: ch.community_id, kind: ch.kind}, messages, nextCursor};
   }
 
   return {
-    listUsers, oneUser, ban, unban, resetPassword, grantVip, revokeVip,
+    listUsers, oneUser, ban, unban, setUserPermissions, resetPassword, grantVip, revokeVip,
     listContent, getContent, hideContent, restoreContent, setPostCategory,
     stats, listAnnouncements, addAnnouncement, removeAnnouncement, editAnnouncement, withdrawAnnouncement,
     publishAnnouncement, currentAnnouncement, pubPost,

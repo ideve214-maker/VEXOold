@@ -234,9 +234,10 @@ export function createAdminAi(db, {now = Date.now, env = process.env, fetchImpl,
   }
 
   // 2.0.7：有 router 时按顺序选服务商，额度用完自动切换（见 ai-failover.mjs）；没有时只用当前这家。
-  const route = router ? (kind, fn) => router.call(kind, fn)
+  // 2.1.4：opts.purpose 指定用途时（AI 发帖 / 评论 / 审查……），只在管这个用途的接口里选、切。
+  const route = router ? (kind, fn, opts) => router.call(kind, fn, opts || {})
     : async (kind, fn) => { const p = cur(); if (!p) throw new ApiError(503, 'AI_NOT_CONFIGURED', 'AI 助手还没有配置智谱密钥（或管理端选定的 AI 服务商不可用）'); return fn(p); };
-  const llm = (messages, opts = {}) => route('chat', p => llmOn(p, messages, opts));
+  const llm = (messages, opts = {}) => route('chat', p => llmOn(p, messages, opts), {purpose: opts.purpose || null});
   async function llmOn(p, messages, {tools, json = false, maxTokens = 800, temperature = 0.2, model: modelOverride} = {}) {
     if (banned(p.base) || banned(p.model)) throw new ApiError(503, 'AI_NOT_CONFIGURED', '不使用 DeepSeek');
     // 指定的模型名（如 glm-4.7-flash）只对智谱有效；备用服务商不是智谱时忽略，用它自己的模型。

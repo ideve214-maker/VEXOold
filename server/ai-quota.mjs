@@ -12,6 +12,7 @@
 import {createHash} from 'node:crypto';
 import {ApiError} from './errors.mjs';
 import {ENV_ID, maskKey, typeInfo} from './ai-providers.mjs';
+import {temperatureFor} from './ai-model.mjs';
 
 /** 智谱免费模型（调用不扣现金，见 bigmodel.cn 定价页“免费模型”）：不按现金余额判断是否用完。 */
 export const ZHIPU_FREE_MODELS = ['glm-4.7-flash', 'glm-4.6v-flash', 'glm-4-flash', 'glm-4-flash-250414', 'glm-4.5-flash', 'glm-4v-flash', 'glm-z1-flash', 'glm-4.1v-thinking-flash', 'cogview-3-flash', 'cogvideox-flash'];
@@ -393,7 +394,7 @@ export async function testProvider(p, {fetchImpl, now = Date.now} = {}) {
   try {
     res = await doFetch(p.base + '/chat/completions', {method: 'POST', signal: AbortSignal.timeout(15000),
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + p.key},
-      body: JSON.stringify({model: p.model, messages: [{role: 'user', content: 'ping'}], max_tokens: 1, temperature: 0})});
+      body: JSON.stringify({model: p.model, messages: [{role: 'user', content: 'ping'}], max_tokens: 1, temperature: temperatureFor(p.model, 0)})});
   } catch { return {ok: false, error: '连不上接口地址', latencyMs: now() - t0}; }
   const latencyMs = now() - t0;
   if (res.ok) return {ok: true, status: res.status, latencyMs, model: p.model};

@@ -3,6 +3,7 @@ import {ApiError} from './errors.mjs';
 import {POST_CATEGORIES, normalizePostCategory} from './post-category.mjs';
 import {FEED_SOURCES} from './import-sources.mjs';
 import {isInternalAccount} from './internal-account.mjs';
+import {repostKeyOf} from './posts.mjs';
 
 export const FEED_ACTIONS = Object.freeze(['view', 'open', 'open_origin', 'like', 'save', 'share', 'hide']);
 const ACTION_SET = new Set(FEED_ACTIONS);
@@ -313,7 +314,10 @@ export function createFeedPersonalize(db, {now = Date.now, env = process.env} = 
     const visible = pool.filter(r => !hiddenPost.has(r.id) && !(r.source && hiddenSrc.has(r.source)));
 
     let ordered;
-    if (!hasData) {
+    if (q.sort === 'time') {
+      // 最新：跳过兴趣分，按时间倒序（candidates 本来就是时间倒序）。
+      ordered = visible;
+    } else if (!hasData) {
       // 新用户 / 没有偏好和兴趣分：保持现在的时间倒序，也不做探索打散。
       ordered = visible;
     } else {
@@ -328,6 +332,19 @@ export function createFeedPersonalize(db, {now = Date.now, env = process.env} = 
       explore.sort((a, b) => hash32(user.id + ':' + a.id) - hash32(user.id + ':' + b.id) || (a.id < b.id ? -1 : 1));
       ordered = interleave(primary, explore, exploreRatio);
     }
+    // 同一条原帖的多次转帖只保留最新的一条，避免同一原帖在推荐流里扎堆。
+    // 原帖本身（repost_of 为空）不受影响；游标仍是返回过的帖子 id，分页不受影响。
+    const newestRepost = new Map();
+    for (const r of visible) {
+      const key = repostKeyOf(r);
+      if (!key) continue;
+      const cur = newestRepost.get(key);
+      if (!cur || r.created_at > cur.created_at || (r.created_at === cur.created_at && r.id > cur.id)) newestRepost.set(key, r);
+    }
+    ordered = ordered.filter(r => {
+      const key = repostKeyOf(r);
+      return !key || newestRepost.get(key) === r;
+    });
 
     let start = 0;
     if (q.cursor) {

@@ -51,7 +51,7 @@ export const DEFAULT_SOURCES = Object.freeze([
 
 export const FEED_UA = 'VEXO/2.1 (ai-personas feed; +https://github.com/ideve214-maker/VEXOold)';
 export const FEED_TIMEOUT_MS = 15000;
-export const MAX_ITEMS_PER_FETCH = 30;
+export const MAX_ITEMS_PER_FETCH = 100;
 export const ITEM_KEEP_DAYS = 7;
 
 // ---------- 解析 ----------
@@ -220,6 +220,9 @@ export function createPersonaFeeds(db, {now = Date.now, fetchImpl = globalThis.f
     burn: db.prepare("UPDATE ai_feed_items SET used_post_id='skipped', used_at=? WHERE id=? AND used_at IS NULL"),
   };
 
+  // 每个来源上次「强制重抓（不带条件头）」的时间（只放内存，重启后清零）；见 fetchSource 的 304 处理。
+  const forceRefetchAt = new Map();
+
   function seed() {
     const t = now();
     for (const s of DEFAULT_SOURCES) if (!q.byUrl.get(s.url)) q.ins.run(s.name, s.url, s.category, s.lang || 'zh', s.convert || null, s.enabled ? 1 : 0, 1, t, t);
@@ -254,12 +257,20 @@ export function createPersonaFeeds(db, {now = Date.now, fetchImpl = globalThis.f
     return items;
   }
 
-  /** 抓一个来源并入库。返回 {ok, added, total, error}。 */
+  /** 抓一个来源并入库。返回 {ok, added, total, error}。
+   *  304（没更新）时源站可能用旧 ETag 一直回「没更新」：每个来源每天至少强制重抓一次（不带条件头），免得卡死。 */
   async function fetchSource(src) {
     const t = now();
     try {
-      const r = await download(src.url, {etag: src.etag, lastModified: src.last_modified});
-      if (r.notModified) { q.okRun.run(t, t, src.etag, src.last_modified, src.item_count, t, src.id); return {ok: true, added: 0, total: src.item_count, notModified: true}; }
+      let r = await download(src.url, {etag: src.etag, lastModified: src.last_modified});
+      if (r.notModified) {
+        q.okRun.run(t, t, src.etag, src.last_modified, src.item_count, t, src.id);
+        const lastForce = forceRefetchAt.get(src.id) || 0;
+        if (t - lastForce < 86400e3) return {ok: true, added: 0, total: src.item_count, notModified: true};
+        forceRefetchAt.set(src.id, t);
+        try { r = await download(src.url, {}); } catch { return {ok: true, added: 0, total: src.item_count, notModified: true}; }
+        if (r.notModified) return {ok: true, added: 0, total: src.item_count, notModified: true};
+      }
       const items = await itemsFrom(src, r.text);
       let added = 0;
       for (const it of items) added += Number(q.insItem.run(src.id, guidHash(it.guid), it.url, it.title, it.summary || '', src.category, it.publishedAt, t).changes || 0);
@@ -284,7 +295,7 @@ export function createPersonaFeeds(db, {now = Date.now, fetchImpl = globalThis.f
     const t0 = now();
     const r = await download(url);
     const items = await itemsFrom({convert}, r.text || '');
-    return {ok: true, items: items.slice(0, 10).map(i => ({title: i.title, url: i.url, publishedAt: i.publishedAt})), count: items.length, ms: now() - t0};
+    return {ok: true, items: items.slice(0, MAX_ITEMS_PER_FETCH).map(i => ({title: i.title, url: i.url, publishedAt: i.publishedAt})), count: items.length, ms: now() - t0};
   }
 
   async function add({name, url, category, lang = 'zh', convert = null}) {
@@ -322,14 +333,14 @@ export function createPersonaFeeds(db, {now = Date.now, fetchImpl = globalThis.f
 
   /** 给某个账号挑一条没用过的新闻（同一原文链接全站只用一次）。 */
   function pickItem(categories) {
-    const rows = q.pick.all(JSON.stringify(categories && categories.length ? categories : PERSONA_CATEGORIES), now() - 2 * 86400e3);
-    return rows.length ? rows[Math.floor(random() * Math.min(rows.length, 5))] : null;   // 最新 5 条里随机挑；random 可注入（测试用）
+    const rows = q.pick.all(JSON.stringify(categories && categories.length ? categories : PERSONA_CATEGORIES), now() - 7 * 86400e3);
+    return rows.length ? rows[Math.floor(random() * Math.min(rows.length, 20))] : null;   // 最新 20 条里随机挑；random 可注入（测试用）
   }
   function markUsed(itemId, postId, userId) { return Number(q.use.run(postId, userId, now(), itemId).changes || 0) > 0; }
   function burn(itemId) { q.burn.run(now(), itemId); }
   function stats() {
     const all = q.all.all();
-    return {enabled: all.filter(s => s.enabled).length, failing: all.filter(s => s.enabled && s.last_error).length, unusedItems: q.unused.get(now() - 2 * 86400e3).n};
+    return {enabled: all.filter(s => s.enabled).length, failing: all.filter(s => s.enabled && s.last_error).length, unusedItems: q.unused.get(now() - 7 * 86400e3).n};
   }
   return {seed, list, add, update, remove, test, fetchSource, refreshAll, pickItem, markUsed, burn, stats, byId: id => q.byId.get(Number(id))};
 }

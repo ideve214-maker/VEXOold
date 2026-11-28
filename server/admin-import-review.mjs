@@ -42,5 +42,17 @@ export function importReviewRoutes({aiReview, adminAuth, audit, ip}) {
       audit(admin.id, 'admin.ai_moderation.import.backfill.stop', job ? 'job:' + job.id : 'job:none', ip(req));
       return {job};
     },
+    // → {job}；继续一个因 AI 不可用而暂停的任务（status=paused），从 done 断点接着审；没有可继续的任务时 409 NO_PAUSED_JOB
+    'POST /api/admin/ai-moderation/import/backfill/resume'(req) {
+      const {admin} = adminAuth(req);
+      let job;
+      try { job = aiReview.resumeBackfill(); }
+      catch (e) {
+        if (e && e.status === 409) throw new ApiError(409, 'NO_PAUSED_JOB', '没有因 AI 不可用而暂停的补审任务', {job: aiReview.job()});
+        throw e;
+      }
+      audit(admin.id, 'admin.ai_moderation.import.backfill.resume', 'job:' + job.id, ip(req), {done: job.done, total: job.total});
+      return {job};
+    },
   };
 }

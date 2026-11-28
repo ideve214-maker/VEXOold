@@ -7,6 +7,7 @@
 // PENDING 列出所有还在等 Dift 的函数。
 import {randomBytes} from 'node:crypto';
 import {hashPassword} from './auth.mjs';
+import {temperatureFor} from './ai-model.mjs';
 
 /** 帖子分类字段（Dift 2.1.2：迁移 066 的 posts.category，POST /api/posts 的 body.category）。 */
 export const POST_CATEGORY_FIELD = 'category';
@@ -33,7 +34,7 @@ export const PENDING = Object.freeze([
   {fn: 'view', waitsFor: 'userActions.viewPost({countForBoost})；临时实现：计入推流时调 postStats.view，不计入时直接写 post_views'},
   {fn: 'joinGroup', waitsFor: 'userActions.joinCommunity（含审计）'},
   {fn: 'channelMessage', waitsFor: 'userActions.postChannelMessage（含审计）'},
-  {fn: 'llm', waitsFor: 'admin-ai 的 llm(messages, {model})：临时实现忽略 model，用当前服务商的模型'},
+  {fn: 'llm', waitsFor: 'admin-ai 的 llm(messages, {model, purpose})：2.1.3 已支持 model（只对智谱有效）；2.1.4 起 purpose 按用途选接口'},
   {fn: 'audit', waitsFor: 'index.mjs 的 audit() 传进来；临时实现直接写 audit_log'},
 ]);
 
@@ -159,11 +160,12 @@ export function createPersonaAdapter(deps = {}) {
   function removePost(user, postId) { return posts.remove(user, postId); }
 
   // ---------- 模型 ----------
-  /** 返回 {content, model, tokens}。model 由 ai-personas 传入（默认 glm-4.7-flash）。 */
-  async function llm(messages, {model, json = true, maxTokens = 300, temperature = 0.8} = {}) {
+  /** 返回 {content, model, tokens}。model 由 ai-personas 传入（默认 glm-4.7-flash）。
+   *  purpose 由 ai-personas 传入（发帖 / 评论 / 小组发言……）：admin-ai 按用途选接口，模型只对智谱有效。 */
+  async function llm(messages, {model, json = true, maxTokens = 300, temperature = 0.8, purpose = null} = {}) {
     const fn = typeof deps.llm === 'function' ? deps.llm : (adminAi && adminAi.llm);
     if (!fn) { const e = new Error('AI 没有配置'); e.code = 'AI_NOT_CONFIGURED'; throw e; }
-    const msg = await fn(messages, {model, json, maxTokens, temperature});
+    const msg = await fn(messages, {model, json, maxTokens, temperature: temperatureFor(model, temperature), purpose});
     const u = msg && msg.usage;
     const tokens = u && Number.isFinite(Number(u.total_tokens)) ? Number(u.total_tokens) : null;
     return {content: typeof msg.content === 'string' ? msg.content : '', model: (msg && msg.model) || model || null, tokens};

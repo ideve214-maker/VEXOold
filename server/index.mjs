@@ -200,7 +200,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   const blockwords = createBlockwords(db, {now});
   const marketing = createMarketing(db, {now, blockwords, dataDir: pathJoin(mediaRoot, '..', 'marketing')});
   const postStats = createPostStats(db, {now, posts, comments});
-  const aiMod = createAiModeration(db, {now, env: aiEnv || process.env, fetchImpl: aiFetch, aiModel});
+  const aiMod = createAiModeration(db, {now, env: aiEnv || process.env, fetchImpl: aiFetch, aiModel, providers: aiProviders});
   const presence = createPresence(db, {now, friends, events, chats: null});
   const chats = createChats(db, {profile, vip, now, friends, media, stickers, onEvent, blockwords});
   presence.attach({chats, events, friends});
@@ -1256,6 +1256,10 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       const {admin} = adminAuth(req);
       return adminOps.unban(admin, req.params.id, b || {}, ip(req));
     },
+    'POST /api/admin/users/:id/permissions'(req, b) {
+      const {admin} = adminAuth(req);
+      return adminOps.setUserPermissions(admin, req.params.id, b || {}, ip(req));
+    },
     'POST /api/admin/users/:id/reset-password'(req, b) {
       const {admin} = adminAuth(req);
       return adminOps.resetPassword(admin, req.params.id, b || {}, ip(req));
@@ -1332,6 +1336,11 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/admin/hot-posts/order'(req, b) {
       const {admin} = adminAuth(req);
       return featured.order(admin, b || {}, ip(req));
+    },
+    // Bug 7：AI 自动补齐——只填满空位，按热度分从高到低补；手动挑的不动。
+    'POST /api/admin/hot-posts/auto-fill'(req, b) {
+      const {admin} = adminAuth(req);
+      return featured.autoFill(admin, b || {}, ip(req));
     },
     'POST /api/admin/hot-posts/:postId/delete'(req) {
       const {admin} = adminAuth(req);
@@ -1993,7 +2002,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   const aiPersonas = createAiPersonas(db, {
     now, env: aiEnv || process.env,
     posts, comments, saved, postStats, communities, notifications, profile, media,
-    blockwords, hashtags, adminAi, userActions,
+    blockwords, hashtags, adminAi, userActions, providers: aiProviders,
     llm: (messages, opts) => adminAi.llm(messages, opts),
     audit,
   });

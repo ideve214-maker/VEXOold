@@ -230,12 +230,20 @@ test('紧急停止：关开关、暂停全部、可隐藏 AI 帖子和撤销互�
   assert.equal(P.start(), false, '没有 AI_PERSONAS=1 不启动定时器');
 });
 
-test('退役多余账号；PENDING 列表完整', async () => {
-  P.saveSettings({id: 1}, {enabled: true, targetCount: 1});
-  R()['POST /api/admin/ai/personas/accounts/:userId']({params: {userId: P.listAccounts({}).accounts[0].userId}}, {status: 'active'});
+test('缩减目标数时暂停多余账号（不退役）；PENDING 列表完整', async () => {
+  // Bug 2（2.1.4）：缩减目标数时多余账号改为暂停，不再退役；调大目标数时先恢复旧账号。
+  // 先把 3 个账号都设为活跃，再把目标数调到 1，这样多余的 2 个一定是活跃账号，暂停数确定。
+  P.saveSettings({id: 1}, {enabled: true, targetCount: 3});
+  for (const a of P.listAccounts({}).accounts) {
+    R()['POST /api/admin/ai/personas/accounts/:userId']({params: {userId: a.userId}}, {status: 'active'});
+  }
+  P.saveSettings({id: 1}, {targetCount: 1});
   const r = await P.ensureCount();
-  assert.equal(r.retired, 2);
-  assert.equal(P.listAccounts({status: 'retired'}).accounts.length, 2);
+  assert.equal(r.retired, 0);
+  assert.equal(r.paused, 2);
+  assert.equal(P.listAccounts({status: 'paused'}).accounts.length, 2);
+  assert.equal(P.listAccounts({status: 'retired'}).accounts.length, 0);
+  assert.equal(P.listAccounts({}).accounts.length, 3);
   P.saveSettings({id: 1}, {enabled: false});
   assert.deepEqual(PENDING.map(p => p.fn), ['createPost', 'repost', 'comment', 'like', 'favorite', 'view', 'joinGroup', 'channelMessage', 'llm', 'audit']);
   assert.equal(DEFAULT_SETTINGS.limits.aiConcurrency, 2);

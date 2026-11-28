@@ -195,6 +195,31 @@ export function createAiReview(db, {aiMod, blockwords = null, now = Date.now, lo
 
   function pubJob(j = job) { return j ? {...j} : null; }
 
+  let jobIds = [];   // 当前任务要审的帖子 id（按 done 往下走；暂停后继续从这里接着审）
+  /* 补审主循环（startBackfill 和 resumeBackfill 共用）：AI 不可用时暂停任务、保留 done 游标，
+     剩下的帖子保持未审状态（不再像以前那样每条都记一次 skipped），等 AI 恢复后从断点继续。 */
+  async function runBackfillLoop(mine, ids) {
+    try {
+      for (const id of ids) {
+        if (stopFlag) break;
+        const r = await backfillOne(id);
+        mine.passedPosts += r.passedPosts; mine.hiddenPosts += r.hiddenPosts; mine.removedComments += r.removedComments;
+        if (r.aiDown) {
+          // AI 不可用：这条没审成，不计入 done / skipped，下次继续时从它重审（而不是永远跳过它）
+          if (!mine.error) mine.error = 'AI 暂不可用，未审的保持未审状态，可稍后再补审';
+          mine.status = 'paused';
+          break;
+        }
+        mine.skipped += r.skipped;
+        mine.done++;
+      }
+      if (mine.status !== 'paused') mine.status = stopFlag ? 'stopped' : 'done';
+    } catch (e) {
+      mine.status = 'failed'; mine.error = String(e && e.message || e).slice(0, 200);
+      logErr('import backfill job', e);
+    } finally { if (mine.status !== 'paused') mine.finishedAt = now(); }
+  }
+
   /* 启动后台补审任务。scope: all 或来源 id。已有任务在跑时抛 409。返回 job */
   function startBackfill({scope = 'all', actorId = null} = {}) {
     const sc = isImportScope(scope) ? String(scope) : 'all';
@@ -204,24 +229,22 @@ export function createAiReview(db, {aiMod, blockwords = null, now = Date.now, lo
     const rc = settings().reviewComments ? 1 : 0;
     const ids = needPosts.all(sc, sc, rc).map(r => r.id);
     stopFlag = false;
+    jobIds = ids;
     job = {id: 'bf_' + now().toString(36) + '_' + (++jobSeq), status: 'running', scope: sc, total: ids.length, done: 0,
       passedPosts: 0, hiddenPosts: 0, removedComments: 0, skipped: 0, startedAt: now(), finishedAt: null, error: null, actorId};
     const mine = job;
-    (async () => {
-      try {
-        for (const id of ids) {
-          if (stopFlag) break;
-          const r = await backfillOne(id);
-          mine.passedPosts += r.passedPosts; mine.hiddenPosts += r.hiddenPosts; mine.removedComments += r.removedComments; mine.skipped += r.skipped;
-          if (r.aiDown && !mine.error) mine.error = 'AI 暂不可用，未审的保持未审状态，可稍后再补审';
-          mine.done++;
-        }
-        mine.status = stopFlag ? 'stopped' : 'done';
-      } catch (e) {
-        mine.status = 'failed'; mine.error = String(e && e.message || e).slice(0, 200);
-        logErr('import backfill job', e);
-      } finally { mine.finishedAt = now(); }
-    })();
+    void runBackfillLoop(mine, ids);
+    return pubJob(mine);
+  }
+  /* 继续一个因 AI 不可用而暂停的补审任务，从 done 断点接着审。没有可继续的任务时抛 409。返回 job */
+  function resumeBackfill() {
+    if (!job || job.status !== 'paused') {
+      const e = new Error('没有因 AI 不可用而暂停的补审任务'); e.status = 409; e.code = 'NO_PAUSED_JOB'; throw e;
+    }
+    stopFlag = false;
+    const mine = job;
+    mine.status = 'running'; mine.error = null; mine.finishedAt = null;
+    void runBackfillLoop(mine, jobIds.slice(mine.done));
     return pubJob(mine);
   }
   function stopBackfill() {
@@ -264,5 +287,5 @@ export function createAiReview(db, {aiMod, blockwords = null, now = Date.now, lo
   function state() { return {settings: settings(), stats: stats(), job: pubJob()}; }
   function pruneLogs() { try { prune.run(now() - KEEP_LOG_DAYS * 86400e3); } catch { /* ignore */ } }
 
-  return {settings, saveSettings, state, stats, isRejected, reviewImport, noteImport, backfillOne, startBackfill, stopBackfill, waitJob, autoBackfill, job: () => pubJob(), pruneLogs};
+  return {settings, saveSettings, state, stats, isRejected, reviewImport, noteImport, backfillOne, startBackfill, resumeBackfill, stopBackfill, waitJob, autoBackfill, job: () => pubJob(), pruneLogs};
 }

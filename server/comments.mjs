@@ -133,6 +133,9 @@ export function createComments(db, {profile, vip, posts, now}) {
   }
 
   function add(user, postId, body) {
+    // 2.1.3：管理员单独禁评论。旧库没有 can_comment 列时视为允许。
+    const author = user && user.id != null ? userBy.get(Number(user.id)) : null;
+    if ((author && author.can_comment === 0) || (user && user.can_comment === 0)) throw new ApiError(403, 'COMMENT_FORBIDDEN', '该账号已被管理员禁止评论');
     ensurePost(postId);
     const text = String((body && body.text) != null ? body.text : '').trim();
     if (!len(text)) throw new ApiError(400, 'BAD_TEXT', '请写下评论');

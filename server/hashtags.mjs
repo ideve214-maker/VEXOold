@@ -1,5 +1,9 @@
 // M5.3.2 话题标签：创建、搜索、热门；每帖上限与新标签速率限制防滥用。
+// Bug 7（2.1.3）：热门以前只有 24 小时内的帖子数（uses），没有分数、没有分类。
+// 现 trending() 每条多带 score（该标签下帖子的热度分之和，权重与 featured.mjs 一致，
+// 按帖龄衰减）和 category（该标签下出现最多的帖子分类，没有分类的帖子时为 null）。
 import {ApiError} from './errors.mjs';
+import {hotScore} from './featured.mjs';
 
 export const MAX_TAGS_PER_POST = 5;
 export const TAG_MIN = 2;
@@ -37,11 +41,24 @@ export function createHashtags(db, {now, posts, blockwords} = {}) {
   const link = db.prepare('INSERT OR IGNORE INTO post_hashtags(post_id,tag_id) VALUES(?,?)');
   const ofPostQ = db.prepare('SELECT h.name FROM post_hashtags ph JOIN hashtags h ON h.id=ph.tag_id WHERE ph.post_id=? ORDER BY h.name');
   const searchQ = db.prepare("SELECT h.name, (SELECT COUNT(*) FROM post_hashtags ph JOIN posts p ON p.id=ph.post_id AND p.deleted_at IS NULL WHERE ph.tag_id=h.id) AS uses FROM hashtags h WHERE h.name LIKE ? ESCAPE '\\' ORDER BY uses DESC, h.name LIMIT ?");
-  const trendQ = db.prepare(`SELECT h.name, COUNT(*) AS uses FROM post_hashtags ph
+  const trendQ = db.prepare(`SELECT h.id AS tagId, h.name, COUNT(*) AS uses FROM post_hashtags ph
     JOIN hashtags h ON h.id=ph.tag_id
     JOIN posts p ON p.id=ph.post_id AND p.deleted_at IS NULL
     WHERE p.created_at >= ?
     GROUP BY h.id ORDER BY uses DESC, h.name LIMIT ?`);
+  const tagPostsQ = db.prepare(`SELECT p.* FROM post_hashtags ph JOIN posts p ON p.id=ph.post_id
+    WHERE ph.tag_id=? AND p.deleted_at IS NULL AND p.created_at>=? ORDER BY p.created_at DESC LIMIT 100`);
+  // 互动计数（与 featured.mjs 同口径；表缺失时按 0 算）。
+  const cnt = {};
+  for (const [k, sql] of [
+    ['likes', 'SELECT COUNT(*) n FROM post_reactions WHERE post_id=?'],
+    ['favorites', "SELECT COUNT(*) n FROM saved_items WHERE kind='post' AND target=?"],
+    ['comments', 'SELECT COUNT(*) n FROM post_comments WHERE post_id=? AND deleted_at IS NULL'],
+    ['reposts', 'SELECT COUNT(*) n FROM posts WHERE repost_of=? AND deleted_at IS NULL'],
+  ]) {
+    try { cnt[k] = db.prepare(sql); } catch { cnt[k] = null; }
+  }
+  const countOf = (stmt, id) => { try { return Number((stmt && stmt.get(id) || {}).n) || 0; } catch { return 0; } };
   const postsQ = db.prepare(`SELECT p.* FROM post_hashtags ph JOIN posts p ON p.id=ph.post_id
     WHERE ph.tag_id=? AND p.deleted_at IS NULL ORDER BY p.created_at DESC, p.id DESC LIMIT ?`);
   const newCount = db.prepare('SELECT COUNT(*) AS n FROM hashtag_creates WHERE user_id=? AND created_at>=?');
@@ -100,7 +117,28 @@ export function createHashtags(db, {now, posts, blockwords} = {}) {
   function trending({windowMs, limit} = {}) {
     const win = Number(windowMs) > 0 ? Number(windowMs) : 24 * 3600_000;
     const lim = Math.min(Math.max(+(limit) || 20, 1), 50);
-    return {tags: trendQ.all(now() - win, lim).map(r => ({name: r.name, uses: r.uses})), windowMs: win};
+    const since = now() - win;
+    const tags = trendQ.all(since, lim).map(r => {
+      // 该标签下窗口内的帖子：热度分求和（每帖按帖龄衰减），分类取出现最多的。
+      let posts = [];
+      try { posts = tagPostsQ.all(r.tagId, since); } catch { posts = []; }
+      let score = 0;
+      const cats = new Map();
+      for (const p of posts) {
+        const counts = {
+          reposts: Math.max(0, countOf(cnt.reposts, p.id) + (Number(p.adj_reposts) || 0)),
+          likes: Math.max(0, countOf(cnt.likes, p.id) + (Number(p.adj_likes) || 0)),
+          favorites: Math.max(0, countOf(cnt.favorites, p.id) + (Number(p.adj_saves) || 0)),
+          comments: countOf(cnt.comments, p.id),
+        };
+        score += hotScore(counts, now() - p.created_at);
+        if (p.category) cats.set(p.category, (cats.get(p.category) || 0) + 1);
+      }
+      let category = null, best = 0;
+      for (const [c, n] of cats) if (n > best) { best = n; category = c; }
+      return {name: r.name, uses: r.uses, score: Math.round(score * 10) / 10, category};
+    });
+    return {tags, windowMs: win};
   }
   function get(name, me) {
     const n = assertName(name);

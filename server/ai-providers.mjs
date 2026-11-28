@@ -33,6 +33,21 @@ const TYPE = new Map(PROVIDER_TYPES.map(t => [t.type, t]));
 export const typeInfo = t => TYPE.get(t) || TYPE.get('custom');
 const banned = s => /deepseek/i.test(String(s || ''));
 
+/** 2.1.4：一个接口只负责一个模块——加了多个 GLM 密钥也不再只是“备用”，
+//  而是各管一摊：GLM #1 管 AI 神体、#2 管 AI 发帖、#3 管机器人发帖、#4 管机器人评论 / 回复。
+//  没指定用途的接口是通用备用：某个用途没人管时才轮到它（先走“当前使用”）。 */
+export const AI_PROVIDER_PURPOSES = Object.freeze([
+  {id: 'deity', label: 'AI 神体'},
+  {id: 'posting', label: 'AI 发帖'},
+  {id: 'bot_post', label: 'AI 机器人发帖'},
+  {id: 'bot_comment', label: 'AI 机器人评论 / 回复'},
+  {id: 'review', label: 'AI 审查'},
+  {id: 'assistant', label: 'AI 助手'},
+  {id: 'nickname', label: '昵称生成'},
+]);
+const PURPOSE_IDS = new Set(AI_PROVIDER_PURPOSES.map(p => p.id));
+export const purposeLabel = id => AI_PROVIDER_PURPOSES.find(p => p.id === id)?.label || '';
+
 /** 打码：只露前 3 位和后 4 位，例如 sk-…abcd；太短的只显示 ****。 */
 export function maskKey(k) {
   const s = String(k || '');
@@ -85,11 +100,13 @@ function checkBase(raw) {
 
 export function createAiProviders(db, {env = process.env, now = Date.now, dbPath, aiModel = null} = {}) {
   const box = createKeyBox({secret: env.ADMIN_AI_KEY_SECRET, dbPath});
+  // 2.1.4：旧库没有 purpose 列时补上（表是 index.mjs 的迁移建的；这里只做补列，不建表）。
+  try { if (!db.prepare('PRAGMA table_info(ai_providers)').all().some(c => c.name === 'purpose')) db.exec('ALTER TABLE ai_providers ADD COLUMN purpose TEXT'); } catch {}
   const q = {
     all: db.prepare('SELECT * FROM ai_providers ORDER BY created_at, rowid'),
     get: db.prepare('SELECT * FROM ai_providers WHERE id=?'),
-    ins: db.prepare('INSERT INTO ai_providers(id,type,name,base_url,key_enc,key_hint,model,search,enabled,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)'),
-    upd: db.prepare('UPDATE ai_providers SET name=?, base_url=?, key_enc=?, key_hint=?, model=?, search=?, enabled=?, updated_at=? WHERE id=?'),
+    ins: db.prepare('INSERT INTO ai_providers(id,type,name,base_url,key_enc,key_hint,model,search,enabled,created_by,created_at,updated_at,purpose) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)'),
+    upd: db.prepare('UPDATE ai_providers SET name=?, base_url=?, key_enc=?, key_hint=?, model=?, search=?, enabled=?, updated_at=?, purpose=? WHERE id=?'),
     del: db.prepare('DELETE FROM ai_providers WHERE id=?'),
     getSet: db.prepare('SELECT value FROM admin_ai_settings WHERE key=?'),
     setSet: db.prepare('INSERT INTO admin_ai_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at'),
@@ -110,6 +127,7 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     const t = typeInfo(r.type);
     return {id: r.id, type: r.type, name: r.name, base: r.base_url, model: r.model, key: key || '', search: t.search && !!r.search,
       enabled: !!r.enabled, builtin: false, keyHint: r.key_hint || '', keyBroken: !!r.key_enc && !key,
+      purpose: r.purpose || null,
       usable: !!r.enabled && !!key && !t.blocked && !banned(r.base_url) && !banned(r.model), createdAt: r.created_at, updatedAt: r.updated_at};
   }
   /** 全部服务商（含密钥，只给服务端内部用）。 */
@@ -145,6 +163,22 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     const e = envProvider();
     return e.usable ? e : null;
   }
+  /** 按用途找服务商：先找指定了这个用途、可用、按顺序排最前的；这个用途没人管就退回“当前使用”。
+   *  服务器默认（.env 的智谱）没有用途，是通用备用，不会抢指定用途的位置。 */
+  function resolveProvider(purpose) {
+    if (purpose && PURPOSE_IDS.has(purpose)) {
+      const hit = ordered().find(p => p.usable && p.purpose === purpose);
+      if (hit) return hit;
+    }
+    return active();
+  }
+  /** 某个用途的可用服务商（按顺序）：failover 只在同一个用途里切，额度用完也不会串到别的模块去。 */
+  function providersFor(purpose) {
+    const all = ordered().filter(p => p.usable);
+    if (!purpose || !PURPOSE_IDS.has(purpose)) return all;
+    const mine = all.filter(p => p.purpose === purpose);
+    return mine.length ? mine : all;
+  }
   /** 联网搜索用的服务商：当前这家支持就用它，否则用服务器默认智谱，再否则用第一家可用的智谱。 */
   function searchProvider() {
     const a = active();
@@ -168,6 +202,7 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     return {id: p.id, type: p.type, typeName: t.name, name: p.name, baseUrl: p.base, model: p.model,
       keyMasked: p.builtin ? (p.key ? maskKey(p.key) : '') : (p.keyHint || ''), hasKey: !!p.key || (!p.builtin && !!p.keyHint),
       keyBroken: !!p.keyBroken, search: !!p.search, searchCapable: !!t.search, enabled: !!p.enabled, builtin: !!p.builtin, usable: !!p.usable,
+      purpose: p.purpose || null, purposeLabel: purposeLabel(p.purpose),
       balanceApi: !!t.balance, blocked: !!t.blocked, active: false};
   }
   function overview() {
@@ -176,6 +211,7 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     return {
       providers: ordered().map((p, i) => ({...pub(p), active: !!a && a.id === p.id, selected: p.id === aid, priority: i + 1})),
       order: order(),
+      purposes: AI_PROVIDER_PURPOSES,
       activeId: a ? a.id : null, selectedId: aid, fallback: !!a && a.id !== aid,
       searchProviderId: s ? s.id : null,
       types: PROVIDER_TYPES.map(t => ({type: t.type, name: t.name, baseUrl: t.base, model: t.type === 'zhipu' ? envProvider().model : t.model, searchCapable: t.search, balanceApi: t.balance, blocked: !!t.blocked, note: t.note})),
@@ -203,13 +239,16 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     const keyHint = rawKey ? maskKey(rawKey) : old.key_hint;
     const search = t.search ? (body.search != null ? (body.search ? 1 : 0) : (old ? old.search : 1)) : 0;
     const enabled = body.enabled != null ? (body.enabled ? 1 : 0) : (old ? old.enabled : 1);
+    // 用途：一个接口只负责一个模块；传空字符串 = 不指定（通用备用）。服务器默认（env）不能在管理端改，没有用途。
+    const purpose = body.purpose == null || body.purpose === '' ? (old ? (old.purpose || null) : null) : String(body.purpose).trim();
+    if (purpose && !PURPOSE_IDS.has(purpose)) throw new ApiError(400, 'BAD_PURPOSE', '用途不对：可选 AI 神体 / AI 发帖 / AI 机器人发帖 / AI 机器人评论 / AI 审查 / AI 助手 / 昵称生成');
     const ts = now();
     let pid = old ? old.id : '';
-    if (old) q.upd.run(name, base, keyEnc, keyHint, model, search, enabled, ts, old.id);
-    else { pid = 'aiprov_' + randomBytes(6).toString('hex'); q.ins.run(pid, type, name, base, keyEnc, keyHint, model, search, enabled, admin ? admin.id : null, ts, ts); }
-    const changed = old ? ['name', 'base', 'model', 'search', 'enabled'].filter((k, i) => [old.name, old.base_url, old.model, old.search, old.enabled][i] !== [name, base, model, search, enabled][i]) : [];
+    if (old) q.upd.run(name, base, keyEnc, keyHint, model, search, enabled, ts, purpose, old.id);
+    else { pid = 'aiprov_' + randomBytes(6).toString('hex'); q.ins.run(pid, type, name, base, keyEnc, keyHint, model, search, enabled, admin ? admin.id : null, ts, ts, purpose); }
+    const changed = old ? ['name', 'base', 'model', 'search', 'enabled', 'purpose'].filter((k, i) => [old.name, old.base_url, old.model, old.search, old.enabled, old.purpose || null][i] !== [name, base, model, search, enabled, purpose][i]) : [];
     if (rawKey && old) changed.push('apiKey');
-    return {id: pid, created: !old, changed, detail: {type, name, baseUrl: base, model, search: !!search, enabled: !!enabled, keyMasked: keyHint}};
+    return {id: pid, created: !old, changed, detail: {type, name, baseUrl: base, model, search: !!search, enabled: !!enabled, purpose, purposeLabel: purposeLabel(purpose), keyMasked: keyHint}};
   }
   function remove(id) {
     if (id === ENV_ID) throw new ApiError(400, 'BUILTIN', '服务器默认的智谱不能删除');
@@ -232,5 +271,5 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     return {from, to: p.id, name: p.name};
   }
 
-  return {list, find, active, activeId, searchProvider, attribute, pub, overview, save, remove, setActive, envProvider, order, ordered, setOrder};
+  return {list, find, active, activeId, resolveProvider, providersFor, searchProvider, attribute, pub, overview, save, remove, setActive, envProvider, order, ordered, setOrder};
 }
