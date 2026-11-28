@@ -99,12 +99,13 @@ async function loadFeed(){
   /* r7 热门话题：先取管理员挑选的帖子（按管理员顺序）；一条都没挑或服务器还没有这个接口时，退回原来按话题标签的结果 */
   S.hotMode=0;S.feedPending=null;
   if(S.feed==='topic'){const h=await api('GET','/api/hot-posts?limit=20');if(h.s===200&&h.j&&Array.isArray(h.j.posts)&&h.j.posts.length){S.posts=h.j.posts.map(adoptPost);S.postsErr='';S.postsCursor=null;S.hotMode=1;return true}}
-  const r=await api('GET','/api/posts?limit=50&feed='+(S.feed==='follow'?'follow':S.feed==='topic'?'topic':'rec'));
+  const feedQ=S.feed==='follow'?'follow':S.feed==='topic'?'topic':S.feed==='time'?'time':'rec';
+  const r=await api('GET','/api/posts?limit=50&feed='+feedQ);
   if(r.s!==200){
     if(S.feedRefreshing&&Array.isArray(S.posts)&&S.posts.length)return false;
     if(typeof cacheReadFeed==='function'){const cached=await cacheReadFeed();if(cached&&cached.length){S.posts=cached;S.postsErr='';return false}}
     S.postsErr=errMsg(r,'动态加载失败');return false}
-  S.posts=(r.j.posts||[]).map(adoptPost);S.postsErr='';S.postsCursor=r.j.nextCursor||null;
+  S.posts=dedupFeedPosts((r.j.posts||[]).map(adoptPost),true);S.postsErr='';S.postsCursor=r.j.nextCursor||null;
   if(Array.isArray(r.j.ads)){S.ads=r.j.ads;S.adEvery=r.j.adEvery||5;S.adLoad=(S.adLoad||0)+1}
   S.boosts=Array.isArray(r.j.boosts)?r.j.boosts.map(adoptPost):[];S.boostSlots=Array.isArray(r.j.boostSlots)?r.j.boostSlots:[2,7];
   if(typeof cacheWriteFeed==='function')cacheWriteFeed(S.posts);
@@ -167,11 +168,75 @@ function isFollowed(id){if(id==='me')return false;const ids=followingIds();retur
 async function loadMoreFeed(){
   if(!usingNet()||!S.postsCursor||S.postsLoading)return;
   S.postsLoading=1;
-  const r=await api('GET','/api/posts?limit=20&feed='+(S.feed==='follow'?'follow':'rec')+'&cursor='+encodeURIComponent(S.postsCursor));
+  const feedQ=S.feed==='follow'?'follow':S.feed==='time'?'time':'rec';
+  const r=await api('GET','/api/posts?limit=20&feed='+feedQ+'&cursor='+encodeURIComponent(S.postsCursor));
   S.postsLoading=0;
   if(r.s!==200){T(errMsg(r,'加载失败'));return}
-  const more=(r.j.posts||[]).map(adoptPost);
+  const more=dedupFeedPosts((r.j.posts||[]).map(adoptPost));
   const seen=new Set((S.posts||[]).map(p=>p.id));
   S.posts=(S.posts||[]).concat(more.filter(p=>!seen.has(p.id)));
   S.postsCursor=r.j.nextCursor||null;
+}
+/* 首页去重第二层（服务端已做第一层）：同一条原帖的多次转帖只留最新的一条。
+   reset 时清空已见原帖记录（刷新首页）；翻页时接着记，跨页也不重复出现。 */
+function dedupFeedPosts(list,reset){
+  if(reset)S.seenRepostOf={};
+  const seen=S.seenRepostOf=S.seenRepostOf||{};
+  const out=[];
+  for(const p of (list||[])){
+    const key=p&&p.rp&&p.rp.id&&!p.rp.deleted?String(p.rp.id):null;
+    if(key){if(seen[key])continue;seen[key]=1;}
+    out.push(p);
+  }
+  return out;
+}
+function profileKey(id){return String(id==='me'&&SESSION&&SESSION.user?SESSION.user.id:id)}
+/* 资料页帖子：直接问服务器要该作者的帖子（GET /api/posts?author=，带总数 total），
+   不再只从已加载的首页缓存里筛。否则刚发的帖子还没进首页缓存时，资料页会显示 0 条。 */
+async function loadProfilePosts(id,more){
+  if(typeof usingNet!=='function'||!usingNet()||!SESSION)return false;
+  const key=profileKey(id);
+  S.profilePosts=S.profilePosts||{};
+  const cur=S.profilePosts[key]||(S.profilePosts[key]={posts:[],cursor:null,total:null,loading:0,loaded:0,err:''});
+  if(cur.loading)return false;
+  if(cur.loaded&&!more)return false;
+  if(more&&!cur.cursor)return false;
+  cur.loading=1;
+  const r=await api('GET','/api/posts?author='+encodeURIComponent(key)+'&limit=50'+(more&&cur.cursor?'&cursor='+encodeURIComponent(cur.cursor):''));
+  cur.loading=0;
+  if(r.s!==200){cur.err=errMsg(r,'帖子加载失败');if(typeof render==='function')render();return false}
+  const list=(r.j.posts||[]).map(adoptPost);
+  if(more){const seen=new Set(cur.posts.map(p=>p.id));cur.posts=cur.posts.concat(list.filter(p=>!seen.has(p.id)))}
+  else cur.posts=list;
+  cur.cursor=r.j.nextCursor||null;
+  if(typeof r.j.total==='number')cur.total=r.j.total;
+  cur.err='';cur.loaded=1;
+  if(typeof render==='function')render();
+  return true;
+}
+/* 资料页用的帖子列表：服务器取到后用服务器的（哪怕是 0 条）；还没取到时返回 null，调用方先用首页缓存顶着。 */
+function profilePostsOf(id){
+  const cur=S.profilePosts&&S.profilePosts[profileKey(id)];
+  if(cur&&!cur.loading)return cur.posts;
+  return null;
+}
+function profileTotalOf(id){
+  const cur=S.profilePosts&&S.profilePosts[profileKey(id)];
+  return cur&&typeof cur.total==='number'?cur.total:null;
+}
+/* 单条帖子兜底：详情页要的那条不在本机缓存里时，直接向服务器取一次（GET /api/posts/:id）。
+   同时只发一次请求；取不到时记下来，详情页直接显示「帖子不存在」。 */
+function loadOnePost(id){
+  if(typeof usingNet!=='function'||!usingNet()||!SESSION)return Promise.resolve(null);
+  S._onePostPend=S._onePostPend||{};
+  if(S._onePostPend[id])return S._onePostPend[id];
+  const p=api('GET','/api/posts/'+encodeURIComponent(id)).then(r=>{
+    delete S._onePostPend[id];
+    if(!r||r.s!==200||!r.j||!r.j.post){S._onePostMiss=S._onePostMiss||{};S._onePostMiss[id]=1;return null}
+    const post=adoptPost(r.j.post);
+    S.postCache=S.postCache||{};S.postCache[String(post.id)]=post;
+    return post;
+  });
+  S._onePostPend[id]=p;
+  return p;
 }
