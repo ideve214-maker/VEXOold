@@ -19,7 +19,7 @@ export type ImportReviewSettings = {
 };
 export type BackfillJob = {
   id: string;
-  status: "running" | "done" | "stopped" | "failed";
+  status: "running" | "done" | "stopped" | "failed" | "paused";
   /** "all" 或来源 id（服务端 2.1.2 IMPORT_SCOPES） */
   scope: string;
   total: number;
@@ -51,6 +51,7 @@ const JOB_TXT: Record<BackfillJob["status"], { t: string; tone: "ok" | "warn" | 
   done: { t: "已完成", tone: "ok" },
   stopped: { t: "已停止", tone: "muted" },
   failed: { t: "失败", tone: "danger" },
+  paused: { t: "已暂停（AI 不可用）", tone: "warn" },
 };
 
 export function ImportReviewCard({ aiReady, onChanged }: { aiReady: boolean; onChanged?: () => void }) {
@@ -98,6 +99,13 @@ export function ImportReviewCard({ aiReady, onChanged }: { aiReady: boolean; onC
     const r = await mk<{ job: BackfillJob }>("adminAiImportBackfillStop", { method: "POST" });
     if (!r.ok) { flash(r.error); return; }
     flash("已停止补审"); void load();
+  };
+  const resumeBackfill = async () => {
+    setBusy(true);
+    const r = await mk<{ job: BackfillJob }>("adminAiImportBackfillResume", { method: "POST", timeoutMs: 20000 });
+    setBusy(false);
+    if (!r.ok) { flash(r.error); return; }
+    flash("已继续补审，从上次断的地方接着审"); void load();
   };
 
   if (unsupported) {
@@ -184,6 +192,10 @@ export function ImportReviewCard({ aiReady, onChanged }: { aiReady: boolean; onC
         <div className="mt-2">
           {running ? (
             <button type="button" className="h-11 w-full rounded-full border border-danger/50 text-[15px] font-semibold text-danger" onClick={() => void stopBackfill()}>停止补审</button>
+          ) : job?.status === "paused" ? (
+            <PrimaryButton disabled={busy || !aiReady} onClick={() => void resumeBackfill()}>
+              {busy ? "正在继续…" : !aiReady ? "AI 未配置，无法补审" : `继续补审（已审 ${job.done}/${job.total}）`}
+            </PrimaryButton>
           ) : (
             <PrimaryButton disabled={busy || !aiReady || stats.unreviewedPosts + stats.unreviewedComments === 0} onClick={() => void startBackfill()}>
               {busy ? "正在开始…" : !aiReady ? "AI 未配置，无法补审" : stats.unreviewedPosts + stats.unreviewedComments === 0 ? "都已审过" : "开始补审"}

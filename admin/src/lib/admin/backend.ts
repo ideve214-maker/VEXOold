@@ -30,6 +30,8 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminUser: "/api/admin/users/:id",
   adminUserBan: "/api/admin/users/:id/ban",
   adminUserUnban: "/api/admin/users/:id/unban",
+  /** 2.1.3：管理员单独开关某用户的发帖 / 评论权限（服务端新增）。只改权限，不踢会话 */
+  adminUserPermissions: "/api/admin/users/:id/permissions",
   adminUserResetPassword: "/api/admin/users/:id/reset-password",
   adminVipGrant: "/api/admin/vip/grant",
   adminVipRevoke: "/api/admin/vip/revoke",
@@ -61,6 +63,8 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminHotPosts: "/api/admin/hot-posts",
   adminHotPostDelete: "/api/admin/hot-posts/:postId/delete",
   adminHotPostsOrder: "/api/admin/hot-posts/order",
+  /** Bug 7：AI 自动补齐（服务端 2.1.3）；旧服务器没有这个接口时按“暂未开放”处理。 */
+  adminHotPostsAutoFill: "/api/admin/hot-posts/auto-fill",
   adminCommunities: "/api/admin/communities",
   adminCommunity: "/api/admin/communities/:id",
   adminCommunityTakedown: "/api/admin/communities/:id/takedown",
@@ -101,6 +105,7 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminAiImportReview: "/api/admin/ai-moderation/import",
   adminAiImportBackfill: "/api/admin/ai-moderation/import/backfill",
   adminAiImportBackfillStop: "/api/admin/ai-moderation/import/backfill/stop",
+  adminAiImportBackfillResume: "/api/admin/ai-moderation/import/backfill/resume",
   // 管理端 2.0.8：智谱 AI 模型选择（服务端 2.1.0）
   adminAiModel: "/api/admin/ai/model",
   // 管理端 2.0（ADMIN-2.0-SERVER.md）
@@ -218,6 +223,7 @@ export const ENDPOINT_ALIASES: Partial<Record<EndpointName, string[]>> = {
   adminMediaItem: ["/api/admin/media/:id"],
   adminMediaPreview: ["/api/admin/media/:id/preview"],
   adminMediaFile: ["/api/admin/media/:id/file"],
+  adminUserPermissions: ["/api/admin/users/:id/permissions"],
   adminVipGrant: ["/api/admin/vip/grant", "/api/admin/vip"],
   adminVipRevoke: ["/api/admin/vip/revoke"],
   posts: ["/api/posts"],
@@ -1426,6 +1432,13 @@ export type MappedHotPost = {
   audienceLabel: string;
   /** 失效原因（中文），可用时为空。 */
   unavailableReason: string;
+  /** 热度分（Bug 7）：转帖×3 + 点赞×1 + 收藏×2 + 评论×2，再按 48 小时半衰期衰减；旧服务器没有时为 null。 */
+  score: number | null;
+  /** 热度分的四项计数；旧服务器没有时为 null。 */
+  counts: { reposts: number; likes: number; favorites: number; comments: number } | null;
+  /** manual = 管理员手动挑，auto/ai = AI 自动补齐；旧服务器没有时为 manual。
+   *  叫 hotSource 是因为 PostMeta 里已经有个 source（帖子来源，如 v2ex）。 */
+  hotSource: string;
 } & PostMeta;
 
 export const HOT_POSTS_DEFAULT_MAX = 20;
@@ -1444,6 +1457,15 @@ export function mapRemoteHotPost(raw: unknown): MappedHotPost | null {
   const vis = post ? readPostVisibility(post) : { isPublic: null, audience: "", audienceLabel: "" };
   const hidden = !!post && (post.adminHidden === true || post.admin_hidden === true);
   const removed = !!post && (post.deleted === true || post.status === "removed" || !!pick(post, "deletedAt", "deleted_at"));
+  const countsRaw = isRecord(raw.counts) ? raw.counts : null;
+  const counts = countsRaw
+    ? {
+        reposts: asOptionalNumber(countsRaw.reposts) ?? 0,
+        likes: asOptionalNumber(countsRaw.likes) ?? 0,
+        favorites: asOptionalNumber(countsRaw.favorites) ?? 0,
+        comments: asOptionalNumber(countsRaw.comments) ?? 0,
+      }
+    : null;
   const unavailableReason = available
     ? ""
     : !post
@@ -1462,6 +1484,9 @@ export function mapRemoteHotPost(raw: unknown): MappedHotPost | null {
     unavailableReason,
     position: Number.isFinite(position) && position > 0 ? position : 0,
     available,
+    score: asOptionalNumber(pick(raw, "score")),
+    counts,
+    hotSource: asString(pick(raw, "source"), "manual"),
     addedAt: asTime(pick(raw, "addedAtUtc", "addedAt", "added_at")),
     title: (post ? asString(pick(post, "title")).trim() : "") || text.slice(0, 40),
     text,

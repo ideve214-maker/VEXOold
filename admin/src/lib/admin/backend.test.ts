@@ -35,6 +35,7 @@ import {
   hotErrorMessage,
   isFeatureMissing,
   mapRemoteHotPost,
+  DEFAULT_ENDPOINT_MAP,
   parsePostMedia,
   mapRemoteMedia,
   scanStatusLabel,
@@ -687,6 +688,48 @@ describe("mapRemoteHotPost", () => {
       post: { id: "po_p", text: "私", audience: "friends", isPublic: false },
     });
     assert.equal(privatePost!.unavailableReason, "已改为仅好友");
+  });
+});
+
+describe("Bug 7：热门帖子的分数、分类与来源", () => {
+  it("读出服务器给的分数、四项计数、分类和自动补齐来源", () => {
+    const item = mapRemoteHotPost({
+      postId: "po_hot",
+      position: 1,
+      available: true,
+      score: 9,
+      counts: { reposts: 1, likes: 2, favorites: 1, comments: 1 },
+      source: "auto",
+      post: {
+        id: "po_hot",
+        text: "热帖",
+        author: { id: 2, username: "dev", displayName: "开发者" },
+        createdAtUtc: "2026-11-13T03:00:00.000Z",
+        audience: "public",
+        isPublic: true,
+        category: "tech",
+      },
+    });
+    assert.ok(item);
+    assert.equal(item!.score, 9);
+    assert.deepEqual(item!.counts, { reposts: 1, likes: 2, favorites: 1, comments: 1 });
+    assert.equal(item!.hotSource, "auto");
+    assert.equal(item!.category, "tech");
+  });
+  it("旧服务器没有分数/来源时默认 manual、null，不报错", () => {
+    const item = mapRemoteHotPost({
+      postId: "po_old",
+      position: 1,
+      available: true,
+      post: { id: "po_old", text: "旧帖", author: { id: 2, username: "dev" }, createdAtUtc: "2026-11-13T03:00:00.000Z", audience: "public", isPublic: true },
+    });
+    assert.ok(item);
+    assert.equal(item!.score, null);
+    assert.equal(item!.counts, null);
+    assert.equal(item!.hotSource, "manual");
+  });
+  it("自动补齐接口登记在 /api/admin/hot-posts/auto-fill", () => {
+    assert.equal(DEFAULT_ENDPOINT_MAP.adminHotPostsAutoFill, "/api/admin/hot-posts/auto-fill");
   });
 });
 

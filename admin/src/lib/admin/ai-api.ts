@@ -111,9 +111,11 @@ export type AiProviderType = { type: string; name: string; baseUrl: string; mode
 export type AiProvider = {
   id: string; type: string; typeName: string; name: string; baseUrl: string; model: string; keyMasked: string; hasKey: boolean; keyBroken: boolean;
   search: boolean; searchCapable: boolean; enabled: boolean; builtin: boolean; usable: boolean; balanceApi: boolean; blocked: boolean; active: boolean; selected: boolean; priority?: number;
+  purpose: string | null; purposeLabel?: string;
 };
-export type AiProvidersOverview = { providers: AiProvider[]; activeId: string | null; selectedId: string; fallback: boolean; searchProviderId: string | null; types: AiProviderType[]; keyStorage: string; savedId?: string; order?: string[]; failover?: AiFailoverStatus | null };
-export type AiProviderDraft = { type?: string; name?: string; baseUrl?: string; apiKey?: string; model?: string; search?: boolean; enabled?: boolean };
+export type AiProviderPurpose = { id: string; label: string };
+export type AiProvidersOverview = { providers: AiProvider[]; activeId: string | null; selectedId: string; fallback: boolean; searchProviderId: string | null; types: AiProviderType[]; keyStorage: string; savedId?: string; order?: string[]; failover?: AiFailoverStatus | null; purposes?: AiProviderPurpose[] };
+export type AiProviderDraft = { type?: string; name?: string; baseUrl?: string; apiKey?: string; model?: string; search?: boolean; enabled?: boolean; purpose?: string | null };
 
 export const aiQuota = (refresh = false) => call<AiQuotaOverview>("adminAiQuota", { query: refresh ? { refresh: 1 } : {}, timeoutMs: 20000 });
 export const aiQuotaSave = (id: string, patch: { budgetTokens?: number | null; lowBalance?: number | null; stopBalance?: number; stopTokens?: number; cashExempt?: boolean; resetSince?: boolean }) =>

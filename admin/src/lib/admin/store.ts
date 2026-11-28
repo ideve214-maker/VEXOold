@@ -318,6 +318,11 @@ export type AdminState = Persisted & {
   communityDetail: MappedCommunity | null;
   channelMessages: MappedChannelMessage[];
   channelInfo: MappedChannel | null;
+  /** 游标分页（每页 50 条，nextCursor 为空 = 已加载全部；绝不一次拉全量）。 */
+  usersCursor: string | null;
+  usersFilter: { status?: string; q?: string };
+  communitiesCursor: string | null;
+  channelCursor: string | null;
   blockwords: MappedBlockword[];
   securityEvents: MappedSecurityEvent[];
   appeals: MappedAppeal[];
@@ -333,7 +338,7 @@ export type AdminState = Persisted & {
   setDemoMode: (on: boolean) => void;
   banUser: (id: string, reason?: string) => Promise<string | null>;
   unbanUser: (id: string, reason?: string) => Promise<string | null>;
-  updateUser: (id: string, patch: Partial<Pick<Member, "name" | "bio" | "canPost" | "canComment">>) => void;
+  updateUser: (id: string, patch: Partial<Pick<Member, "name" | "bio" | "canPost" | "canComment">>) => Promise<string | null>;
   revealEmail: (id: string) => void;
   resetPassword: (id: string) => Promise<string | null>;
   addUser: (input: { name: string; email: string; vipDays: number }) => string | null;
@@ -343,6 +348,9 @@ export type AdminState = Persisted & {
   setPostCategory: (id: string, category: import("./post-category").PostCategory | null) => Promise<string | null>;
   refreshContent: (opts?: { type?: string; status?: string; q?: string; category?: string; source?: string }) => Promise<void>;
   refreshUsers: (opts?: { status?: string; q?: string }) => Promise<void>;
+  loadMoreUsers: () => Promise<void>;
+  /** 详情页直接点进来时，该用户可能还没翻到所在页：按 id 单独拉一次并补进列表。 */
+  ensureUser: (id: string) => Promise<void>;
   refreshPayments: (opts?: { status?: string; q?: string }) => Promise<void>;
   refreshAudit: () => Promise<void>;
   refreshAnnouncements: () => Promise<void>;
@@ -360,8 +368,10 @@ export type AdminState = Persisted & {
   deleteAnnouncement: (id: string) => Promise<string | null>;
   withdrawAnnouncement: (id: string) => Promise<string | null>;
   refreshCommunities: () => Promise<void>;
+  loadMoreCommunities: () => Promise<void>;
   openCommunity: (id: string, navigate?: boolean) => Promise<string | null>;
   openChannel: (communityId: string, channelId: string, navigate?: boolean) => Promise<string | null>;
+  loadMoreChannelMessages: () => Promise<void>;
   moderateCommunity: (action: remote.CommunityAction, id: string, body: { reason?: string; confirm?: string }) => Promise<string | null>;
   moderateMember: (action: remote.CommunityMemberAction, id: string, userId: string, body: { reason?: string; hours?: number; ban?: boolean }) => Promise<string | null>;
   refreshBlockwords: () => Promise<void>;
@@ -578,6 +588,10 @@ export const useAdmin = create<AdminState>((set, get) => ({
   communityDetail: null,
   channelMessages: [],
   channelInfo: null,
+  usersCursor: null,
+  usersFilter: {},
+  communitiesCursor: null,
+  channelCursor: null,
   blockwords: [],
   securityEvents: [],
   appeals: [],
@@ -766,8 +780,29 @@ export const useAdmin = create<AdminState>((set, get) => ({
     void get().refreshAudit();
     return null;
   },
-  updateUser: (_id, _patch) => {
-    get().flash("暂时不能改资料");
+  updateUser: async (id, patch) => {
+    const perm: { canPost?: boolean; canComment?: boolean } = {};
+    if (typeof patch.canPost === "boolean") perm.canPost = patch.canPost;
+    if (typeof patch.canComment === "boolean") perm.canComment = patch.canComment;
+    if (Object.keys(perm).length === 0) {
+      get().flash("暂时不能改资料");
+      return "暂时不能改资料";
+    }
+    const result = await remote.remoteSetUserPermissions(id, perm);
+    if (!result.ok) {
+      get().flash(result.error);
+      return result.error;
+    }
+    set((s) => ({ members: upsertMember(s.members, toMember(result.data)) }));
+    const changed = [
+      perm.canPost === false ? "禁止发帖" : perm.canPost === true ? "允许发帖" : "",
+      perm.canComment === false ? "禁止评论" : perm.canComment === true ? "允许评论" : "",
+    ]
+      .filter(Boolean)
+      .join("、");
+    get().flash(`已更新 ${result.data.name} 的权限：${changed}（对方不用重新登录）`);
+    void get().refreshAudit();
+    return null;
   },
   revealEmail: (id) => {
     const member = get().members.find((item) => item.id === id);
@@ -867,12 +902,37 @@ export const useAdmin = create<AdminState>((set, get) => ({
     set({ posts: result.data.map(toPost) });
   },
   refreshUsers: async (opts) => {
-    const result = await remote.remoteUsers({ status: opts?.status, q: opts?.q, limit: 100 });
+    const filter = opts ? { status: opts.status, q: opts.q } : get().usersFilter;
+    const result = await remote.remoteUsers({ status: filter.status, q: filter.q, limit: 50 });
     if (!result.ok) {
       get().flash(result.error);
       return;
     }
-    set({ members: result.data.map(toMember) });
+    set({ members: result.data.map(toMember), usersCursor: result.nextCursor ?? null, usersFilter: filter });
+  },
+  loadMoreUsers: async () => {
+    const cursor = get().usersCursor;
+    if (!cursor) return;
+    const filter = get().usersFilter;
+    const result = await remote.remoteUsers({ status: filter.status, q: filter.q, limit: 50, cursor });
+    if (!result.ok) {
+      get().flash(result.error);
+      return;
+    }
+    const fresh = result.data.map(toMember);
+    set((s) => {
+      const seen = new Set(s.members.map((m) => m.id));
+      return {
+        members: [...s.members, ...fresh.filter((m) => !seen.has(m.id))],
+        usersCursor: result.nextCursor ?? null,
+      };
+    });
+  },
+  ensureUser: async (id) => {
+    if (get().members.some((m) => m.id === id)) return;
+    const result = await remote.remoteUser(id);
+    if (!result.ok) return;
+    set((s) => ({ members: upsertMember(s.members, toMember(result.data)) }));
   },
   refreshPayments: async (opts) => {
     const result = await remote.remotePayments({ status: opts?.status, q: opts?.q, limit: 50 });
@@ -1137,12 +1197,28 @@ export const useAdmin = create<AdminState>((set, get) => ({
     return null;
   },
   refreshCommunities: async () => {
-    const result = await remote.remoteCommunities();
+    const result = await remote.remoteCommunities({ limit: 50 });
     if (!result.ok) {
       get().flash(result.error);
       return;
     }
-    set({ communities: result.data });
+    set({ communities: result.data, communitiesCursor: result.nextCursor ?? null });
+  },
+  loadMoreCommunities: async () => {
+    const cursor = get().communitiesCursor;
+    if (!cursor) return;
+    const result = await remote.remoteCommunities({ limit: 50, cursor });
+    if (!result.ok) {
+      get().flash(result.error);
+      return;
+    }
+    set((s) => {
+      const seen = new Set(s.communities.map((c) => c.id));
+      return {
+        communities: [...s.communities, ...result.data.filter((c) => !seen.has(c.id))],
+        communitiesCursor: result.nextCursor ?? null,
+      };
+    });
   },
   openCommunity: async (id, navigate = true) => {
     const result = await remote.remoteCommunity(id);
@@ -1161,10 +1237,28 @@ export const useAdmin = create<AdminState>((set, get) => ({
       get().flash(result.error);
       return result.error;
     }
-    set({ channelMessages: result.data.messages, channelInfo: result.data.channel });
+    set({ channelMessages: result.data.messages, channelInfo: result.data.channel, channelCursor: result.data.nextCursor });
     const nav = get().nav;
     if (navigate && (nav.name !== "channel" || nav.channelId !== channelId)) get().go("channel", communityId, channelId);
     return null;
+  },
+  loadMoreChannelMessages: async () => {
+    const cursor = get().channelCursor;
+    const channelId = get().nav.channelId;
+    if (!cursor || !channelId) return;
+    const result = await remote.remoteChannelMessages(channelId, 50, cursor);
+    if (!result.ok) {
+      get().flash(result.error);
+      return;
+    }
+    // 频道消息按时间正序展示（旧的在上）：更早的一页追加到前面。
+    set((s) => {
+      const seen = new Set(s.channelMessages.map((m) => m.id));
+      return {
+        channelMessages: [...result.data.messages.filter((m) => !seen.has(m.id)), ...s.channelMessages],
+        channelCursor: result.data.nextCursor,
+      };
+    });
   },
   moderateCommunity: async (action, id, body) => {
     const result = await remote.remoteCommunityAction(action, id, body);
@@ -1401,10 +1495,10 @@ function applyConnection(status: ConnectionStatus) {
 }
 
 export async function pullRemoteUsers(): Promise<number> {
-  const result = await remote.remoteUsers({ limit: 100 });
+  const result = await remote.remoteUsers({ limit: 50 });
   if (!result.ok) return 0;
   const members = result.data.map(toMember);
-  useAdmin.setState({ members });
+  useAdmin.setState({ members, usersCursor: result.nextCursor ?? null, usersFilter: {} });
   return members.length;
 }
 

@@ -24,6 +24,7 @@ export function HotScreen() {
   const [max, setMax] = useState(20);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [autoFilling, setAutoFilling] = useState(false);
   const [removing, setRemoving] = useState<MappedHotPost | null>(null);
   const [busyRemove, setBusyRemove] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -99,6 +100,20 @@ export function HotScreen() {
     flash(res.data.already ? "这条帖子已不在热门里" : "已移出热门");
   };
 
+  // Bug 7：AI 自动补齐——只填满空位，按热度分从高到低补；手动挑的不动。
+  const autoFill = async () => {
+    setAutoFilling(true);
+    const res = await remote.remoteAutoFillHotPosts();
+    setAutoFilling(false);
+    if (!res.ok) {
+      flash(res.missing ? "服务器暂未开放此功能" : res.error);
+      return;
+    }
+    apply(res.data);
+    const n = res.data.added?.length ?? 0;
+    flash(n > 0 ? `已自动补齐 ${n} 条` : "没有可补的热门帖子");
+  };
+
   const footer =
     feed !== "ok" ? undefined : dirty ? (
       <div className="flex gap-2 border-t border-line bg-surface px-4 py-3 pb-safe">
@@ -110,10 +125,18 @@ export function HotScreen() {
         </button>
       </div>
     ) : (
-      <div className="border-t border-line bg-surface px-4 py-3 pb-safe">
+      <div className="flex gap-2 border-t border-line bg-surface px-4 py-3 pb-safe">
         <button
           type="button"
-          className="h-11 w-full rounded-full bg-primary font-semibold text-on-primary disabled:opacity-50"
+          className="h-11 flex-1 rounded-full bg-subtle font-semibold disabled:opacity-50"
+          disabled={full || autoFilling}
+          onClick={() => void autoFill()}
+        >
+          {autoFilling ? "正在补齐…" : "AI 自动补齐"}
+        </button>
+        <button
+          type="button"
+          className="h-11 flex-[2] rounded-full bg-primary font-semibold text-on-primary disabled:opacity-50"
           disabled={full}
           onClick={() => setAdding(true)}
         >
@@ -134,6 +157,7 @@ export function HotScreen() {
         <>
           <DataHint>
             这里的帖子会按顺序出现在用户首页的“热门话题”栏，只有公开的帖子能加入。共 {items.length}/{max} 条。
+            热度分按转帖、点赞、收藏、评论算，分数越高越热；点“AI 自动补齐”会把分数最高的帖子填满空位，手动挑的不动。
             {items.length === 0 ? " 一条都没挑时，首页会显示自动推荐。" : ""}
           </DataHint>
           {dirty && <p className="px-4 pb-2 text-[13px] text-primary">顺序已调整，记得点下方“保存顺序”。</p>}
@@ -149,6 +173,14 @@ export function HotScreen() {
                     {!item.available && item.unavailableReason && <span className="text-danger">{item.unavailableReason}</span>}
                     <span>{sanitizeText(item.authorName) || "未知作者"}</span>
                     {item.postTime && <span>· {item.postTime}</span>}
+                    <MetaPills category={item.category} sourceLabel={item.sourceLabel} />
+                    {item.score != null && (
+                      <span title={item.counts ? `转 ${item.counts.reposts} · 赞 ${item.counts.likes} · 藏 ${item.counts.favorites} · 评 ${item.counts.comments}` : undefined}>
+                        · 热度 {item.score}
+                      </span>
+                    )}
+                    {item.hotSource === "auto" && <Pill tone="ok">自动补齐</Pill>}
+                    {item.hotSource === "ai" && <Pill tone="ok">AI 自动</Pill>}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">

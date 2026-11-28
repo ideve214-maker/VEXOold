@@ -55,7 +55,7 @@ import {
 } from "./backend";
 
 export type RemoteError = { ok: false; error: string; status: number; json: unknown; retryAfter?: number | null; missing?: boolean };
-export type RemoteOk<T> = { ok: true; data: T; json: unknown; status: number; total?: number | null; truncated?: boolean };
+export type RemoteOk<T> = { ok: true; data: T; json: unknown; status: number; total?: number | null; truncated?: boolean; nextCursor?: string | null };
 export type Remote<T> = RemoteOk<T> | RemoteError;
 
 function fail(res: RequestResult, fallback: string): RemoteError {
@@ -73,6 +73,14 @@ function ok<T>(res: RequestResult, data: T): RemoteOk<T> {
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+/** 游标分页：服务端返回的 nextCursor（用户列表是数字 id，其余是 createdAt:id 组合串），没有就是 null。 */
+function nextCursorOf(json: unknown): string | null {
+  const rec = asRecord(json);
+  const v = rec ? rec.nextCursor : undefined;
+  if (v === undefined || v === null || v === "") return null;
+  return String(v);
 }
 
 export async function remoteLogin(username: string, password: string): Promise<Remote<{ token: string; admin: MappedAdmin; expiresAt: number | null }>> {
@@ -119,7 +127,7 @@ export async function remoteUsers(query?: Record<string, string | number | undef
   const rows = extractList(res.json)
     .map(mapRemoteUser)
     .filter((x): x is MappedMember => !!x);
-  return ok(res, rows);
+  return { ...ok(res, rows), nextCursor: nextCursorOf(res.json) };
 }
 
 export async function remoteUser(id: string): Promise<Remote<MappedMember>> {
@@ -142,6 +150,17 @@ export async function remoteUnban(id: string, reason?: string): Promise<Remote<M
   if (!res.ok) return fail(res, "解除封禁失败");
   const u = mapRemoteUser(unwrapUser(res.json));
   return u ? ok(res, u) : fail(res, "解除封禁失败");
+}
+
+/** 2.1.3：单独开关发帖 / 评论权限。只传要改的字段；服务端只改权限，不踢会话。 */
+export async function remoteSetUserPermissions(
+  id: string,
+  patch: { canPost?: boolean; canComment?: boolean },
+): Promise<Remote<MappedMember>> {
+  const res = await apiRequest("adminUserPermissions", { method: "POST", params: { id }, body: patch, timeoutMs: 8000 });
+  if (!res.ok) return fail(res, "权限修改失败");
+  const u = mapRemoteUser(unwrapUser(res.json));
+  return u ? ok(res, u) : fail(res, "权限修改失败");
 }
 
 export async function remoteResetPassword(id: string): Promise<Remote<{ user: MappedMember | null; temporaryPassword: string; mustChangePw: boolean }>> {
@@ -371,13 +390,13 @@ export async function remoteWithdrawAnnouncement(id: string): Promise<Remote<Map
   return item ? ok(res, item) : fail(res, "下线公告失败");
 }
 
-export async function remoteCommunities(): Promise<Remote<MappedCommunity[]>> {
-  const res = await apiRequest("adminCommunities", { query: { limit: 100 }, timeoutMs: 8000 });
+export async function remoteCommunities(query?: Record<string, string | number | undefined>): Promise<Remote<MappedCommunity[]>> {
+  const res = await apiRequest("adminCommunities", { query: { limit: 50, ...(query || {}) }, timeoutMs: 8000 });
   if (!res.ok) return fail(res, "无法获取社区列表");
   const rows = extractList(res.json)
     .map(mapRemoteCommunity)
     .filter((x): x is MappedCommunity => !!x);
-  return ok(res, rows);
+  return { ...ok(res, rows), nextCursor: nextCursorOf(res.json) };
 }
 
 export async function remoteCommunity(id: string): Promise<Remote<MappedCommunity>> {
@@ -387,14 +406,14 @@ export async function remoteCommunity(id: string): Promise<Remote<MappedCommunit
   return item ? ok(res, item) : fail(res, "无法解析社区");
 }
 
-export async function remoteChannelMessages(id: string, limit = 80): Promise<Remote<{ channel: MappedChannel | null; messages: MappedChannelMessage[] }>> {
-  const res = await apiRequest("adminChannelMessages", { params: { id }, query: { limit }, timeoutMs: 8000 });
+export async function remoteChannelMessages(id: string, limit = 50, cursor?: string | null): Promise<Remote<{ channel: MappedChannel | null; messages: MappedChannelMessage[]; nextCursor: string | null }>> {
+  const res = await apiRequest("adminChannelMessages", { params: { id }, query: { limit, cursor: cursor || undefined }, timeoutMs: 8000 });
   if (!res.ok) return fail(res, "无法获取频道消息");
   const rec = asRecord(res.json);
   const channel = rec ? mapRemoteChannel(rec.channel, asStringSafe(rec, "communityId")) : null;
   const raw = rec && Array.isArray(rec.messages) ? rec.messages : extractList(res.json);
   const messages = raw.map(mapRemoteChannelMessage).filter((x): x is MappedChannelMessage => !!x);
-  return ok(res, { channel, messages });
+  return ok(res, { channel, messages, nextCursor: nextCursorOf(res.json) });
 }
 
 function asStringSafe(rec: Record<string, unknown> | null, key: string): string {
@@ -560,7 +579,8 @@ export async function remotePublishAnnouncement(id: string): Promise<Remote<Publ
   return ok(res, { announcement: item, already: !!(rec && rec.already === true), withdrawnIds: readWithdrawnIds(res.json) });
 }
 
-export type HotList = { items: MappedHotPost[]; max: number; already: boolean };
+/** Bug 7：added = 这次自动补齐新加的帖子 id（旧服务器没有 auto-fill 接口时走 missing）。 */
+export type HotList = { items: MappedHotPost[]; max: number; already: boolean; added?: string[] };
 
 function hotFail(res: RequestResult, fallback: string): RemoteError {
   const out = fail(res, fallback);
@@ -570,7 +590,8 @@ function hotFail(res: RequestResult, fallback: string): RemoteError {
 function hotOk(res: RequestResult): RemoteOk<HotList> {
   const rec = asRecord(res.json);
   const list = mapHotPostList(res.json);
-  return ok(res, { ...list, already: !!(rec && rec.already === true) });
+  const added = rec && Array.isArray(rec.added) ? rec.added.filter((x): x is string => typeof x === "string") : undefined;
+  return ok(res, { ...list, already: !!(rec && rec.already === true), added });
 }
 
 export async function remoteHotPosts(): Promise<Remote<HotList>> {
@@ -582,6 +603,13 @@ export async function remoteHotPosts(): Promise<Remote<HotList>> {
 export async function remoteAddHotPost(postId: string): Promise<Remote<HotList>> {
   const res = await apiRequest("adminHotPosts", { method: "POST", body: { postId }, timeoutMs: 8000 });
   if (!res.ok) return hotFail(res, "加入热门失败");
+  return hotOk(res);
+}
+
+/** Bug 7：AI 自动补齐——只填满空位，按热度分从高到低补；手动挑的不动。 */
+export async function remoteAutoFillHotPosts(): Promise<Remote<HotList>> {
+  const res = await apiRequest("adminHotPostsAutoFill", { method: "POST", body: {}, timeoutMs: 15000 });
+  if (!res.ok) return hotFail(res, "自动补齐失败");
   return hotOk(res);
 }
 

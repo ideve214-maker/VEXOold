@@ -1,8 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  adjBody, cleanOverrides, creatingText, diffSettings, makePersonasApi, normalizeStatPost, parseAdj, parseCount, parseTags,
-  pctToRate, previewShown, rateToPct, resolvePersonaAvatar, sourceErrorText, type CallFn, type PersonaSettings,
+  adjBody, applyFrequencyPreset, cleanOverrides, creatingText, dailyBudgetText, diffSettings, intervalRangeText,
+  makePersonasApi, normalizeStatPost, outOfRangeHint, parseAdj, parseBoundedCount, parseCount, parseTags,
+  pctToRate, presetIdOf, previewShown, rateToPct, resolvePersonaAvatar, sourceErrorText, validatePersonaSettings,
+  type CallFn, type PersonaSettings,
 } from "./personas.ts";
 
 const base: PersonaSettings = {
@@ -12,6 +14,7 @@ const base: PersonaSettings = {
   categories: ["news", "politics", "sports", "economy"],
   limits: { maxActionsPerTick: 60, aiConcurrency: 2, maxAiCommentsPerPost: 3 },
   avatarStyles: ["notionists", "lorelei"], notifyOnLike: true,
+  fastIntervalSeconds: 5, fastBatch: 50,
 };
 
 /** 假后端：记录每次调用，按接口名返回预设结果；没登记的接口模拟旧服务器 404。 */
@@ -187,5 +190,60 @@ describe("AI 账号头像（avatar.path / url / fallback）", () => {
     assert.ok(!isSafeRelativePath("https://evil.example/x"));
     assert.ok(!isSafeRelativePath("/a b"));
     assert.ok(!isSafeRelativePath("/\\evil"));
+  });
+});
+
+describe("Bug 8：频率预设与范围", () => {
+  it("有界数字：超出范围返回 null；账号数量仍不设上限", () => {
+    assert.equal(parseBoundedCount("60", 5, 120), 60);
+    assert.equal(parseBoundedCount("121", 5, 120), null);
+    assert.equal(parseBoundedCount("999999999", 5, 120), null);
+    assert.equal(parseBoundedCount("4", 5, 120), null);
+    assert.equal(parseCount("100000"), 100000);
+  });
+  it("预设：慢/标准/快都在新范围内；改过一个数就是自定义", () => {
+    const slow = applyFrequencyPreset(base, "slow");
+    assert.equal(slow.defaults.postIntervalMinutes, 120);
+    assert.equal(slow.defaults.actionIntervalMinutes, 60);
+    assert.equal(slow.limits.maxActionsPerTick, 20);
+    assert.equal(slow.limits.aiConcurrency, 1);
+    assert.equal(presetIdOf(slow), "slow");
+    const fast = applyFrequencyPreset(base, "fast");
+    assert.equal(fast.defaults.postIntervalMinutes, 30);
+    assert.equal(fast.limits.maxActionsPerTick, 50);
+    assert.equal(fast.limits.aiConcurrency, 2);
+    assert.equal(presetIdOf(fast), "fast");
+    assert.equal(presetIdOf(base), "custom");
+    const tweaked = applyFrequencyPreset(base, "standard");
+    tweaked.defaults.postIntervalMinutes = 61;
+    assert.equal(presetIdOf(tweaked), "custom");
+    assert.equal(applyFrequencyPreset(base, "standard").defaults.postIntervalMinutes, 60);
+  });
+  it("每档都说清实际随机范围和每天的量", () => {
+    assert.equal(intervalRangeText(20), "20 分钟 → 实际 10–30 分钟随机");
+    assert.equal(intervalRangeText(60), "60 分钟 → 实际 30–90 分钟随机");
+    const s = applyFrequencyPreset(base, "standard");
+    assert.equal(dailyBudgetText(s), "约每天每账号发 24 条、做 72 次动作；120 个账号合计约每天 2880 条帖子");
+  });
+  it("校验只拦改过的字段：老默认值（480/60）不改也能保存", () => {
+    assert.deepEqual(validatePersonaSettings(base, base), []);
+    const changed = structuredClone(base);
+    changed.defaults.postIntervalMinutes = 999;
+    assert.deepEqual(validatePersonaSettings(changed, base), ["发帖间隔请填 5 到 120 之间"]);
+    const bad2 = structuredClone(base);
+    bad2.limits.aiConcurrency = 5;
+    bad2.limits.maxActionsPerTick = 51;
+    assert.deepEqual(validatePersonaSettings(bad2, base), ["每轮动作请填 1 到 50 之间", "AI 并发请填 1 到 2 之间"]);
+    const bad3 = structuredClone(base);
+    bad3.defaults.likeRate = 1.5;
+    assert.deepEqual(validatePersonaSettings(bad3, base), ["点赞概率请填 0% 到 100% 之间"]);
+    // 没传 orig 时全量校验：默认 480/60 本身就超新上限。
+    assert.ok(validatePersonaSettings(base).includes("发帖间隔请填 5 到 120 之间"));
+    assert.ok(validatePersonaSettings(base).includes("每轮动作请填 1 到 50 之间"));
+  });
+  it("老值超上限时给提示，不超不提示", () => {
+    assert.match(outOfRangeHint("postIntervalMinutes", 480), /超出新上限/);
+    assert.equal(outOfRangeHint("postIntervalMinutes", 60), "");
+    assert.equal(outOfRangeHint("maxActionsPerTick", 50), "");
   });
 });

@@ -5,8 +5,9 @@ import { sanitizeText } from "@/lib/admin/sanitize";
 import { NEEDS_SERVER_UPDATE, personasApi as api, ZHIPU_MODELS, zhipuModelLabel } from "@/lib/admin/ai-api";
 import {
   CATEGORIES, categoryLabel, cleanOverrides, creatingText, DEFAULT_FIELDS, diffSettings, fmtTime, kindLabel, KIND_LABEL,
-  MODEL_SOURCE_LABEL, parseCount, resolvePersonaAvatar, parseTags, pctToRate, rateToPct, sourceErrorText, STATUS_LABEL, SUGGESTED_PERSONA_MODEL,
-  type AvatarStyle, type PersonaAccount, type PersonaDefaults, type PersonaLogRow, type PersonaSettings, type PersonaSource,
+  MODEL_SOURCE_LABEL, parseBoundedCount, parseCount, resolvePersonaAvatar, parseTags, pctToRate, rateToPct, sourceErrorText, STATUS_LABEL, SUGGESTED_PERSONA_MODEL,
+  applyFrequencyPreset, dailyBudgetText, FREQUENCY_PRESETS, intervalRangeText, outOfRangeHint, PERSONA_SETTING_LIMITS, presetIdOf, validatePersonaSettings,
+  type AvatarStyle, type FrequencyPresetId, type PersonaAccount, type PersonaDefaults, type PersonaLogRow, type PersonaSettings, type PersonaSource,
   type PersonasOverview, type RunAction, type RunKind,
 } from "@/lib/admin/personas";
 import { ConfirmSheet, EmptyState, Field, inputClass, Pill, PrimaryButton, Screen, Seg, Sheet } from "./ui";
@@ -146,7 +147,8 @@ function OverviewTab() {
     const acts = r.data.result?.actions || [];
     setActions(acts);
     if (r.data.settings) fill(r.data);
-    flash(`跑完一轮：成功 ${acts.filter((a) => a.ok).length} / ${acts.length}`);
+    const left = (r.data.result?.totalDue || 0) - (r.data.result?.ran || 0);
+    flash(`跑完一轮：成功 ${acts.filter((a) => a.ok).length} / ${acts.length}` + (left > 0 ? `，还剩 ${left} 个账号没跑，再跑一轮继续` : ""));
   };
   const stopAll = async () => {
     setStopping(true);
@@ -217,6 +219,33 @@ function OverviewTab() {
       </Card>
 
       <Card>
+        <div className="text-[15px] font-semibold">两条通道</div>
+        <p className="text-[12px] leading-4 text-muted">AI 通道和快速通道各自独立运行：AI 慢了、失败了也不会堵住快速通道；账号数量按上面「账号数量」目标数来，两条通道轮着用同一批账号。</p>
+        {st.pipelines ? (
+          <div className="mt-2 space-y-2 text-[13px]">
+            <div className="rounded-xl bg-subtle px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">AI 通道 · 按频率运行</span>
+                {st.pipelines.ai.running ? <Pill tone="ok">运行中</Pill> : <Pill tone="muted">未运行</Pill>}
+              </div>
+              <p className="mt-1 leading-5 text-muted">发帖 / 评论 / 回复 / 小组发言（要调 AI）：发帖间隔 {st.pipelines.ai.postIntervalMinutes} 分钟，动作间隔 {st.pipelines.ai.actionIntervalMinutes} 分钟，并发 {st.pipelines.ai.concurrency}。</p>
+              {st.pipelines.ai.lastTickAt ? <p className="text-muted">上次 {fmtTime(st.pipelines.ai.lastTickAt)}</p> : null}
+            </div>
+            <div className="rounded-xl bg-subtle px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">快速通道 · 持续运行</span>
+                {st.pipelines.fast.running ? <Pill tone="ok">运行中</Pill> : <Pill tone="muted">未运行</Pill>}
+              </div>
+              <p className="mt-1 leading-5 text-muted">浏览 / 点赞 / 收藏 / 转帖 / 入组（不调 AI）：每 {st.pipelines.fast.intervalSeconds} 秒一轮，每轮最多 {st.pipelines.fast.batch} 个账号，{st.pipelines.fast.workers} 个并行。</p>
+              {st.pipelines.fast.lastFastAt ? <p className="text-muted">上次 {fmtTime(st.pipelines.fast.lastFastAt)}</p> : null}
+            </div>
+          </div>
+        ) : (
+          <p className="mt-2 text-[13px] text-muted">服务器还是旧版本，没有两条通道的信息，更新服务端后这里会显示。</p>
+        )}
+      </Card>
+
+      <Card>
         <div className="text-[15px] font-semibold">手动跑一轮</div>
         <p className="text-[12px] leading-4 text-muted">测试用，马上让 AI 账号做一轮动作。</p>
         <div className="mt-2 flex gap-2">
@@ -231,7 +260,7 @@ function OverviewTab() {
         {actions && (
           actions.length === 0 ? <p className="mt-2 text-[13px] text-muted">这一轮没有动作。</p> : (
             <ul className="mt-2 divide-y divide-line text-[13px]">
-              {actions.slice(0, 30).map((x, i) => (
+              {actions.map((x, i) => (
                 <li key={i} className="flex items-center gap-2 py-1.5">
                   <span className="font-semibold">{kindLabel(x.kind)}</span>
                   <span className="text-muted">账号 {x.userId}</span>
@@ -270,12 +299,12 @@ function OverviewTab() {
   );
 }
 
-// 数字输入：本地保留原文，合法时回调
-function NumInput({ value, onChange, rate, label, placeholder, testId }: { value: number | null | undefined; onChange: (v: number | null, ok: boolean) => void; rate?: boolean; label: string; placeholder?: string; testId?: string }) {
+// 数字输入：本地保留原文，合法时回调；传 min/max 时超出范围标红（Bug 8：有界数字）。
+function NumInput({ value, onChange, rate, label, placeholder, testId, min, max, hint }: { value: number | null | undefined; onChange: (v: number | null, ok: boolean) => void; rate?: boolean; label: string; placeholder?: string; testId?: string; min?: number; max?: number; hint?: string }) {
   const show = (v: number | null | undefined) => (v === null || v === undefined ? "" : rate ? rateToPct(v) : String(v));
   const [s, setS] = useState(show(value));
   useEffect(() => setS(show(value)), [value]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bad = s.trim() !== "" && (rate ? pctToRate(s) === null : parseCount(s) === null);
+  const bad = s.trim() !== "" && (rate ? pctToRate(s) === null : min !== undefined && max !== undefined ? parseBoundedCount(s, min, max) === null : parseCount(s) === null);
   return (
     <Field label={label}>
       <input
@@ -288,10 +317,11 @@ function NumInput({ value, onChange, rate, label, placeholder, testId }: { value
           const t = e.target.value;
           setS(t);
           if (t.trim() === "") { onChange(null, true); return; }
-          const v = rate ? pctToRate(t) : parseCount(t);
+          const v = rate ? pctToRate(t) : min !== undefined && max !== undefined ? parseBoundedCount(t, min, max) : parseCount(t);
           onChange(v, v !== null);
         }}
       />
+      {hint && <span className="mt-1 block text-[12px] leading-4 text-muted">{hint}</span>}
     </Field>
   );
 }
@@ -303,6 +333,8 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
   const [styles, setStyles] = useState<AvatarStyle[] | null>(null);
   const [stylesErr, setStylesErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // Bug 8：默认只显示 3 个预设 + 算出来的范围和每天的量；12 个数字收到“高级”里。
+  const [advanced, setAdvanced] = useState(false);
   useEffect(() => { if (open) { setD(structuredClone(settings)); setBad(new Set()); } }, [open, settings]);
   useEffect(() => {
     if (!open || styles) return;
@@ -322,6 +354,9 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
 
   const submit = async () => {
     if (bad.size) { flash("有数字填得不对，请检查标红的输入框"); return; }
+    // 只拦这次改过的字段：已存的老值（如默认发帖间隔 480 分钟）超出新上限时不拦着。
+    const errs = validatePersonaSettings(d, settings);
+    if (errs.length) { flash(errs[0]); return; }
     if (!changed) { flash("没有改动"); return; }
     setBusy(true); await onSave(patch); setBusy(false);
   };
@@ -348,31 +383,75 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
 
         <div className="mt-3 text-[14px] font-semibold">安静时段（北京时间）</div>
         <div className="grid grid-cols-3 gap-2">
-          <NumInput label="开始（点）" value={d.activeHours.quietStart} onChange={(v, ok) => num("quietStart", v, ok && (v === null || v <= 23), (n) => setD((x) => ({ ...x, activeHours: { ...x.activeHours, quietStart: n } })))} />
-          <NumInput label="结束（点）" value={d.activeHours.quietEnd} onChange={(v, ok) => num("quietEnd", v, ok && (v === null || v <= 23), (n) => setD((x) => ({ ...x, activeHours: { ...x.activeHours, quietEnd: n } })))} />
+          <NumInput label="开始（点）" value={d.activeHours.quietStart} min={0} max={23} onChange={(v, ok) => num("quietStart", v, ok, (n) => setD((x) => ({ ...x, activeHours: { ...x.activeHours, quietStart: n } })))} />
+          <NumInput label="结束（点）" value={d.activeHours.quietEnd} min={0} max={24} onChange={(v, ok) => num("quietEnd", v, ok, (n) => setD((x) => ({ ...x, activeHours: { ...x.activeHours, quietEnd: n } })))} />
           <NumInput label="活跃度 %" rate value={d.activeHours.quietFactor} onChange={(v, ok) => num("quietFactor", v, ok, (n) => setD((x) => ({ ...x, activeHours: { ...x.activeHours, quietFactor: n } })))} />
         </div>
 
-        <div className="mt-3 text-[14px] font-semibold">默认频率</div>
-        <p className="mb-1 text-[12px] text-muted">间隔是平均值，实际随机 ±50%。</p>
-        <div className="grid grid-cols-2 gap-x-2">
-          {DEFAULT_FIELDS.map((f) => (
-            <NumInput key={f.key} label={f.label} rate={f.rate} value={d.defaults[f.key]} testId={"personas-def-" + f.key}
-              onChange={(v, ok) => num("d." + f.key, v, ok, (n) => setD((x) => ({ ...x, defaults: { ...x.defaults, [f.key]: n } })))} />
-          ))}
+        <div className="mt-3 text-[14px] font-semibold">频率预设</div>
+        <div className="mt-1 grid grid-cols-3 gap-2" data-testid="personas-presets">
+          {FREQUENCY_PRESETS.map((p) => {
+            const active = presetIdOf(d) === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                data-testid={"personas-preset-" + p.id}
+                onClick={() => setD((x) => applyFrequencyPreset(x, p.id as FrequencyPresetId))}
+                className={"rounded-xl border px-2 py-2 text-left " + (active ? "border-primary bg-subtle" : "border-line bg-surface")}
+              >
+                <span className="block text-[14px] font-semibold">{p.label}{active ? " · 当前" : ""}</span>
+                <span className="mt-0.5 block text-[11px] leading-4 text-muted">{p.desc}</span>
+              </button>
+            );
+          })}
         </div>
+        <p className="mt-1 text-[12px] leading-4 text-muted">
+          {presetIdOf(d) === "custom" ? "当前是自定义频率。" : ""}
+          {intervalRangeText(d.defaults.postIntervalMinutes)}；{intervalRangeText(d.defaults.actionIntervalMinutes)}。
+        </p>
+        <p className="text-[12px] leading-4 text-muted">{dailyBudgetText(d)}</p>
+        {(outOfRangeHint("postIntervalMinutes", d.defaults.postIntervalMinutes) || outOfRangeHint("actionIntervalMinutes", d.defaults.actionIntervalMinutes)) && (
+          <p className="mt-1 text-[12px] leading-4 text-danger">
+            {outOfRangeHint("postIntervalMinutes", d.defaults.postIntervalMinutes) || outOfRangeHint("actionIntervalMinutes", d.defaults.actionIntervalMinutes)}
+          </p>
+        )}
+        <button type="button" className="mt-2 text-[13px] font-semibold text-primary" data-testid="personas-advanced-toggle" onClick={() => setAdvanced((v) => !v)}>
+          {advanced ? "收起高级设置 ▲" : "高级：调具体数字 ▼"}
+        </button>
+        {advanced && (
+          <>
+            <div className="mt-2 text-[14px] font-semibold">默认频率</div>
+            <p className="mb-1 text-[12px] text-muted">间隔是平均值，实际随机 ±50%；超出范围的数字会标红，保存时也会拦住。</p>
+            <div className="grid grid-cols-2 gap-x-2">
+              {DEFAULT_FIELDS.map((f) => {
+                const lim = PERSONA_SETTING_LIMITS[f.key];
+                return (
+                  <NumInput key={f.key} label={f.label} rate={f.rate} value={d.defaults[f.key]} testId={"personas-def-" + f.key}
+                    min={f.rate ? undefined : lim?.min} max={f.rate ? undefined : lim?.max}
+                    hint={f.key === "postIntervalMinutes" || f.key === "actionIntervalMinutes" ? intervalRangeText(d.defaults[f.key]) : undefined}
+                    onChange={(v, ok) => num("d." + f.key, v, ok, (n) => setD((x) => ({ ...x, defaults: { ...x.defaults, [f.key]: n } })))} />
+                );
+              })}
+            </div>
+          </>
+        )}
 
         <div className="mt-3 text-[14px] font-semibold">内容分类</div>
         <div className="flex flex-wrap gap-x-4">
           {catList.map((c) => <Check key={c} on={d.categories.includes(c)} onChange={(on) => setD({ ...d, categories: toggleIn(d.categories, c, on) })}>{categoryLabel(c)}</Check>)}
         </div>
 
-        <div className="mt-3 text-[14px] font-semibold">上限</div>
-        <div className="grid grid-cols-3 gap-2">
-          <NumInput label="每轮动作" value={d.limits.maxActionsPerTick} onChange={(v, ok) => num("maxActionsPerTick", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxActionsPerTick: n } })))} />
-          <NumInput label="AI 并发" value={d.limits.aiConcurrency} onChange={(v, ok) => num("aiConcurrency", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, aiConcurrency: n } })))} />
-          <NumInput label="每帖 AI 评论" value={d.limits.maxAiCommentsPerPost} onChange={(v, ok) => num("maxAiCommentsPerPost", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxAiCommentsPerPost: n } })))} />
-        </div>
+        {advanced && (
+          <>
+            <div className="mt-3 text-[14px] font-semibold">上限</div>
+            <div className="grid grid-cols-3 gap-2">
+              <NumInput label="每轮动作" value={d.limits.maxActionsPerTick} min={1} max={50} onChange={(v, ok) => num("maxActionsPerTick", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxActionsPerTick: n } })))} />
+              <NumInput label="AI 并发" value={d.limits.aiConcurrency} min={1} max={2} onChange={(v, ok) => num("aiConcurrency", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, aiConcurrency: n } })))} />
+              <NumInput label="每帖 AI 评论" value={d.limits.maxAiCommentsPerPost} min={0} max={5} onChange={(v, ok) => num("maxAiCommentsPerPost", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxAiCommentsPerPost: n } })))} />
+            </div>
+          </>
+        )}
 
         <div className="mt-3 text-[14px] font-semibold">头像风格</div>
         {stylesErr && <p className="text-[12px] text-muted">{stylesErr === NEEDS_SERVER_UPDATE ? "头像风格列表需服务端更新" : stylesErr}</p>}
@@ -468,11 +547,11 @@ function AccountsTab() {
                 <span className="block text-[12px] text-muted">帖 {acc.counts?.posts ?? 0} · 评 {acc.counts?.comments ?? 0} · 赞 {acc.counts?.likes ?? 0} · 最近 {fmtTime(acc.lastActionAt)}</span>
               </span>
             </button>
-            {acc.status !== "retired" && acc.status !== "creating" && (
+            {acc.status !== "creating" && (
               <div className="mt-2 flex justify-end gap-2">
-                {acc.status === "paused"
-                  ? <button type="button" className={btnSoft} onClick={() => void quick(acc, "active")}>恢复</button>
-                  : <button type="button" className={btnSoft} onClick={() => void quick(acc, "paused")}>暂停</button>}
+                {acc.status === "active"
+                  ? <button type="button" className={btnSoft} onClick={() => void quick(acc, "paused")}>暂停</button>
+                  : <button type="button" className={btnSoft} onClick={() => void quick(acc, "active")}>恢复</button>}
               </div>
             )}
           </li>
@@ -532,6 +611,13 @@ function AccountSheet({ acc, onClose, onChanged }: { acc: PersonaAccount | null;
     setRetireOpen(false); onChanged(r.data.account);
     flash("已停用" + (r.data.hiddenPosts ? `，隐藏 ${r.data.hiddenPosts} 条帖子` : ""));
   };
+  const restore = async () => {
+    setBusy(true);
+    const r = await api.updateAccount(acc.userId, { status: "active" });
+    setBusy(false);
+    if (!r.ok) { flash(r.error); return; }
+    onChanged(r.data.account); flash("已恢复");
+  };
 
   return (
     <>
@@ -558,6 +644,9 @@ function AccountSheet({ acc, onClose, onChanged }: { acc: PersonaAccount | null;
           <PrimaryButton disabled={busy} onClick={() => void saveInfo()}>{busy ? "请稍候…" : "保存"}</PrimaryButton>
           {acc.status !== "retired" && (
             <button type="button" className="mt-2 h-11 w-full rounded-full nova-danger-soft text-[15px] font-semibold" onClick={() => { setHide(false); setRetireOpen(true); }}>停用这个账号</button>
+          )}
+          {acc.status === "retired" && (
+            <button type="button" className="mt-2 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => void restore()}>恢复这个账号</button>
           )}
         </div>
       </Sheet>

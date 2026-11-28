@@ -24,13 +24,24 @@ export function UsersScreen() {
   const back = useAdmin((s) => s.back);
   const banUser = useAdmin((s) => s.banUser);
   const refreshUsers = useAdmin((s) => s.refreshUsers);
+  const usersCursor = useAdmin((s) => s.usersCursor);
+  const loadMoreUsers = useAdmin((s) => s.loadMoreUsers);
   const connection = useAdmin((s) => s.connection);
   const canMutate = !!connection.available.adminUsers || !!useAdmin.getState().authed;
   useEffect(() => { void refreshUsers(); }, [refreshUsers]);
   const [tab, setTab] = useState<UserTab>("all");
   const [query, setQuery] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  // 状态 / 搜索走服务端过滤（q、status），否则 50 条以后的用户搜不到、切页也看不到。
+  const applyTab = (id: UserTab) => {
+    setTab(id);
+    void refreshUsers({ status: id === "all" ? undefined : id, q: query.trim() || undefined });
+  };
+  const submitSearch = () => {
+    void refreshUsers({ status: tab === "all" ? undefined : tab, q: query.trim() || undefined });
+  };
   const list = useMemo(() => {
     return members.filter((member) => {
       if (tab === "active" && member.status !== "active") return false;
@@ -69,12 +80,18 @@ export function UsersScreen() {
           { id: "banned", label: "封禁" },
           { id: "vip", label: "VIP" },
         ]}
-        onChange={(id) => setTab(id as UserTab)}
+        onChange={(id) => applyTab(id as UserTab)}
       />
       <DemoBanner />
-      <div className="bg-surface px-4 py-2">
-        <label className="flex h-11 items-center gap-2 rounded-full bg-subtle px-3">
-          <Search className="size-4 text-muted" />
+      <form
+        className="flex gap-2 bg-surface px-4 py-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submitSearch();
+        }}
+      >
+        <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full bg-subtle px-3">
+          <Search className="size-4 shrink-0 text-muted" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -82,7 +99,10 @@ export function UsersScreen() {
             className="min-w-0 flex-1 bg-transparent outline-none"
           />
         </label>
-      </div>
+        <button type="submit" className="nova-btn-primary h-11 shrink-0 px-4 text-[15px]">
+          搜索
+        </button>
+      </form>
       {list.length === 0 && (
         members.length === 0 ? (
           connection.available.adminUsers ? (
@@ -135,6 +155,21 @@ export function UsersScreen() {
           );
         }}
       />
+      {usersCursor && (
+        <div className="px-4 pt-3">
+          <button
+            type="button"
+            className="h-11 w-full rounded-full bg-subtle text-[15px] font-semibold"
+            disabled={loadingMore}
+            onClick={() => {
+              setLoadingMore(true);
+              void loadMoreUsers().finally(() => setLoadingMore(false));
+            }}
+          >
+            {loadingMore ? "加载中…" : "加载更多"}
+          </button>
+        </div>
+      )}
       {picking && picked.length > 0 && (
         <div className="px-4 py-3">
           <button
@@ -167,6 +202,7 @@ function Status({ member }: { member: Member }) {
 export function UserScreen() {
   const userId = useAdmin((s) => s.nav.userId);
   const member = useAdmin((s) => s.members.find((item) => item.id === userId));
+  const ensureUser = useAdmin((s) => s.ensureUser);
   const entitlements = useAdmin((s) => s.entitlements);
   const audits = useAdmin((s) => s.audits);
   const back = useAdmin((s) => s.back);
@@ -191,6 +227,11 @@ export function UserScreen() {
   const [days, setDays] = useState(30);
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState("");
+
+  // 详情可能从频道作者、社区成员点进来，该用户未必在已加载的页里。
+  useEffect(() => {
+    if (!member && userId) void ensureUser(userId);
+  }, [member, userId, ensureUser]);
 
   if (!member) {
     return (
@@ -285,7 +326,7 @@ export function UserScreen() {
         <div className="mt-2 bg-surface px-4 py-2">
           <ToggleRow label="允许发帖" on={member.canPost} disabled={member.status === "banned"} onClick={() => updateUser(member.id, { canPost: !member.canPost })} />
           <ToggleRow label="允许评论" on={member.canComment} disabled={member.status === "banned"} onClick={() => updateUser(member.id, { canComment: !member.canComment })} />
-          <p className="py-3 text-sm text-muted">暂时不能单独开关发帖或评论。封禁后该用户会立即退出。</p>
+          <p className="py-3 text-sm text-muted">开关立即生效，只限制发帖或评论，对方不用重新登录，正在用的会话也不会失效。被封禁的账号不能改权限，先解除封禁。</p>
         </div>
       )}
       {tab === "ops" && <UserOpsPanel userId={member.id} />}

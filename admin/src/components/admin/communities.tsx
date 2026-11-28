@@ -8,9 +8,12 @@ export function CommunitiesScreen() {
   const backTo = useAdmin((s) => s.backTo);
   const list = useAdmin((s) => s.communities);
   const refresh = useAdmin((s) => s.refreshCommunities);
+  const communitiesCursor = useAdmin((s) => s.communitiesCursor);
+  const loadMoreCommunities = useAdmin((s) => s.loadMoreCommunities);
   const openCommunity = useAdmin((s) => s.openCommunity);
   const authed = useAdmin((s) => s.authed);
   const [busy, setBusy] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   useEffect(() => { void refresh(); }, [refresh]);
 
   return (
@@ -43,6 +46,19 @@ export function CommunitiesScreen() {
             </div>
           </button>
         ))}
+        {communitiesCursor && (
+          <button
+            type="button"
+            className="h-11 w-full rounded-full bg-subtle text-[15px] font-semibold"
+            disabled={loadingMore}
+            onClick={() => {
+              setLoadingMore(true);
+              void loadMoreCommunities().finally(() => setLoadingMore(false));
+            }}
+          >
+            {loadingMore ? "加载中…" : "加载更多"}
+          </button>
+        )}
       </div>
     </Screen>
   );
@@ -227,9 +243,12 @@ export function ChannelMessagesScreen() {
   const communityId = useAdmin((s) => s.nav.userId);
   const info = useAdmin((s) => s.channelInfo);
   const messages = useAdmin((s) => s.channelMessages);
+  const channelCursor = useAdmin((s) => s.channelCursor);
+  const loadMoreChannelMessages = useAdmin((s) => s.loadMoreChannelMessages);
   const openChannel = useAdmin((s) => s.openChannel);
   const go = useAdmin((s) => s.go);
   const backTo = useAdmin((s) => s.backTo);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     if (channelId) void openChannel(communityId || "", channelId, false);
@@ -239,6 +258,19 @@ export function ChannelMessagesScreen() {
     <Screen title={sanitizeText(info?.name) || "频道消息"} onBack={() => (communityId ? backTo("community", communityId) : back())}>
       <p className="px-4 pt-2 text-[12px] text-muted">{info ? `${messages.length} 条消息` : ""}</p>
       <div className="space-y-2 p-4">
+        {channelCursor && (
+          <button
+            type="button"
+            className="h-11 w-full rounded-full bg-subtle text-[15px] font-semibold"
+            disabled={loadingMore}
+            onClick={() => {
+              setLoadingMore(true);
+              void loadMoreChannelMessages().finally(() => setLoadingMore(false));
+            }}
+          >
+            {loadingMore ? "加载中…" : "加载更早的消息"}
+          </button>
+        )}
         {messages.length === 0 && <EmptyState title="这个频道还没有消息" />}
         {messages.map((m) => (
           <article key={m.id} className="rounded-card bg-surface p-3 shadow-card">

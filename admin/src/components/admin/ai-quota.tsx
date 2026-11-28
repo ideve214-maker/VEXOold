@@ -4,7 +4,7 @@ import { useAdmin } from "@/lib/admin/store";
 import { sanitizeText } from "@/lib/admin/sanitize";
 import {
   aiFailoverSet, aiProviderActivate, aiProviderDelete, aiProviderOrder, aiProviderRecheck, aiProviderSave, aiProviders, aiProviderTest, aiQuota, aiQuotaSave,
-  failoverReason, ZHIPU_MODELS, type AiProvider, type AiProvidersOverview, type AiQuotaItem, type AiQuotaOverview,
+  failoverReason, ZHIPU_MODELS, type AiProvider, type AiProviderPurpose, type AiProvidersOverview, type AiQuotaItem, type AiQuotaOverview,
 } from "@/lib/admin/ai-api";
 import { cn, EmptyState, Field, inputClass, Pill, PrimaryButton, Screen, Sheet } from "./ui";
 import { Card, Toggle } from "./marketing";
@@ -199,7 +199,13 @@ export function AiQuotaCard({ className, onOpen }: { className?: string; onOpen?
   );
 }
 
-type Draft = { id?: string; type: string; name: string; baseUrl: string; apiKey: string; model: string; search: boolean; enabled: boolean; keyMasked?: string };
+/** 一个接口只负责一个模块（服务端 2.1.4）：没指定用途的是通用备用。旧服务端没返回 purposes 时用这份本地列表兜底。 */
+const FALLBACK_PURPOSES: AiProviderPurpose[] = [
+  { id: "deity", label: "AI 神体" }, { id: "posting", label: "AI 发帖" }, { id: "bot_post", label: "AI 机器人发帖" },
+  { id: "bot_comment", label: "AI 机器人评论 / 回复" }, { id: "review", label: "AI 审查" }, { id: "assistant", label: "AI 助手" }, { id: "nickname", label: "昵称生成" },
+];
+
+type Draft = { id?: string; type: string; name: string; baseUrl: string; apiKey: string; model: string; search: boolean; enabled: boolean; keyMasked?: string; purpose: string | null };
 
 export function AiProvidersScreen() {
   const back = useAdmin((s) => s.back);
@@ -224,13 +230,13 @@ export function AiProvidersScreen() {
     const t = prov?.types.find((x) => !x.blocked && x.type !== "zhipu") || prov?.types[0];
     if (!t) return;
     setFormErr("");
-    setDraft({ type: t.type, name: t.name, baseUrl: t.baseUrl, apiKey: "", model: t.model, search: t.searchCapable, enabled: true });
+    setDraft({ type: t.type, name: t.name, baseUrl: t.baseUrl, apiKey: "", model: t.model, search: t.searchCapable, enabled: true, purpose: null });
   };
-  const openEdit = (p: AiProvider) => { setFormErr(""); setDraft({ id: p.id, type: p.type, name: p.name, baseUrl: p.baseUrl, apiKey: "", model: p.model, search: p.search, enabled: p.enabled, keyMasked: p.keyMasked }); };
+  const openEdit = (p: AiProvider) => { setFormErr(""); setDraft({ id: p.id, type: p.type, name: p.name, baseUrl: p.baseUrl, apiKey: "", model: p.model, search: p.search, enabled: p.enabled, keyMasked: p.keyMasked, purpose: p.purpose ?? null }); };
   const save = async () => {
     if (!draft) return;
     setBusy("save");
-    const body = { type: draft.type, name: draft.name, baseUrl: draft.baseUrl, model: draft.model, search: draft.search, enabled: draft.enabled, ...(draft.apiKey ? { apiKey: draft.apiKey } : {}) };
+    const body = { type: draft.type, name: draft.name, baseUrl: draft.baseUrl, model: draft.model, search: draft.search, enabled: draft.enabled, purpose: draft.purpose, ...(draft.apiKey ? { apiKey: draft.apiKey } : {}) };
     const r = await aiProviderSave(body, draft.id);
     setBusy("");
     if (!r.ok) { setFormErr(r.error); return; }
@@ -299,6 +305,12 @@ export function AiProvidersScreen() {
   };
   const quotaById = new Map((quota.data?.providers || []).map((q) => [q.id, q]));
   const t = draft ? typeOf(draft.type) : undefined;
+  /** 按用途分组显示：每个用途一组，组内按使用顺序排；没指定用途的放最后（通用备用）。 */
+  const purposes = prov?.purposes?.length ? prov.purposes : FALLBACK_PURPOSES;
+  const groups = prov ? [
+    ...purposes.map((pu) => ({ id: pu.id, label: pu.label, hint: "这个模块只用这组里的接口", items: prov.providers.filter((p) => p.purpose === pu.id) })),
+    { id: "", label: "未指定用途", hint: "通用备用：某个用途没人管时才用", items: prov.providers.filter((p) => !p.purpose) },
+  ] : [];
 
   return (
     <Screen
@@ -336,16 +348,27 @@ export function AiProvidersScreen() {
       )}
       {prov && (
         <Card>
-          <div className="text-[15px] font-semibold">AI 接口（按使用顺序）</div>
-          <p className="text-[12px] leading-4 text-muted">排第一的是「当前使用」，AI 助手、广告文案、AI 自动发帖都先用它；用上下箭头调整顺序。联网搜索只有智谱支持，智谱用完时联网搜索会暂停，不会改用别家。{prov.fallback ? "选中的那家现在不可用，已临时改用服务器默认的智谱。" : ""}</p>
-          <ul className="mt-1 divide-y divide-line">
-            {prov.providers.map((p, idx) => {
-              const q = quotaById.get(p.id);
-              return (
+          <div className="text-[15px] font-semibold">AI 接口（按负责的模块分）</div>
+          <p className="text-[12px] leading-4 text-muted">一个接口只负责一个模块：比如 GLM #1 管 AI 神体、#2 管 AI 发帖、#3 管机器人发帖、#4 管机器人评论 / 回复，额度用完也只在同一个模块里切，不会串到别的模块去。没指定用途的是通用备用。组内用上下箭头调整顺序；排第一的仍是「当前使用」，AI 助手、广告文案、AI 自动发帖这些没分到具体模块的调用先用它。联网搜索只有智谱支持，智谱用完时联网搜索会暂停，不会改用别家。{prov.fallback ? "选中的那家现在不可用，已临时改用服务器默认的智谱。" : ""}</p>
+          {groups.map((g) => (
+            <div key={g.id || "none"}>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="text-[13px] font-semibold">{g.label}</span>
+                <span className="text-[11px] text-muted">{g.hint}</span>
+              </div>
+              {g.items.length === 0 ? (
+                <p className="py-2 text-[12px] text-muted">还没有接口管这个模块，会先用「当前使用」那家。</p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {g.items.map((p) => {
+                    const idx = prov.providers.indexOf(p);
+                    const q = quotaById.get(p.id);
+                    return (
                 <li key={p.id} className="py-3" data-testid="ai-provider-row">
                   <div className="flex items-center gap-1.5">
                     <span className="grid size-5 shrink-0 place-items-center rounded-full bg-subtle text-[11px] font-semibold tabular-nums text-muted">{idx + 1}</span>
                     <span className="min-w-0 truncate text-[14px] font-semibold">{sanitizeText(p.name)}</span>
+                    {p.purposeLabel && <span className="shrink-0 whitespace-nowrap"><Pill tone="vip">{p.purposeLabel}</Pill></span>}
                     {p.active ? <span className="shrink-0 whitespace-nowrap"><Pill tone="ok">当前使用</Pill></span> : p.selected ? <span className="shrink-0 whitespace-nowrap"><Pill tone="warn">已选但不可用</Pill></span> : null}
                     <StandInPill show={standInId(quota.data) === p.id} />
                     {!p.enabled && <Pill tone="muted">已停用</Pill>}
@@ -369,8 +392,11 @@ export function AiProvidersScreen() {
                   </div>
                 </li>
               );
-            })}
-          </ul>
+                  })}
+                </ul>
+              )}
+            </div>
+          ))}
           <p className="mt-1 text-[12px] leading-4 text-muted">密钥只保存在服务器上{prov.keyStorage === "memory" ? "" : "（加密存储）"}，这里只显示前后几位。测试连接会发一条很短的请求（约几个 token）。</p>
         </Card>
       )}
@@ -393,6 +419,12 @@ export function AiProvidersScreen() {
             </Field>
             <Field label="对话模型"><input className={inputClass} value={draft.model} autoCapitalize="off" autoCorrect="off" list={draft.type === "zhipu" ? "zhipu-models" : undefined} onChange={(e) => setDraft({ ...draft, model: e.target.value })} /></Field>
             {draft.type === "zhipu" && <datalist id="zhipu-models">{ZHIPU_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</datalist>}
+            <Field label="负责的模块（一个接口只管一个模块，不选就是通用备用）">
+              <select className={inputClass} value={draft.purpose || ""} onChange={(e) => setDraft({ ...draft, purpose: e.target.value || null })}>
+                <option value="">不指定（通用备用）</option>
+                {purposes.map((pu) => <option key={pu.id} value={pu.id}>{pu.label}</option>)}
+              </select>
+            </Field>
             {t?.searchCapable && (
               <div className="mb-2.5 flex items-center justify-between gap-3">
                 <span className="text-[14px]">用它做联网搜索（找广告）</span>

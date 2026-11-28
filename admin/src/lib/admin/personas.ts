@@ -18,11 +18,19 @@ export type PersonaSettings = {
   limits: { maxActionsPerTick: number; aiConcurrency: number; maxAiCommentsPerPost: number };
   avatarStyles: string[];
   notifyOnLike: boolean;
+  /** 快速通道：每 fastIntervalSeconds 秒一轮，每轮最多 fastBatch 个账号（按 user_id 轮换，账号总数按「账号数量」目标数来） */
+  fastIntervalSeconds: number; fastBatch: number;
+};
+/** 两条通道（服务端 2.1.4 status().pipelines）：AI 通道按频率跑，快速通道持续跑；旧服务端没有这个字段 */
+export type PersonaPipelines = {
+  ai: { running: boolean; intervalMs: number; concurrency: number; postIntervalMinutes: number; actionIntervalMinutes: number; lastTickAt: number | null };
+  fast: { running: boolean; intervalSeconds: number; batch: number; workers: number; lastFastAt: number | null; continuous: boolean };
 };
 export type PersonaStatus = {
   envEnabled: boolean; running: boolean; lastTickAt: number | null;
   accounts: { active: number; paused: number; retired: number; creating: number };
   model: string; modelSource: "personas" | "admin" | "default" | string; aiReady: boolean; lastError: string | null;
+  pipelines?: PersonaPipelines;
 };
 export type PersonaToday = Partial<Record<
   "browse" | "like" | "favorite" | "repost" | "comment" | "reply" | "post" | "join_group" | "group_post" | "aiCalls" | "aiTokens" | "aiFailures",
@@ -91,7 +99,7 @@ export type PersonaLogRow = {
   refId: string | null; ok: boolean; error: string | null; model: string | null; tokens: number | null;
 };
 export type AvatarStyle = { key: string; label: string; license: string; licenseUrl: string; preview: string };
-export type RunKind = "post" | "comment" | "browse" | null;
+export type RunKind = "post" | "comment" | "browse" | "ai" | "fast" | null;
 export type RunAction = { userId: number; kind: string; refId?: string | null; ok: boolean; error?: string | null };
 
 export const CATEGORIES: { id: string; label: string }[] = [
@@ -102,6 +110,7 @@ export const categoryLabel = (id: string) => CATEGORIES.find((c) => c.id === id)
 export const KIND_LABEL: Record<string, string> = {
   browse: "浏览", like: "点赞", favorite: "收藏", repost: "转帖", comment: "评论", reply: "回复",
   post: "发帖", join_group: "加入小组", group_post: "小组发言", create: "创建账号", retire: "停用", avatar: "换头像",
+  ai: "AI 单独跑", fast: "快速跑",
 };
 export const kindLabel = (k: string) => KIND_LABEL[k] || k;
 export const STATUS_LABEL: Record<string, string> = { active: "活跃", paused: "已暂停", retired: "已停用", creating: "创建中" };
@@ -141,6 +150,125 @@ export function parseCount(s: string): number | null {
   const t = String(s).trim();
   if (!/^\d{1,9}$/.test(t)) return null;
   return Number(t);
+}
+
+// ---- Bug 8：频率与上限的硬范围（与服务端 ai-personas.mjs PERSONA_SETTING_LIMITS 一致）。
+// 以前 parseCount 不设上限（999999999 也能通过），服务端再悄悄截断，管理员根本不知道
+// 没生效。现客户端按这里拦截、服务端按同样范围拒绝（400 + 中文原因）。
+// 注意：账号数量 targetCount 仍不设上限，不在这里。
+export const PERSONA_SETTING_LIMITS: Record<string, { min: number; max: number; label: string }> = {
+  postIntervalMinutes: { min: 5, max: 120, label: "发帖间隔" },
+  actionIntervalMinutes: { min: 1, max: 60, label: "动作间隔" },
+  groupJoinPerDay: { min: 0, max: 100, label: "每天加入小组" },
+  groupPostPerDay: { min: 0, max: 500, label: "每天小组发言" },
+  maxActionsPerTick: { min: 1, max: 50, label: "每轮动作" },
+  aiConcurrency: { min: 1, max: 2, label: "AI 并发" },
+  maxAiCommentsPerPost: { min: 0, max: 5, label: "每帖 AI 评论" },
+  quietStart: { min: 0, max: 23, label: "安静开始时间" },
+  quietEnd: { min: 0, max: 24, label: "安静结束时间" },
+};
+/** 有界整数：超出范围返回 null（配合 validatePersonaSettings 给中文原因）。 */
+export function parseBoundedCount(s: string, min: number, max: number): number | null {
+  const v = parseCount(s);
+  if (v === null || v < min || v > max) return null;
+  return v;
+}
+
+/** 频率预设：一句话说清快慢，不用再猜 12 个数字是什么意思。 */
+export type FrequencyPresetId = "slow" | "standard" | "fast";
+export const FREQUENCY_PRESETS: {
+  id: FrequencyPresetId; label: string; desc: string;
+  defaults: PersonaDefaults; limits: PersonaSettings["limits"];
+}[] = [
+  {
+    id: "slow", label: "慢",
+    desc: "最省 AI 调用：每账号约 2 小时发 1 条、约 1 小时动一次，最不容易被限流。",
+    defaults: { postIntervalMinutes: 120, actionIntervalMinutes: 60, likeRate: 0.2, favoriteRate: 0.05, repostRate: 0.02, commentRate: 0.03, replyToUsersRate: 0.5, groupJoinPerDay: 0, groupPostPerDay: 1 },
+    limits: { maxActionsPerTick: 20, aiConcurrency: 1, maxAiCommentsPerPost: 2 },
+  },
+  {
+    id: "standard", label: "标准",
+    desc: "日常推荐：每账号约 1 小时发 1 条、约 20 分钟动一次。",
+    defaults: { postIntervalMinutes: 60, actionIntervalMinutes: 20, likeRate: 0.35, favoriteRate: 0.08, repostRate: 0.03, commentRate: 0.06, replyToUsersRate: 0.7, groupJoinPerDay: 1, groupPostPerDay: 2 },
+    limits: { maxActionsPerTick: 30, aiConcurrency: 1, maxAiCommentsPerPost: 3 },
+  },
+  {
+    id: "fast", label: "快",
+    desc: "最活跃：每账号约半小时发 1 条、约 10 分钟动一次，AI 调用最多，容易触发限流。",
+    defaults: { postIntervalMinutes: 30, actionIntervalMinutes: 10, likeRate: 0.5, favoriteRate: 0.1, repostRate: 0.05, commentRate: 0.1, replyToUsersRate: 0.8, groupJoinPerDay: 2, groupPostPerDay: 4 },
+    limits: { maxActionsPerTick: 50, aiConcurrency: 2, maxAiCommentsPerPost: 5 },
+  },
+];
+/** 当前设置对应哪个预设；改过任何一个数就是“自定义”。 */
+export function presetIdOf(s: PersonaSettings): FrequencyPresetId | "custom" {
+  for (const p of FREQUENCY_PRESETS) {
+    if (same(s.defaults, p.defaults) && same(s.limits, p.limits)) return p.id;
+  }
+  return "custom";
+}
+/** 把预设的频率 + 上限写进设置（其他项不动）。 */
+export function applyFrequencyPreset(s: PersonaSettings, id: FrequencyPresetId): PersonaSettings {
+  const p = FREQUENCY_PRESETS.find((x) => x.id === id);
+  if (!p) return s;
+  return { ...s, defaults: { ...p.defaults }, limits: { ...p.limits } };
+}
+
+/** 间隔的实际随机范围：服务端 jitter 是平均值 ×(0.5–1.5)，即 ±50%。 */
+export function intervalRangeText(minutes: number): string {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m <= 0) return "";
+  return `${m} 分钟 → 实际 ${Math.round(m * 0.5)}–${Math.round(m * 1.5)} 分钟随机`;
+}
+/** 按当前设置估算每天的量：发帖数 ≈ 1440 / 发帖间隔，动作数 ≈ 1440 / 动作间隔
+ *  （安静时段会更少；浏览/点赞/收藏/转帖不调 AI，只有发帖/评论/回复会调 AI）。 */
+export function dailyBudgetText(s: PersonaSettings): string {
+  const posts = s.defaults.postIntervalMinutes > 0 ? Math.round(1440 / s.defaults.postIntervalMinutes) : 0;
+  const acts = s.defaults.actionIntervalMinutes > 0 ? Math.round(1440 / s.defaults.actionIntervalMinutes) : 0;
+  const n = Math.max(0, Math.round(s.targetCount) || 0);
+  return `约每天每账号发 ${posts} 条、做 ${acts} 次动作；${n} 个账号合计约每天 ${posts * n} 条帖子`;
+}
+
+const RATE_LIMIT_LABEL: [keyof PersonaDefaults, string][] = [
+  ["likeRate", "点赞概率"], ["favoriteRate", "收藏概率"], ["repostRate", "转帖概率"],
+  ["commentRate", "评论概率"], ["replyToUsersRate", "回复真人概率"],
+];
+/** 校验整份设置，返回中文原因列表（空 = 通过）。
+ *  传 orig 时，只校验相对 orig 改过的字段——已存的老值（如默认发帖间隔 480 分钟）
+ *  超出新上限时不拦着，只改别的项也能保存。 */
+export function validatePersonaSettings(next: PersonaSettings, orig?: PersonaSettings): string[] {
+  const errs: string[] = [];
+  const changed = (a: unknown, b: unknown) => !orig || JSON.stringify(a) !== JSON.stringify(b);
+  const chk = (label: string, v: number, min: number, max: number, was: unknown, now: unknown) => {
+    if (!changed(was, now)) return;
+    if (!Number.isFinite(v) || !Number.isInteger(v) || v < min || v > max) errs.push(`${label}请填 ${min} 到 ${max} 之间`);
+  };
+  const d = next.defaults, o = orig?.defaults;
+  chk("发帖间隔", d.postIntervalMinutes, 5, 120, o?.postIntervalMinutes, d.postIntervalMinutes);
+  chk("动作间隔", d.actionIntervalMinutes, 1, 60, o?.actionIntervalMinutes, d.actionIntervalMinutes);
+  chk("每天加入小组", d.groupJoinPerDay, 0, 100, o?.groupJoinPerDay, d.groupJoinPerDay);
+  chk("每天小组发言", d.groupPostPerDay, 0, 500, o?.groupPostPerDay, d.groupPostPerDay);
+  for (const [k, label] of RATE_LIMIT_LABEL) {
+    if (!changed(o?.[k], d[k])) continue;
+    if (!Number.isFinite(d[k]) || d[k] < 0 || d[k] > 1) errs.push(`${label}请填 0% 到 100% 之间`);
+  }
+  const l = next.limits, lo = orig?.limits;
+  chk("每轮动作", l.maxActionsPerTick, 1, 50, lo?.maxActionsPerTick, l.maxActionsPerTick);
+  chk("AI 并发", l.aiConcurrency, 1, 2, lo?.aiConcurrency, l.aiConcurrency);
+  chk("每帖 AI 评论", l.maxAiCommentsPerPost, 0, 5, lo?.maxAiCommentsPerPost, l.maxAiCommentsPerPost);
+  const h = next.activeHours, ho = orig?.activeHours;
+  chk("安静开始时间", h.quietStart, 0, 23, ho?.quietStart, h.quietStart);
+  chk("安静结束时间", h.quietEnd, 0, 24, ho?.quietEnd, h.quietEnd);
+  if (changed(ho?.quietFactor, h.quietFactor) && (!Number.isFinite(h.quietFactor) || h.quietFactor < 0 || h.quietFactor > 1)) {
+    errs.push("安静时段活跃度请填 0% 到 100% 之间");
+  }
+  return errs;
+}
+/** 某个值是否超出了新上限（老值沿用时给提示用）。 */
+export function outOfRangeHint(key: string, v: number): string {
+  const lim = PERSONA_SETTING_LIMITS[key];
+  if (!lim) return "";
+  if (!Number.isFinite(v) || v < lim.min || v > lim.max) return `当前 ${v} 超出新上限（${lim.min}–${lim.max}），下次改频率时请改到范围内；不改也能继续用。`;
+  return "";
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -255,7 +383,7 @@ export function makePersonasApi(call: CallFn) {
     stopAll: (opts: { hideContent: boolean; undoInteractions: boolean }) =>
       call<{ paused: number; hiddenPosts: number; removedInteractions: number }>("adminAiPersonasStopAll", { body: opts, timeoutMs: 60000 }),
     run: (kind: RunKind, userId: number | null = null) =>
-      call<PersonasOverview & { result: { actions: RunAction[] } }>("adminAiPersonasRun", { body: { kind, userId }, timeoutMs: 120000 }),
+      call<PersonasOverview & { result: { actions: RunAction[]; ran?: number; totalDue?: number } }>("adminAiPersonasRun", { body: { kind, userId }, timeoutMs: 120000 }),
     sources: () => call<{ sources: PersonaSource[] }>("adminAiPersonasSources"),
     addSource: (s: { name: string; url: string; category: string; lang: string }) => call<{ source: PersonaSource }>("adminAiPersonasSources", { body: s, timeoutMs: 30000 }),
     updateSource: (id: number, patch: Partial<{ enabled: boolean; name: string; category: string }>) =>
