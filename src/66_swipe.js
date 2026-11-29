@@ -19,7 +19,7 @@ document.addEventListener('pointermove',e=>{
 const swEnd=()=>{
   if(!sw)return;const r=sw.r;
   if(sw.m){r.style.transition='';const open=sw.v<-.5?true:sw.v>.5?false:sw.d<-sw.W/2,was=sw.o;
-    r.classList.toggle('o',open);r.style.transform=open?'translateX('+(-sw.W)+'px)':'';S.nc=Date.now();if(open!==was)feel('snap')}
+    r.classList.toggle('o',open);r.style.transform=open?'translateX('+(-sw.W)+'px)':'';S.nc=Date.now();S.ncEl=r;if(open!==was)feel('snap')}
   sw=null;
 };
 document.addEventListener('pointerup',swEnd);

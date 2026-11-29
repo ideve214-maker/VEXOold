@@ -397,7 +397,10 @@ function rpPatch(id,fn){id=String(id);[].concat(Array.isArray(S.posts)?S.posts:[
 function rpEmbed(p,det){
   const r=p.rp;if(!r)return '';
   if(r.deleted)return `<div class="rpc del"><span>原帖已删除</span></div>`;
-  const o=findPost(r.id);if(!o)return `<div class="rpc del"><span>原帖已删除</span></div>`;
+  const o=findPost(r.id);
+  /* R2-9：原帖 id 在、只是本机还没加载到时，别判死刑——给一个可点的「查看原帖」占位，
+     点后走现成的 rpopen 兜底（GET /api/posts/:id），取到了打开详情，取不到（404）才提示原帖不存在或已删除。 */
+  if(!o)return `<div class="rpc" data-a="rpopen" data-v="${esc(String(r.id))}" role="link" tabindex="0"><span>查看原帖</span></div>`;
   const u=P(o.a),tm=typeof fmtTime==='function'&&o.at?fmtTime(o.at):(o.t||'');
   const otx=typeof txSplit==='function'?txSplit(o.x):{t:o.x||'',imgs:[]};
   const media=(typeof mediaHTML==='function'?mediaHTML((Array.isArray(o.media)?o.media:[]).concat(otx.imgs),false,o.id):'')+(typeof lkCards==='function'?lkCards(otx.links,o,false):'');
@@ -411,7 +414,10 @@ function rpCardWrap(p,det,k){
   const head=plain
     ?`<div class="rptop"><span data-a="user" data-v="${p.a}">${xic('rt')}<b>${esc(p.a==='me'?'你':k.u.n)}</b> 转帖了</span><small>${esc(k.tm)}</small><button class="ib" data-a="more" data-v="${p.id}" aria-label="更多">${ic('more')}</button></div>`
     :`<div class="fhd"><div data-a="user" data-v="${p.a}">${av(p.a,40)}</div><div class="gr" data-a="user" data-v="${p.a}"><b class="fn nmb">${nmB(k.u)}</b><small>${esc(k.tm)}${k.tm?' · ':''}${k.aud}</small></div><button class="ib" data-a="more" data-v="${p.id}" aria-label="更多">${ic('more')}</button></div>`;
-  return `<article class="fcard rp${plain?' plain':''}" data-pid="${p.id}">${head}${body}${k.chips.length?`<div class="fmeta">${k.chips.map(c=>`<span>${c}</span>`).join('')}</div>`:''}${k.mediaH}${rpEmbed(p,det)}${typeof xbar==='function'?xbar(p,k.nLike,k.nC):''}</article>`;
+  /* R2-9：纯转帖没有可点正文，整张卡点按默认打开原帖（而非转帖本身）；卡片内已有 data-a 的元素
+     （头像/更多/操作栏/内嵌卡）仍优先走自己的动作，因为点击分发取最近的 [data-a]。原帖已删时不加，死卡保持死卡。 */
+  const openOrig=plain&&p.rp&&!p.rp.deleted?` data-a="rpopen" data-v="${esc(String(p.rp.id))}"`:'';
+  return `<article class="fcard rp${plain?' plain':''}" data-pid="${p.id}"${openOrig}>${head}${body}${k.chips.length?`<div class="fmeta">${k.chips.map(c=>`<span>${c}</span>`).join('')}</div>`:''}${k.mediaH}${rpEmbed(p,det)}${typeof xbar==='function'?xbar(p,k.nLike,k.nC):''}</article>`;
 }
 /* 引用转帖：单独的编辑页，草稿只放在 S.d.qin，取消或发出后清空；永远不碰普通发帖草稿（S.d.pin / nova_compose_draft） */
 function rpReset(){S.d.qin='';S.quoteOf=null;S.rtBusy=0}
@@ -472,7 +478,7 @@ Object.assign(A,{
   xrt:v=>{S.sh={t:'xrt',id:v};repostVerify(v)},
   /* 直接转帖：登录后发一条只带 repostOf 的帖子（服务器防重复）；演示模式保留旧做法 */
   xrtgo:async v=>{const p=findPost(v);S.sh=null;if(!p)return;if(myRepostOf(p))return T('已经转过了');
-    if(rpNet()){if(S.rtBusy)return;S.rtBusy=1;try{const np=await publishPost('',{audience:'public',repostOf:v});if(!np)return;rpPatch(v,x=>{x.myRepost=np.id;x.repostCount=(Number(x.repostCount)||0)+1});T('已转帖')}finally{rpReset()}return}
+    if(rpNet()){if(S.rtBusy)return;S.rtBusy=1;const tmpId='p'+Date.now(),tmp={id:tmpId,a:'me',at:Date.now(),t:'刚刚',x:'',rp:{id:String(v),deleted:false},r:[0,0,0,0,0,0],m:-1,aud:'public',_tmp:1};S.posts=S.posts||[];S.posts.unshift(tmp);rpPatch(v,x=>{x.myRepost=tmpId;x.repostCount=(Number(x.repostCount)||0)+1});if(typeof render==='function')render();const dropTmp=()=>{S.posts=S.posts.filter(x=>x.id!==tmpId);rpPatch(v,x=>{if(String(x.myRepost)===tmpId)x.myRepost=null;x.repostCount=Math.max(0,(Number(x.repostCount)||0)-1)})};try{if(typeof checkText==='function'&&!(await checkText('post',p.x||''))){dropTmp();return}const np=await publishPost('',{audience:'public',repostOf:v});if(!np){dropTmp();return}S.posts=S.posts.filter(x=>x.id!==tmpId);rpPatch(v,x=>{x.myRepost=np.id});T('已转帖')}finally{rpReset();if(typeof render==='function')render()}return}
     const nid='rt'+Date.now();D.p.unshift({id:nid,a:'me',t:'刚刚',at:Date.now(),x:'',rp:{id:String(v),deleted:false},r:[0,0,0,0,0,0],m:-1,aud:'public'});
     const m=repostMap();m[v]=nid;repostSave(m);rpReset();T('已转帖')},
   xrtundo:async v=>{const p=findPost(v);S.sh=null;const mine=myRepostOf(p||{id:v});if(!mine)return;

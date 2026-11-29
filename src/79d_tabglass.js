@@ -113,7 +113,7 @@ function tgUp(e){
   d.nav.classList.remove('tgdrag');
   TG.drag=null;
   if(!d.moved)return;
-  S.nc=Date.now();/* 吞掉松手后浏览器补发的 click */
+  S.nc=Date.now();S.ncEl=d.nav;/* 吞掉松手后浏览器补发的 click */
   tgGo(d.nav,d.idx);
 }
 function tgCancel(e){
@@ -122,7 +122,7 @@ function tgCancel(e){
   d.nav.classList.remove('tgdrag');
   TG.drag=null;
   if(!d.moved)return;
-  S.nc=Date.now();
+  S.nc=Date.now();S.ncEl=d.nav;
   tgGo(d.nav,d.idx);
 }
 /* lostpointercapture 只说明“捕获换了人或被释放”，手指可能还按着：

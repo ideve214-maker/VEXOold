@@ -27,7 +27,7 @@ function rememberAuthor(a){
   const l=(a.avatar&&a.avatar.letter)||[...String(a.displayName||a.username||'用')][0];
   const c=(a.avatar&&a.avatar.color)||'#3A3F46';
   D.u[id]=[a.displayName||a.username,a.username,l,c,'',a.vip?1:0,a.badge||''];
-  /* 2.0.7：AI 内部账号（author.ai===true）头像加 AI 角标，badge==='internal' 资料页显示「官方内部账号」 */
+  /* 2.0.7：AI 内部账号标记（author.ai===true / badge==='internal'）记入 D.uai，供 isInternal 判断（分 AI/真人、私信拦截等逻辑用）；2026-11-29 fix5：头像「AI」角标已去掉，badge==='internal' 资料页仍显示「官方内部账号」 */
   D.uai=D.uai||{};if(a.ai===true||a.badge==='internal')D.uai[id]=a.ai===true?2:1;else delete D.uai[id];
   /* r10：别人的图片头像 / 背景（服务器返回 avatar.image、cover）。 */
   D.uph=D.uph||{};
@@ -41,7 +41,9 @@ function adoptPost(p){
   const me=SESSION&&SESSION.user&&p.author&&Number(SESSION.user.id)===Number(p.author.id);
   const o={id:p.id,a:me?'me':String(p.author.id),at:p.createdAt,t:ago(p.createdAt),x:p.text,r:p.reactions||[0,0,0,0,0,0],m:p.myReaction==null?-1:p.myReaction,src:'net',edited:!!p.edited,commentCount:p.commentCount,aud:p.audience||'public',audience:p.audience||'public'};if(p.audienceLabel)o.audienceLabel=p.audienceLabel;if(typeof p.isPublic==='boolean')o.isPublic=p.isPublic;if(p.mood)o.mood=p.mood;if(p.location)o.location=p.location;if(p.tagged)o.tagged=p.tagged;if(p.media)o.media=p.media;if(p.poll)o.poll=p.poll;if(p.activity)o.activity=p.activity;if(p.hashtags)o.hashtags=p.hashtags;if(p.kind)o.kind=p.kind;if(p.hotPosition)o.hotPosition=p.hotPosition;if(p.viewCount!=null)o.viewCount=p.viewCount;if(p.bookmarkCount!=null)o.bookmarkCount=p.bookmarkCount;if(p.boost)o.boost=p.boost;if(p.repostCount!=null)o.repostCount=p.repostCount;if('myRepost' in p)o.myRepost=p.myRepost||null;if(p.source){o.source=p.source;o.sourceName=p.sourceName||p.originName||(p.origin&&p.origin.name)||'';o.sourceLabel=p.sourceLabel||(typeof extSrcLabel==='function'?extSrcLabel(Object.assign({},p,{sourceName:o.sourceName})):'来自 '+p.source);if(p.sourceUrl)o.sourceUrl=p.sourceUrl;o.ext=1;}
   /* 2.0.3 转帖：原帖整条带回来（已删除时只有 id + deleted），放进 postCache，点卡片能直接打开详情 */
-  if(p.repostOf){const q=p.repostOf;if(q.deleted||!q.author)o.rp={id:String(q.id),deleted:true};else{const oo=adoptPost(q);o.rp={id:String(oo.id),deleted:false};S.postCache=S.postCache||{};S.postCache[String(oo.id)]=oo}}
+  /* R2-9：只有服务器明确标 deleted 才是「真删」。原帖只带 id（没内嵌全文、没 author）时不判死刑，
+     记成「未加载」（deleted:false），rpEmbed 会给可点的「查看原帖」占位，点后 GET /api/posts/:id 兜底。 */
+  if(p.repostOf){const q=(p.repostOf&&typeof p.repostOf==='object')?p.repostOf:{id:p.repostOf};if(q.deleted)o.rp={id:String(q.id),deleted:true};else if(q.author){const oo=adoptPost(q);o.rp={id:String(oo.id),deleted:false};S.postCache=S.postCache||{};S.postCache[String(oo.id)]=oo}else if(q.id!=null)o.rp={id:String(q.id),deleted:false}}
   return o;
 }
 /* 帖子已被删除（作者删帖或管理员处理举报）：从内存列表和离线缓存里去掉，避免继续显示旧帖子 */
@@ -168,7 +170,7 @@ function isFollowed(id){if(id==='me')return false;const ids=followingIds();retur
 async function loadMoreFeed(){
   if(!usingNet()||!S.postsCursor||S.postsLoading)return;
   S.postsLoading=1;
-  const feedQ=S.feed==='follow'?'follow':S.feed==='time'?'time':'rec';
+  const feedQ=S.feed==='follow'?'follow':S.feed==='topic'?'topic':S.feed==='time'?'time':'rec';
   const r=await api('GET','/api/posts?limit=20&feed='+feedQ+'&cursor='+encodeURIComponent(S.postsCursor));
   S.postsLoading=0;
   if(r.s!==200){T(errMsg(r,'加载失败'));return}

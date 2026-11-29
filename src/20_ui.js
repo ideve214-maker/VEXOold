@@ -25,7 +25,7 @@ const av=(id,s,opt)=>{const src=avSrcOf(id);
   /* 2.0.7：外部帖（V2EX / HN）的发帖人和评论人：没有头像时用名字首字母头像；头像加载失败（对方图床不可达）时也换成首字母头像 */
   if(String(id).startsWith('ext:')&&typeof extLetterAv==='function'){const fb=(D.ufb&&/^data:image\//.test(D.ufb[id]||'')&&D.ufb[id])||extLetterAv(P(id).n||String(id).replace(/^ext:[^:]+:/,''));h=src&&!isMediaId(src)?phImg(src,s).replace('<img ',`<img data-fb="${esc(fb)}" referrerpolicy="no-referrer" `):src?h:phImg(fb,s)}
   const deco=opt&&Object.prototype.hasOwnProperty.call(opt,'dec')?!!opt.dec:(id==='me'&&typeof vipDecoOn==='function'&&vipDecoOn());
-  if(deco)h=h.replace(/class="av([^"]*)"/,'class="av dec$1" data-dec="gold"');if(D.uai&&D.uai[id]===2&&typeof aiBadgeWrap==='function')h=aiBadgeWrap(h,s);return h};
+  if(deco)h=h.replace(/class="av([^"]*)"/,'class="av dec$1" data-dec="gold"');return h};
 const gface=(c,s)=>{const src=c&&c.gp||'';if(isMediaId(src))return lookImg(src,s).replace(DEF_AV,PH.group);return phImg(src&&(String(src).startsWith('data:')||String(src).startsWith('blob:')||String(src).startsWith('assets/'))?src:PH.group,s)};
 const isMediaId=src=>/^md_[A-Za-z0-9_-]{8,80}$/.test(String(src||''));
 /* 2.0.1：上传的背景（媒体 id）绝不先显示默认背景——有缓存直接显示，没有就用主色占位再淡入 */

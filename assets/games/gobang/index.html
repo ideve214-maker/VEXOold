@@ -2,6 +2,29 @@
 <link rel="stylesheet" href="static/style/index.css"><style>html,body{margin:0;height:100%;background:#f6f1e7;overflow:hidden}#canvas{display:block;margin:0 auto;background:transparent}</style><style data-nova-hide-sb>html,body,*{scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{display:none;width:0;height:0}</style></head>
 <body data-game="gobang"><canvas id="canvas" width="960" height="640">不支持画布</canvas><script>/* 手机竖屏：棋盘在上、操作区在下。必须在游戏脚本之前设置，画布尺寸只初始化一次。 */
 window.__GBP=1;window.__GBX=-464;window.__GBY=600;</script><script src="gobang.min.js"></script><script>
+/* R2-8 加固：引擎只监听 window 的 click（gobang.min.js 注册了 click/keydown/keyup/mousemove，没有任何 touch/pointer 监听）。
+   iOS WKWebView 跨域 iframe 里手指点的合成 click 可能到不了引擎，canvas 上的「开始游戏」就没反应。
+   这里在 canvas 上补 pointerdown/touchstart：阻止原生 click 合成后，用触点坐标向 window 派发一个合成 click，
+   让引擎现有的 window click 分发（getPosition 用 clientX/clientY + getBoundingClientRect 换算）直接走通。
+   去重：一次触摸会同时触发 pointerdown 和 touchstart，500ms 内只处理第一次，避免一次触摸触发两次落子/开始。 */
+(function(){
+  var c=document.getElementById('canvas');
+  if(!c||typeof window.MouseEvent!=='function')return;
+  var last=0;
+  function fire(e){
+    var t=(e.touches&&e.touches[0])?e.touches[0]:e;
+    var x=t.clientX,y=t.clientY;
+    if(typeof x!=='number'||typeof y!=='number')return;
+    var now=Date.now();
+    if(now-last<500)return;
+    last=now;
+    if(e.cancelable!==false){try{e.preventDefault()}catch(_){}}
+    try{window.dispatchEvent(new window.MouseEvent('click',{bubbles:true,cancelable:true,clientX:x,clientY:y}))}catch(_){}
+  }
+  c.addEventListener('pointerdown',fire,{passive:false});
+  c.addEventListener('touchstart',fire,{passive:false});
+})();
+</script><script>
 (function(){
   function fit(){
     var c=document.getElementById('canvas');
