@@ -316,14 +316,14 @@ export function saveConfig(patch: Partial<ApiConfig>) {
   return next;
 }
 
-/** 打开即可用的默认后端。证书就绪后把构建配置里的 scheme 改成 https，用户不用重填。 */
+/** 打开即可用的默认后端（默认走 https）。 */
 export const DEFAULT_API_HOST = "47.239.0.90";
-export const DEFAULT_API_SCHEME = "http";
+export const DEFAULT_API_SCHEME = "https";
 export const DEFAULT_API_BASE = `${DEFAULT_API_SCHEME}://${DEFAULT_API_HOST}`;
 
 /**
  * 完整地址 VITE_NOVA_API_BASE 优先。
- * 否则用 VITE_NOVA_API_SCHEME（http|https，默认 http）+ VITE_NOVA_API_HOST（默认 47.239.0.90）。
+ * 否则用 VITE_NOVA_API_SCHEME（http|https，默认 https）+ VITE_NOVA_API_HOST（默认 47.239.0.90）。
  */
 export function fallbackApiBase(envValue?: unknown, schemeValue?: unknown, hostValue?: unknown): string {
   const full = typeof envValue === "string" ? envValue.trim().replace(/\/+$/, "") : "";
@@ -355,7 +355,7 @@ export function isNativeShell(): boolean {
 
 /**
  * 解析服务器根地址。
- * 优先级：用户在「高级设置」保存的非空地址 > 打包地址或内置默认 http://47.239.0.90 > http(s) 网页同源。
+ * 优先级：用户在「高级设置」保存的非空地址 > 打包地址或内置默认 https://47.239.0.90 > http(s) 网页同源。
  * 内置默认始终存在，因此 Capacitor / file:// 打开就会连到默认后端，不必先手填。
  */
 export function resolveBase(baseUrl?: string, envBase?: string) {

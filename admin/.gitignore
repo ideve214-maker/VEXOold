@@ -25,3 +25,6 @@ android/capacitor-cordova-android-plugins/build/
 ios/App/Pods/
 ios/DerivedData/
 ios/**/xcuserdata/
+
+# Electron 打包输出（只在 CI 里生成，不入库）
+dist-electron/

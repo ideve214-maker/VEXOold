@@ -1,0 +1,30 @@
+# VEXO 管理端 — Windows 安装版
+appId: com.nova.admin
+productName: VEXO 管理端
+copyright: Copyright © 2026 VEXO
+directories:
+  output: dist-electron
+  buildResources: build
+files:
+  - dist-spa/**/*
+  - electron/main.cjs
+  - electron/preload.cjs
+  - package.json
+extraMetadata:
+  version: 2.0.9
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-setup-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: VEXO 管理端
+  installerIcon: build/image.ico
+  uninstallerIcon: build/image.ico
+  installerHeaderIcon: build/image.ico
