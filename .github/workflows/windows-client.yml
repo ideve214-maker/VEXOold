@@ -1,0 +1,36 @@
+name: Windows 桌面版（用户端）
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 20261121-0251-client-2.0.7-ai-badge
+    paths:
+      - src/**
+      - scripts/**
+      - electron/**
+      - electron-builder.yml
+      - build/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/windows-client.yml
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装依赖
+        run: npm ci
+      - name: 构建用户端网页（后端 https://47.239.0.90）
+        run: node scripts/build.mjs --api-base=https://47.239.0.90 --disable-demo
+      - name: 打包 Windows 安装程序
+        run: npx electron-builder --win --x64 --publish never
+      - name: 上传安装程序
+        uses: actions/upload-artifact@v4
+        with:
+          name: VEXO-user-windows-x64
+          path: dist-electron/*.exe
+          if-no-files-found: error
