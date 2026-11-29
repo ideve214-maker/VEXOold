@@ -77,6 +77,10 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminChannelMessages: "/api/admin/channels/:id/messages",
   adminBlockwords: "/api/admin/blockwords",
   adminBlockwordDelete: "/api/admin/blockwords/:id/delete",
+  adminMuseReports: "/api/admin/muse-reports",
+  adminMuseReport: "/api/admin/muse-reports/:id",
+  adminMuseReportReplies: "/api/admin/muse-reports/:id/replies",
+  adminMuseReportStatus: "/api/admin/muse-reports/:id/status",
   adminSecurityEvents: "/api/admin/security/events",
   adminAppeals: "/api/admin/appeals",
   adminAppeal: "/api/admin/appeals/:id",
@@ -154,6 +158,7 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminAiProviderTest: "/api/admin/ai/providers/:id/test",
   adminAiProviderOrder: "/api/admin/ai/providers/order",
   adminAiProviderRecheck: "/api/admin/ai/providers/:id/recheck",
+  adminAiProviderModels: "/api/admin/ai/providers/:id/models",
   adminAiFailover: "/api/admin/ai/failover",
   // 2.0.9 AI 内部账号（Cc 的 ai-personas.mjs，由 Dift 接线；设计文档 §8.1）
   adminAiPersonas: "/api/admin/ai/personas",
@@ -262,7 +267,7 @@ export const emptyConnection = (baseUrl = ""): ConnectionStatus => ({
   reachable: false,
   detectedVersion: null,
   available: {},
-  message: "网络不太好，请稍后再试",
+  message: "网络异常，请稍后再试",
   lastChecked: 0,
   catalog: null,
   rawHealth: null,
@@ -795,7 +800,7 @@ export async function probeConnection(baseUrl?: string, timeoutMs?: number, quic
   if (!health.ok) {
     status.reachable = false;
     status.mode = "demo";
-    status.message = "网络不太好，请稍后再试";
+    status.message = "网络异常，请稍后再试";
     return status;
   }
 
@@ -1519,6 +1524,19 @@ export function readErrorCode(json: unknown): string {
 export function readErrorField(json: unknown, key: string): unknown {
   if (!isRecord(json) || !isRecord(json.error)) return undefined;
   return json.error[key];
+}
+
+/** R2-3：热门列表的附加字段——这次自动补齐新加的帖子 id（added），
+ *  以及替换模式下换掉的帖子 id（replaced，服务端本轮新增；旧服务端没有）。 */
+export function readHotListMeta(json: unknown): { added?: string[]; replaced?: string[] } {
+  if (!isRecord(json)) return {};
+  const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+  const out: { added?: string[]; replaced?: string[] } = {};
+  const added = ids(json.added);
+  const replaced = ids(json.replaced);
+  if (added) out.added = added;
+  if (replaced) out.replaced = replaced;
+  return out;
 }
 
 /** 热门话题操作失败时给管理员看的中文提示（按定稿错误码）。 */

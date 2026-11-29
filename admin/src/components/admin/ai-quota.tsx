@@ -3,9 +3,11 @@ import { AlertTriangle, Check, ChevronDown, ChevronRight, ChevronUp, Gauge, Plug
 import { useAdmin } from "@/lib/admin/store";
 import { sanitizeText } from "@/lib/admin/sanitize";
 import {
-  aiFailoverSet, aiProviderActivate, aiProviderDelete, aiProviderOrder, aiProviderRecheck, aiProviderSave, aiProviders, aiProviderTest, aiQuota, aiQuotaSave,
-  failoverReason, ZHIPU_MODELS, type AiProvider, type AiProviderPurpose, type AiProvidersOverview, type AiQuotaItem, type AiQuotaOverview,
+  aiFailoverSet, aiModelGet, aiProviderActivate, aiProviderDelete, aiProviderModels, aiProviderOrder, aiProviderRecheck, aiProviderSave, aiProviders, aiProviderTest, aiQuota, aiQuotaSave,
+  failoverReason, normalizeModelPresets, ZHIPU_MODELS, type AiModelPreset, type AiProvider, type AiProviderModel, type AiProviderPurpose, type AiProvidersOverview, type AiQuotaGroup, type AiQuotaItem, type AiQuotaOverview, type EffectiveModelEntry,
 } from "@/lib/admin/ai-api";
+import { mergeModelOptions, modelOptionLabel, needsManualModelInput, type ModelOption } from "@/lib/admin/provider-models";
+import { quotaGroups } from "@/lib/admin/quota-groups";
 import { cn, EmptyState, Field, inputClass, Pill, PrimaryButton, Screen, Sheet } from "./ui";
 import { Card, Toggle } from "./marketing";
 import { AiModelCard } from "./ai-model";
@@ -31,12 +33,12 @@ const money = (v: number | null | undefined, currency: string) => (v == null ? "
 /** 主数字：实时余额（元 / 美元），否则估算剩余 token，否则“查不到”。 */
 const CASH_NOTE: Record<string, string> = { free_model: "免费模型，不扣现金", resource_package: "先用资源包", no_cash_history: "没充过现金，先用免费额度", exempt: "不按现金判断" };
 /** 现金那一行（资源包 / 免费额度是主数字时显示在下面）。 */
-export function cashLine(q: AiQuotaItem): string | null {
+export function cashLine(q: AiQuotaItem | AiQuotaGroup): string | null {
   if (q.source !== "provider" || q.balance == null) return null;
   const note = q.cashApplies === false && q.cashNote ? `（${CASH_NOTE[q.cashNote] || "先用资源包/免费额度"}）` : "";
   return `现金 ${money(q.balance, q.currency)}${note}`;
 }
-function headline(q: AiQuotaItem): { value: string; note: string } {
+function headline(q: AiQuotaItem | AiQuotaGroup): { value: string; note: string } {
   // 智谱先扣资源包 / 免费额度，用完才扣现金：资源包剩余是主数字，现金放在下面
   if (q.packageTokens != null) {
     const total = q.packageSource === "estimated" && q.budgetTokens != null ? `，共 ${fmtTokens(q.budgetTokens)}` : "";
@@ -45,9 +47,9 @@ function headline(q: AiQuotaItem): { value: string; note: string } {
   if (q.freeModel) return { value: "免费", note: `${q.model} 是免费模型，调用不扣现金` };
   if (q.source === "provider") return { value: money(q.balance, q.currency), note: "可用余额" };
   if (q.source === "estimated") return { value: fmtTokens(q.estimatedRemainingTokens), note: `估算剩余 token（共 ${fmtTokens(q.budgetTokens)}）` };
-  return { value: "—", note: q.balanceApi ? "暂时查不到余额" : "这家查不到余额，填资源包总量后可估算" };
+  return { value: "—", note: ("balanceApi" in q && q.balanceApi) ? "暂时查不到余额" : "这家查不到余额，填资源包总量后可估算" };
 }
-function SourcePill({ q }: { q: AiQuotaItem }) {
+function SourcePill({ q }: { q: AiQuotaItem | AiQuotaGroup }) {
   if (q.packageTokens != null) return q.packageSource === "provider" ? <Pill tone="ok">实时</Pill> : <Pill tone="vip">估算</Pill>;
   if (q.source === "provider") return q.stale ? <Pill tone="warn">实时（上次）</Pill> : <Pill tone="ok">实时</Pill>;
   if (q.source === "estimated") return <Pill tone="vip">估算</Pill>;
@@ -103,7 +105,7 @@ export function FailoverBanner({ data }: { data: AiQuotaOverview | null }) {
   let danger = false;
   if (ev.reason === "all_exhausted" || !ev.to) {
     if (ev.kind === "web_search" && ev.reason !== "all_exhausted") text = `${hm(ev.at)} ${sanitizeText(ev.fromName || "智谱")}额度用完，联网搜索（AI 自动发帖）暂停`;
-    else if (allNow) { text = `${hm(ev.at)} 所有 AI 接口的额度都用完了，已停止调用（防止欠费）。请充值或添加新的接口`; danger = true; }
+    else if (allNow) { text = `${hm(ev.at)} 所有 AI 接口的额度都用完了，已停止调用`; danger = true; }
     else text = `${hm(ev.at)} 曾经所有接口额度都用完，现在已有可用的接口`;
   } else {
     text = `${hm(ev.at)} ${sanitizeText(ev.fromName || "上一家")}${failoverReason(ev.reason)}，已自动切换到「${sanitizeText(ev.toName || "下一家")}」`;
@@ -171,10 +173,68 @@ function QuotaRow({ q, detailed, onSettings, auto = true, standIn = false }: { q
   );
 }
 
+/** 额度分组卡（服务端 2.1.0 fix10）：同一账号的多个 key 合并成一张共享卡，资源包/现金只显示一次，
+    卡上注明覆盖了哪几个 key；每个 key 的今天/7 天用量保留在成员行里。只有一个 key 时和原来一样。 */
+function QuotaGroupRow({ g, detailed, onSettings, auto = true, standInId = null }: {
+  g: AiQuotaGroup; detailed?: boolean; onSettings?: (q: AiQuotaItem) => void; auto?: boolean; standInId?: string | null;
+}) {
+  const [only] = g.members;
+  if (g.members.length === 1) return <QuotaRow q={only} detailed={detailed} auto={auto} standIn={standInId === only.id} onSettings={onSettings ? () => onSettings(only) : undefined} />;
+  const h = headline(g);
+  const tone = g.empty ? "text-danger" : g.low ? "text-warn" : "";
+  return (
+    <div className="py-2.5" data-testid="ai-quota-group">
+      <div className="flex items-center gap-1.5">
+        <span className="min-w-0 truncate text-[14px] font-semibold">{sanitizeText(g.name)}</span>
+        <span className="shrink-0 whitespace-nowrap text-[11px] text-muted">同一账号 · {g.members.length} 个密钥</span>
+        {g.members.some((m) => m.active) && <span className="shrink-0 whitespace-nowrap"><Pill tone="ok">当前使用</Pill></span>}
+        {g.members.some((m) => m.search) && !g.members.some((m) => m.active) && <span className="shrink-0 whitespace-nowrap"><Pill tone="muted">联网搜索</Pill></span>}
+        <span className="ml-auto shrink-0"><SourcePill q={g} /></span>
+      </div>
+      <div className="mt-1 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <div className={cn("text-[22px] font-semibold leading-7 tabular-nums", tone)}>{h.value}</div>
+          <p className="text-[12px] leading-4 text-muted">
+            {h.note}
+            {g.empty ? " · 已用完" : g.low ? (g.source === "provider" && g.cashApplies !== false ? ` · 低于提醒线 ${money(g.lowBalance, g.currency)}` : " · 剩余不到 10%") : ""}
+          </p>
+          {(g.packageTokens != null || g.freeModel) && cashLine(g) && <p className="text-[12px] leading-4 text-muted" data-testid="ai-quota-cash">{cashLine(g)}</p>}
+        </div>
+      </div>
+      {g.error && <p className="mt-1 text-[12px] leading-4 text-warn">{g.source === "provider" ? "刷新失败，显示上次结果：" : "余额查询失败："}{sanitizeText(g.error)}</p>}
+      {detailed && (
+        <div className="mt-1.5 space-y-0.5 text-[12px] leading-4 text-muted">
+          {g.source === "provider" && (g.used != null || g.totalGranted != null) && (
+            <div>累计已花 {money(g.used, g.currency)}{g.totalGranted != null ? ` · 充值+赠送 ${money(g.totalGranted, g.currency)}` : ""}</div>
+          )}
+          {g.source === "provider" && g.budgetTokens != null && g.packageSource !== "estimated" && <div>资源包估算剩余 {fmtTokens(g.estimatedRemainingTokens)} / {fmtTokens(g.budgetTokens)} token</div>}
+          {g.resourcePackages.map((p, i) => <div key={i}>{sanitizeText(p.name)}：剩 {fmtTokens(p.remaining)} {p.unit}{p.expiresAt ? ` · ${new Date(p.expiresAt + 8 * 3600e3).toISOString().slice(0, 10)} 到期` : ""}</div>)}
+          {g.packagesError && <div>资源包实时余量查不到（{sanitizeText(g.packagesError)}），{g.budgetTokens != null ? "按填的总量估算" : "可在「额度设置」里填总量来估算"}</div>}
+          {(g.stopBalance || g.stopTokens) ? <div>停用线：{g.stopBalance ? money(g.stopBalance, g.currency) : ""}{g.stopBalance && g.stopTokens ? " / " : ""}{g.stopTokens ? fmtTokens(g.stopTokens) + " token" : ""}（到了就切下一家）</div> : null}
+        </div>
+      )}
+      <div className="mt-2 space-y-1.5 border-t border-line pt-2">
+        {g.members.map((m) => (
+          <div key={m.id} className="flex items-center gap-1.5 text-[12px] leading-4">
+            <span className="min-w-0 truncate text-muted">{sanitizeText(m.model)}{m.keyMasked ? ` · 密钥 ${m.keyMasked}` : ""}</span>
+            {m.active && <span className="shrink-0 whitespace-nowrap"><Pill tone="ok">当前使用</Pill></span>}
+            {m.search && !m.active && <span className="shrink-0 whitespace-nowrap"><Pill tone="muted">联网搜索</Pill></span>}
+            <ExhaustedPill q={m} auto={auto} />
+            <StandInPill show={standInId === m.id && !m.exhausted} />
+            <span className="ml-auto shrink-0 text-right text-muted">今天 {m.usage.today.calls} 次 · {fmtTokens(m.usage.today.tokens)} token<br />7 天 {m.usage.week.calls} 次 · {fmtTokens(m.usage.week.tokens)} token</span>
+            {detailed && onSettings && <button type="button" className="ml-1 h-8 shrink-0 rounded-full bg-subtle px-3 text-[12px] font-semibold" onClick={() => onSettings(m)}>额度设置</button>}
+          </div>
+        ))}
+      </div>
+      {g.members.some((m) => m.exhausted) && <p className="mt-1 text-[12px] leading-4 text-danger">其中有密钥额度用完，AI 调用会自动跳过它；充值后自动恢复</p>}
+    </div>
+  );
+}
+
 /** 首页 / AI 发帖里的小卡片：每家一行，点开进「AI 接口与额度」。 */
 export function AiQuotaCard({ className, onOpen }: { className?: string; onOpen?: () => void }) {
   const { data, err, loading, refresh } = useAiQuota(true);
-  const shown = (data?.providers || []).filter((p) => p.configured || p.active);
+  const shown = quotaGroups(data).filter((g) => g.members.some((p) => p.configured || p.active));
   return (
     <section className={cn("rounded-card bg-surface px-4 pb-1 pt-3 shadow-card", className)} data-testid="ai-quota-card">
       <div className="flex items-center gap-2">
@@ -189,7 +249,7 @@ export function AiQuotaCard({ className, onOpen }: { className?: string; onOpen?
       {!err && !data && <p className="py-2 text-[13px] text-muted">加载中…</p>}
       {data && shown.length === 0 && <p className="py-2 text-[13px] text-muted">还没有可用的 AI 服务商</p>}
       <FailoverBanner data={data} />
-      <div className="divide-y divide-line">{shown.map((q) => <QuotaRow key={q.id} q={q} auto={data?.failover?.enabled !== false} standIn={standInId(data) === q.id} />)}</div>
+      <div className="divide-y divide-line">{shown.map((g) => <QuotaGroupRow key={g.id} g={g} auto={data?.failover?.enabled !== false} standInId={standInId(data)} />)}</div>
       {onOpen && (
         <button type="button" onClick={onOpen} className="-mx-4 flex h-11 w-[calc(100%+2rem)] items-center border-t border-line px-4 text-[13px] text-primary">
           管理 AI 接口、设置资源包额度<ChevronRight className="ml-auto size-4" />
@@ -199,11 +259,21 @@ export function AiQuotaCard({ className, onOpen }: { className?: string; onOpen?
   );
 }
 
-/** 一个接口只负责一个模块（服务端 2.1.4）：没指定用途的是通用备用。旧服务端没返回 purposes 时用这份本地列表兜底。 */
+/** 一个接口只负责一个模块（服务端 2.1.4）：没指定用途的是通用备用。旧服务端没返回 purposes 时用这份本地列表兜底。
+ *  R2-2 决断：“AI 神体”是之前误写，实际指的就是审查帖子的功能，而审帖走的是 review 用途，
+ *  所以 deity 条目直接删掉（它从来没有任何调用方，是个空分组），review 改名“AI 审帖”，键名 review 不变。 */
 const FALLBACK_PURPOSES: AiProviderPurpose[] = [
-  { id: "deity", label: "AI 神体" }, { id: "posting", label: "AI 发帖" }, { id: "bot_post", label: "AI 机器人发帖" },
-  { id: "bot_comment", label: "AI 机器人评论 / 回复" }, { id: "review", label: "AI 审查" }, { id: "assistant", label: "AI 助手" }, { id: "nickname", label: "昵称生成" },
+  { id: "posting", label: "AI 发帖" }, { id: "bot_post", label: "AI 机器人发帖" },
+  { id: "bot_comment", label: "AI 机器人评论 / 回复" }, { id: "review", label: "AI 审帖" }, { id: "assistant", label: "AI 助手" }, { id: "nickname", label: "昵称生成" },
 ];
+
+/** 模块行实际生效的模型（服务端 2.1.0 fix10）：专属接口的模型优先，没有专属的显示全局/当前使用。 */
+function effectiveModelText(e: EffectiveModelEntry): string {
+  if (!e.used) return "目前没有模块调用";
+  if (e.source === "provider") return `实际用 ${e.model}（接口“${e.providerName || ""}”）`;
+  if (e.source === "active") return `实际用 ${e.model}（「当前使用」的接口）`;
+  return `实际用 ${e.model}（全局选择）`;
+}
 
 type Draft = { id?: string; type: string; name: string; baseUrl: string; apiKey: string; model: string; search: boolean; enabled: boolean; keyMasked?: string; purpose: string | null };
 
@@ -217,9 +287,29 @@ export function AiProvidersScreen() {
   const [formErr, setFormErr] = useState("");
   const [busy, setBusy] = useState("");
   const [qs, setQs] = useState<{ q: AiQuotaItem; budget: string; low: string; stop: string; stopTokens: string; exempt: boolean } | null>(null);
+  const [provModels, setProvModels] = useState<AiProviderModel[] | null>(null);
+  const [provModelsLoading, setProvModelsLoading] = useState(false);
+  const [provModelsErr, setProvModelsErr] = useState("");
+  // R2-5：对话模型的 datalist 提示用服务端清单（GET /api/admin/ai/model 的 presets），拉不到才用本地硬编码。
+  const [modelPresets, setModelPresets] = useState<AiModelPreset[]>([]);
+  useEffect(() => { void aiModelGet().then((r) => { if (r.ok) setModelPresets(normalizeModelPresets(r.data.presets)); }); }, []);
 
   const load = useCallback(async () => { const r = await aiProviders(); if (r.ok) { setProv(r.data); setErr(""); } else setErr(r.error); }, []);
   useEffect(() => { void load(); }, [load]);
+
+  const loadModels = useCallback(async (id: string, refresh = false) => {
+    setProvModelsLoading(true);
+    const r = await aiProviderModels(id, refresh);
+    setProvModelsLoading(false);
+    if (!r.ok) { setProvModels(null); setProvModelsErr(r.error); return; }
+    setProvModels(r.data.models);
+    setProvModelsErr(r.data.error || "");
+  }, []);
+
+  useEffect(() => {
+    if (!draft?.id) { setProvModels(null); setProvModelsErr(""); return; }
+    void loadModels(draft.id);
+  }, [draft?.id, loadModels]);
   const after = (r: { ok: true; data: AiProvidersOverview } | { ok: false; error: string }, msg: string) => {
     if (!r.ok) { flash(r.error); return false; }
     setProv(r.data); flash(msg); void quota.refresh(); return true;
@@ -240,7 +330,17 @@ export function AiProvidersScreen() {
     const r = await aiProviderSave(body, draft.id);
     setBusy("");
     if (!r.ok) { setFormErr(r.error); return; }
-    setDraft(null); after(r, draft.id ? "已保存" : "已添加，可以点“测试”试一下");
+    // R2-1：保存后核对回显——服务端返回的用途必须和刚选的一致，否则不要只报“已保存”。
+    const savedId = draft.id || r.data.savedId;
+    const saved = savedId ? r.data.providers.find((p) => p.id === savedId) : undefined;
+    setDraft(null);
+    if (saved && saved.purpose !== (draft.purpose ?? null)) {
+      const want = draft.purpose ? (purposes.find((x) => x.id === draft.purpose)?.label || draft.purpose) : "通用备用";
+      const got = saved.purpose ? (saved.purposeLabel || saved.purpose) : "通用备用";
+      after(r, `已保存，但用途没生效：选的是「${want}」，服务端返回的是「${got}」`);
+      return;
+    }
+    after(r, draft.id ? "已保存" : "已添加");
   };
   const test = async (p: AiProvider) => {
     setBusy("test:" + p.id);
@@ -305,11 +405,19 @@ export function AiProvidersScreen() {
   };
   const quotaById = new Map((quota.data?.providers || []).map((q) => [q.id, q]));
   const t = draft ? typeOf(draft.type) : undefined;
+  // 对话模型下拉框兜底顺序：拉到的列表 → fix4 的服务端清单 modelPresets → 本地 ZHIPU_MODELS → 手动输入。
+  // modelPresets 没有 free 字段，按本地 ZHIPU_MODELS 补标免费（只对智谱草稿生效）。
+  const modelFallback: ModelOption[] = draft?.type === "zhipu"
+    ? (modelPresets.length
+        ? modelPresets.map((m) => ({ id: m.id, free: !!ZHIPU_MODELS.find((z) => z.id === m.id)?.free }))
+        : ZHIPU_MODELS.map((m) => ({ id: m.id, free: !!m.free })))
+    : [];
+  const modelOptions = draft ? mergeModelOptions(draft.id ? provModels : null, draft.id ? draft.model : "", modelFallback) : [];
   /** 按用途分组显示：每个用途一组，组内按使用顺序排；没指定用途的放最后（通用备用）。 */
   const purposes = prov?.purposes?.length ? prov.purposes : FALLBACK_PURPOSES;
   const groups = prov ? [
-    ...purposes.map((pu) => ({ id: pu.id, label: pu.label, hint: "这个模块只用这组里的接口", items: prov.providers.filter((p) => p.purpose === pu.id) })),
-    { id: "", label: "未指定用途", hint: "通用备用：某个用途没人管时才用", items: prov.providers.filter((p) => !p.purpose) },
+    ...purposes.map((pu) => ({ id: pu.id, label: pu.label, wired: pu.wired, hint: "这个模块只用这组里的接口", items: prov.providers.filter((p) => p.purpose === pu.id) })),
+    { id: "", label: "未指定用途", wired: undefined as boolean | undefined, hint: "通用备用：没有专属接口的用途用它", items: prov.providers.filter((p) => !p.purpose) },
   ] : [];
 
   return (
@@ -329,18 +437,18 @@ export function AiProvidersScreen() {
           </div>
           <FailoverBanner data={quota.data} />
           <div className="divide-y divide-line">
-            {quota.data.providers.map((q) => <QuotaRow key={q.id} q={q} detailed auto={auto} standIn={standInId(quota.data) === q.id} onSettings={() => setQs({ q, budget: q.budgetTokens != null ? String(q.budgetTokens / 1e4) : "", low: String(q.lowBalance), stop: q.stopBalance ? String(q.stopBalance) : "", stopTokens: q.stopTokens ? String(q.stopTokens / 1e4) : "", exempt: !!q.cashExempt })} />)}
+            {quotaGroups(quota.data).map((g) => <QuotaGroupRow key={g.id} g={g} detailed auto={auto} standInId={standInId(quota.data)} onSettings={(q) => setQs({ q, budget: q.budgetTokens != null ? String(q.budgetTokens / 1e4) : "", low: String(q.lowBalance), stop: q.stopBalance ? String(q.stopBalance) : "", stopTokens: q.stopTokens ? String(q.stopTokens / 1e4) : "", exempt: !!q.cashExempt })} />)}
           </div>
-          <p className="mt-1 text-[12px] leading-4 text-muted">智谱先扣资源包 / 免费额度，用完才扣现金，所以大数字显示资源包剩余，现金在下面。「实时」= 从智谱控制台接口查到；「估算」= 你填的资源包总量减去这台服务器记录的已用 token（资源包实时余量查不到时使用）。</p>
+          <p className="mt-1 text-[12px] leading-4 text-muted">智谱先扣资源包 / 免费额度，用完才扣现金；大数字显示资源包剩余，现金在下面。「实时」= 从智谱控制台接口查到；「估算」= 资源包总量减去这台服务器记录的已用 token（资源包实时余量查不到时使用）。</p>
         </Card>
       )}
-      <AiModelCard />
+      <AiModelCard effective={prov?.effectiveModels ?? null} purposes={purposes} />
       {prov && (
         <Card>
           <div className="flex items-center justify-between gap-3" data-testid="ai-failover-toggle">
             <div className="min-w-0">
               <div className="text-[15px] font-semibold">额度用完自动切换</div>
-              <p className="text-[12px] leading-4 text-muted">{auto ? "打开：排在前面的额度用完（余额到停用线，或服务商提示余额不足）就按顺序用下一家，避免余额被用成负数；充值后自动恢复。全部用完就停止调用。" : "关闭：只用排第一的接口，它额度用完就直接停止调用。"}</p>
+              <p className="text-[12px] leading-4 text-muted">{auto ? "打开：排在前面的额度用完（余额到停用线，或服务商提示余额不足）就按顺序用下一家；充值后自动恢复。全部用完就停止调用。" : "关闭：只用排第一的接口，它额度用完就直接停止调用。"}</p>
             </div>
             <Toggle on={auto} label="额度用完自动切换" onChange={(v) => void setAuto(v)} />
           </div>
@@ -349,15 +457,18 @@ export function AiProvidersScreen() {
       {prov && (
         <Card>
           <div className="text-[15px] font-semibold">AI 接口（按负责的模块分）</div>
-          <p className="text-[12px] leading-4 text-muted">一个接口只负责一个模块：比如 GLM #1 管 AI 神体、#2 管 AI 发帖、#3 管机器人发帖、#4 管机器人评论 / 回复，额度用完也只在同一个模块里切，不会串到别的模块去。没指定用途的是通用备用。组内用上下箭头调整顺序；排第一的仍是「当前使用」，AI 助手、广告文案、AI 自动发帖这些没分到具体模块的调用先用它。联网搜索只有智谱支持，智谱用完时联网搜索会暂停，不会改用别家。{prov.fallback ? "选中的那家现在不可用，已临时改用服务器默认的智谱。" : ""}</p>
+          <p className="text-[12px] leading-4 text-muted">一个接口只负责一个模块：额度用完只在同一个模块里换接口；负责这个模块的接口额度都用完了就停止调用。没指定用途的是通用备用。组内用上下箭头调整顺序；排第一的仍是「当前使用」，AI 助手、广告文案、AI 自动发帖这些没分到具体模块的调用先用它。联网搜索只有智谱支持，智谱用完时联网搜索会暂停。{prov.fallback ? "选中的那家现在不可用，已临时改用服务器默认的智谱。" : ""}</p>
           {groups.map((g) => (
             <div key={g.id || "none"}>
               <div className="mt-3 flex items-baseline gap-2">
                 <span className="text-[13px] font-semibold">{g.label}</span>
                 <span className="text-[11px] text-muted">{g.hint}</span>
+                {g.id && prov.effectiveModels?.models[g.id] ? <span className="ml-auto shrink-0 text-[11px] text-muted">{effectiveModelText(prov.effectiveModels.models[g.id])}</span> : null}
               </div>
               {g.items.length === 0 ? (
-                <p className="py-2 text-[12px] text-muted">还没有接口管这个模块，会先用「当前使用」那家。</p>
+                // R2-1：用途为空时注明真实状态——只有服务端明确说没接入（wired === false）才写“尚未接入调用”，
+                // 否则只说还没接口（不要自己编造哪些接了哪些没接；服务端删掉的用途分组会直接消失）。
+                <p className="py-2 text-[12px] text-muted">{g.wired === false ? "这个用途尚未接入调用，仍走「当前使用」那家。" : "还没有专属接口，会先用「当前使用」那家" + (g.id && prov.effectiveModels?.models[g.id]?.used ? `（${prov.effectiveModels.models[g.id].model}）` : "") + "。"}</p>
               ) : (
                 <ul className="divide-y divide-line">
                   {g.items.map((p) => {
@@ -387,9 +498,11 @@ export function AiProvidersScreen() {
                     {!p.active && <button type="button" disabled={!p.usable} className="h-8 rounded-full bg-primary px-3 text-[12px] font-semibold text-on-primary disabled:opacity-40" onClick={() => void activate(p)}><span className="inline-flex items-center gap-1"><Check className="size-3.5" />设为当前</span></button>}
                     <button type="button" disabled={!p.hasKey || busy === "test:" + p.id} className="h-8 rounded-full bg-subtle px-3 text-[12px] font-semibold disabled:opacity-40" onClick={() => void test(p)}><span className="inline-flex items-center gap-1"><PlugZap className="size-3.5" />{busy === "test:" + p.id ? "测试中…" : "测试连接"}</span></button>
                     {q?.exhausted && <button type="button" disabled={busy === "recheck:" + p.id} className="h-8 rounded-full bg-subtle px-3 text-[12px] font-semibold disabled:opacity-40" onClick={() => void recheck(p)}>{busy === "recheck:" + p.id ? "检查中…" : "已充值，重新检查"}</button>}
-                    {!p.builtin && <button type="button" className="h-8 rounded-full bg-subtle px-3 text-[12px] font-semibold" onClick={() => openEdit(p)}>编辑</button>}
+                    {/* R2-1：内置的 .env 行也能编辑（服务端本轮已支持给 env 设 purpose），删除仍只限非内置行。 */}
+                    <button type="button" className="h-8 rounded-full bg-subtle px-3 text-[12px] font-semibold" data-testid="ai-provider-edit" onClick={() => openEdit(p)}>编辑</button>
                     {!p.builtin && <button type="button" aria-label={"删除 " + p.name} className="ml-auto grid size-8 place-items-center rounded-full nova-danger-soft" onClick={() => void remove(p)}><Trash2 className="size-3.5" /></button>}
                   </div>
+                  <p className="mt-1 text-[11px] leading-4 text-muted">「设为当前」和上下箭头只改全局顺序，不分配任务。</p>
                 </li>
               );
                   })}
@@ -417,9 +530,24 @@ export function AiProvidersScreen() {
             <Field label={draft.id ? `API 密钥（现在是 ${draft.keyMasked || "未设置"}，不改就留空）` : "API 密钥"}>
               <input className={inputClass} type="password" autoComplete="off" autoCapitalize="off" value={draft.apiKey} placeholder={draft.id ? "留空 = 不修改" : "粘贴密钥"} onChange={(e) => setDraft({ ...draft, apiKey: e.target.value.trim() })} />
             </Field>
-            <Field label="对话模型"><input className={inputClass} value={draft.model} autoCapitalize="off" autoCorrect="off" list={draft.type === "zhipu" ? "zhipu-models" : undefined} onChange={(e) => setDraft({ ...draft, model: e.target.value })} /></Field>
-            {draft.type === "zhipu" && <datalist id="zhipu-models">{ZHIPU_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</datalist>}
-            <Field label="负责的模块（一个接口只管一个模块，不选就是通用备用）">
+            <Field label="对话模型">
+              {needsManualModelInput(modelOptions) ? (
+                <input className={inputClass} value={draft.model} autoCapitalize="off" autoCorrect="off" onChange={(e) => setDraft({ ...draft, model: e.target.value })} />
+              ) : (
+                <select className={inputClass} value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}>
+                  {modelOptions.map((m) => <option key={m.id} value={m.id}>{modelOptionLabel(m)}</option>)}
+                </select>
+              )}
+            </Field>
+            {draft.id && (
+              <div className="-mt-1 mb-2.5 flex items-center gap-2">
+                <button type="button" className="h-8 shrink-0 rounded-full bg-subtle px-3 text-[12px] font-semibold disabled:opacity-40" disabled={provModelsLoading} onClick={() => { if (draft?.id) void loadModels(draft.id, true); }}>{provModelsLoading ? "拉取中…" : "刷新模型列表"}</button>
+                <span className="text-[11px] leading-4 text-muted">改了地址或密钥后先保存，再点刷新；列表按保存好的接口拉取</span>
+              </div>
+            )}
+            {provModelsLoading && <p className="-mt-1 mb-2 text-[12px] leading-4 text-muted">正在拉取模型列表…</p>}
+            {provModelsErr && <p className="-mt-1 mb-2 text-[12px] leading-4 text-warn">{provModelsErr}</p>}
+            <Field label="负责的模块（一个接口只负责一个模块，不选就是通用备用）">
               <select className={inputClass} value={draft.purpose || ""} onChange={(e) => setDraft({ ...draft, purpose: e.target.value || null })}>
                 <option value="">不指定（通用备用）</option>
                 {purposes.map((pu) => <option key={pu.id} value={pu.id}>{pu.label}</option>)}
@@ -449,19 +577,19 @@ export function AiProvidersScreen() {
             <Field label="资源包 / 预算总量（万 token，留空 = 不估算）">
               <input className={inputClass} inputMode="decimal" value={qs.budget} placeholder="例如 1000 = 1000 万 token" onChange={(e) => setQs({ ...qs, budget: e.target.value })} />
             </Field>
-            <p className="-mt-1 mb-2 text-[12px] leading-4 text-muted">保存后从现在开始累计已用 token；剩余 = 总量 − 已用。买了新的资源包就改一下总量。</p>
+            <p className="-mt-1 mb-2 text-[12px] leading-4 text-muted">保存后从现在开始累计已用 token；剩余 = 总量 − 已用。</p>
             <Field label={`余额提醒线（${qs.q.currency === "USD" ? "美元" : "元"}，低于它标黄）`}>
               <input className={inputClass} inputMode="decimal" value={qs.low} onChange={(e) => setQs({ ...qs, low: e.target.value })} />
             </Field>
             {qs.q.balanceApi && (
               <Field label={`停用线（${qs.q.currency === "USD" ? "美元" : "元"}，余额到这里就切下一家，默认 0）`}>
-                <input className={inputClass} inputMode="decimal" value={qs.stop} placeholder="建议 1，留一点余量防欠费" onChange={(e) => setQs({ ...qs, stop: e.target.value })} />
+                <input className={inputClass} inputMode="decimal" value={qs.stop} placeholder="例如 1" onChange={(e) => setQs({ ...qs, stop: e.target.value })} />
               </Field>
             )}
             <Field label="估算剩余停用线（万 token，剩这么多就切下一家，默认 0）">
               <input className={inputClass} inputMode="decimal" value={qs.stopTokens} placeholder="0" onChange={(e) => setQs({ ...qs, stopTokens: e.target.value })} />
             </Field>
-            <p className="-mt-1 mb-2 text-[12px] leading-4 text-muted">先扣资源包 / 免费额度，用完才扣现金：资源包用完且现金低于停用线才切下一家。服务商结算有延迟，现金可能被扣成负数（欠费），停用线留一点余量（例如 1 元）更稳妥。</p>
+            <p className="-mt-1 mb-2 text-[12px] leading-4 text-muted">先扣资源包 / 免费额度，用完才扣现金：资源包用完且现金低于停用线才切下一家。服务商结算有延迟，现金可能被扣成负数（欠费）。</p>
             <div className="mb-2.5 flex items-center justify-between gap-3">
               <span className="text-[14px]">不按现金余额判断（免费模型 / 只用资源包，只在服务商提示余额不足时切换）</span>
               <Toggle on={qs.exempt} label="不按现金余额判断" onChange={(v) => setQs({ ...qs, exempt: v })} />

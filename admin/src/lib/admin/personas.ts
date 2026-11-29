@@ -9,13 +9,23 @@ export type PersonaDefaults = {
   postIntervalMinutes: number; actionIntervalMinutes: number;
   likeRate: number; favoriteRate: number; repostRate: number; commentRate: number; replyToUsersRate: number;
   groupJoinPerDay: number; groupPostPerDay: number;
+  /** R2-9：每账号两次转帖最小间隔（分钟，默认 60）；旧服务端没有这个字段 */
+  repostIntervalMinutes?: number;
+  /** fix11：投票概率（0–1，默认 0.3）；投票/参加活动不调 AI，走快速通道，旧服务端没有这个字段 */
+  voteRate?: number;
+  /** fix11：每账号每天投票/参加上限（默认 5，0–50）；旧服务端没有这个字段 */
+  maxVotesPerDay?: number;
+  /** R2-11：评论/回复单独间隔（分钟，默认 5）。评论/回复要调 AI；旧服务端没有这个字段 */
+  commentIntervalMinutes?: number;
+  /** R3：优先关注官方账号（默认 true）；旧服务端没有这个字段 */
+  followOfficialFirst?: boolean;
 };
 export type PersonaSettings = {
   enabled: boolean; targetCount: number; model: string;
   activeHours: { quietStart: number; quietEnd: number; quietFactor: number };
   defaults: PersonaDefaults;
   categories: string[];
-  limits: { maxActionsPerTick: number; aiConcurrency: number; maxAiCommentsPerPost: number };
+  limits: { maxActionsPerTick: number; aiConcurrency: number; maxAiCommentsPerPost: number; /** R2-9：每账号每天转帖上限（默认 3）；旧服务端没有 */ maxRepostsPerDay?: number; /** R2-11：评论/回复单独的 LLM 并发（默认 3，走 bot_comment 接口）；旧服务端没有 */ commentConcurrency?: number; /** R2-11：评论轮每轮最多做几条评论/回复（默认 20）；旧服务端没有 */ maxCommentsPerTick?: number; /** R3：每账号每天关注上限（默认 5，0 = 关掉 AI 关注）；旧服务端没有 */ maxFollowsPerDay?: number };
   avatarStyles: string[];
   notifyOnLike: boolean;
   /** 快速通道：每 fastIntervalSeconds 秒一轮，每轮最多 fastBatch 个账号（按 user_id 轮换，账号总数按「账号数量」目标数来） */
@@ -23,8 +33,11 @@ export type PersonaSettings = {
 };
 /** 两条通道（服务端 2.1.4 status().pipelines）：AI 通道按频率跑，快速通道持续跑；旧服务端没有这个字段 */
 export type PersonaPipelines = {
-  ai: { running: boolean; intervalMs: number; concurrency: number; postIntervalMinutes: number; actionIntervalMinutes: number; lastTickAt: number | null };
-  fast: { running: boolean; intervalSeconds: number; batch: number; workers: number; lastFastAt: number | null; continuous: boolean };
+  ai: { running: boolean; intervalMs: number; concurrency: number; postIntervalMinutes: number; actionIntervalMinutes: number; lastTickAt: number | null;
+    /** R2-11：评论/回复单独间隔（分钟）、单独并发、每轮上限；旧服务端没有 */
+    commentIntervalMinutes?: number; commentConcurrency?: number; maxCommentsPerTick?: number;
+    /** R2-11：今天评论+回复了几条（旧服务端没有） */ commentsToday?: number };
+  fast: { running: boolean; intervalSeconds: number; batch: number; workers: number; lastFastAt: number | null; continuous: boolean; /** R2-9：快速通道今天已转帖几条（服务端本轮新增；旧服务端没有） */ repostsToday?: number };
 };
 export type PersonaStatus = {
   envEnabled: boolean; running: boolean; lastTickAt: number | null;
@@ -33,7 +46,7 @@ export type PersonaStatus = {
   pipelines?: PersonaPipelines;
 };
 export type PersonaToday = Partial<Record<
-  "browse" | "like" | "favorite" | "repost" | "comment" | "reply" | "post" | "join_group" | "group_post" | "aiCalls" | "aiTokens" | "aiFailures",
+  "browse" | "like" | "favorite" | "repost" | "comment" | "reply" | "post" | "join_group" | "group_post" | "vote" | "join_activity" | "aiCalls" | "aiTokens" | "aiFailures",
   number
 >>;
 export type PersonasOverview = {
@@ -45,6 +58,7 @@ export type PersonaAccount = {
   avatar: PersonaAvatar | null; style: string;
   status: "active" | "paused" | "retired" | "creating" | string; interests: string[];
   overrides: Partial<PersonaDefaults> | null; lastActionAt: number | null; nextAt: number | null;
+  /** R2-11：下次可评论/回复的时间（旧服务端没有） */ nextCommentAt?: number | null;
   counts: { posts?: number; comments?: number; likes?: number };
 };
 /** 和 2.1.0 外部帖头像同格式：path = 站内相对地址（要管理员令牌），fallback = 字母头像（data URI / 文字 / {letter,color}）。 */
@@ -109,8 +123,8 @@ export const categoryLabel = (id: string) => CATEGORIES.find((c) => c.id === id)
 
 export const KIND_LABEL: Record<string, string> = {
   browse: "浏览", like: "点赞", favorite: "收藏", repost: "转帖", comment: "评论", reply: "回复",
-  post: "发帖", join_group: "加入小组", group_post: "小组发言", create: "创建账号", retire: "停用", avatar: "换头像",
-  ai: "AI 单独跑", fast: "快速跑",
+  post: "发帖", join_group: "加入小组", group_post: "小组发言", vote: "投票", join_activity: "参加活动", create: "创建账号", retire: "停用", avatar: "换头像",
+  ai: "AI 通道", fast: "快速通道",
 };
 export const kindLabel = (k: string) => KIND_LABEL[k] || k;
 export const STATUS_LABEL: Record<string, string> = { active: "活跃", paused: "已暂停", retired: "已停用", creating: "创建中" };
@@ -118,17 +132,24 @@ export const MODEL_SOURCE_LABEL: Record<string, string> = { personas: "本页设
 /** 设计文档 §9-4：AI 账号建议默认用免费的 glm-4.7-flash */
 export const SUGGESTED_PERSONA_MODEL = "glm-4.7-flash";
 
+/** 数值型默认字段（followOfficialFirst 是布尔开关，不进频率数字表）。 */
+export type PersonaDefaultNumberKey = Exclude<keyof PersonaDefaults, "followOfficialFirst">;
+
 /** 频率字段：key、标签、是否为 0–1 概率（界面按 % 显示） */
-export const DEFAULT_FIELDS: { key: keyof PersonaDefaults; label: string; rate?: boolean }[] = [
+export const DEFAULT_FIELDS: { key: PersonaDefaultNumberKey; label: string; rate?: boolean }[] = [
   { key: "postIntervalMinutes", label: "发帖间隔（分钟）" },
   { key: "actionIntervalMinutes", label: "动作间隔（分钟）" },
+  { key: "commentIntervalMinutes", label: "评论间隔（分钟）" },
   { key: "likeRate", label: "点赞概率 %", rate: true },
   { key: "favoriteRate", label: "收藏概率 %", rate: true },
   { key: "repostRate", label: "转帖概率 %", rate: true },
   { key: "commentRate", label: "评论概率 %", rate: true },
   { key: "replyToUsersRate", label: "回复真人概率 %", rate: true },
+  { key: "voteRate", label: "投票概率 %", rate: true },
+  { key: "maxVotesPerDay", label: "每天投票/参加上限" },
   { key: "groupJoinPerDay", label: "每天加入小组" },
   { key: "groupPostPerDay", label: "每天小组发言" },
+  { key: "repostIntervalMinutes", label: "转帖间隔（分钟）" },
 ];
 
 /** 0–1 概率 → 输入框里的百分数文字（最多 1 位小数） */
@@ -166,6 +187,17 @@ export const PERSONA_SETTING_LIMITS: Record<string, { min: number; max: number; 
   maxAiCommentsPerPost: { min: 0, max: 5, label: "每帖 AI 评论" },
   quietStart: { min: 0, max: 23, label: "安静开始时间" },
   quietEnd: { min: 0, max: 24, label: "安静结束时间" },
+  // R2-9：转帖速率（服务端需用同一范围，否则客户端拦得住、服务端也 400，两边说法一致）。
+  repostIntervalMinutes: { min: 5, max: 1440, label: "转帖间隔" },
+  maxRepostsPerDay: { min: 0, max: 100, label: "每天转帖上限" },
+  // R2-11：评论/回复单独排期（服务端 ai-personas.mjs PERSONA_SETTING_LIMITS 同一范围）。
+  commentIntervalMinutes: { min: 1, max: 60, label: "评论间隔" },
+  commentConcurrency: { min: 1, max: 10, label: "评论并发" },
+  maxCommentsPerTick: { min: 1, max: 100, label: "每轮评论" },
+  // R3：每天关注上限（服务端字段 limits.maxFollowsPerDay，0 = 关掉 AI 关注）。
+  maxFollowsPerDay: { min: 0, max: 50, label: "每天关注上限" },
+  // fix11：每天投票/参加上限（服务端字段 defaults.maxVotesPerDay，0–50）。
+  maxVotesPerDay: { min: 0, max: 50, label: "每天投票/参加上限" },
 };
 /** 有界整数：超出范围返回 null（配合 validatePersonaSettings 给中文原因）。 */
 export function parseBoundedCount(s: string, min: number, max: number): number | null {
@@ -182,55 +214,66 @@ export const FREQUENCY_PRESETS: {
 }[] = [
   {
     id: "slow", label: "慢",
-    desc: "最省 AI 调用：每账号约 2 小时发 1 条、约 1 小时动一次，最不容易被限流。",
-    defaults: { postIntervalMinutes: 120, actionIntervalMinutes: 60, likeRate: 0.2, favoriteRate: 0.05, repostRate: 0.02, commentRate: 0.03, replyToUsersRate: 0.5, groupJoinPerDay: 0, groupPostPerDay: 1 },
-    limits: { maxActionsPerTick: 20, aiConcurrency: 1, maxAiCommentsPerPost: 2 },
+    desc: "最省 AI 调用：每账号约 2 小时发 1 条、约 1 小时动一次，评论约半小时一次，最不容易被限流。",
+    defaults: { postIntervalMinutes: 120, actionIntervalMinutes: 60, likeRate: 0.2, favoriteRate: 0.05, repostRate: 0.02, commentRate: 0.03, replyToUsersRate: 0.5, voteRate: 0.1, maxVotesPerDay: 1, groupJoinPerDay: 0, groupPostPerDay: 1, repostIntervalMinutes: 120, commentIntervalMinutes: 30 },
+    limits: { maxActionsPerTick: 20, aiConcurrency: 1, maxAiCommentsPerPost: 2, maxRepostsPerDay: 1, commentConcurrency: 1, maxCommentsPerTick: 5 },
   },
   {
     id: "standard", label: "标准",
-    desc: "日常推荐：每账号约 1 小时发 1 条、约 20 分钟动一次。",
-    defaults: { postIntervalMinutes: 60, actionIntervalMinutes: 20, likeRate: 0.35, favoriteRate: 0.08, repostRate: 0.03, commentRate: 0.06, replyToUsersRate: 0.7, groupJoinPerDay: 1, groupPostPerDay: 2 },
-    limits: { maxActionsPerTick: 30, aiConcurrency: 1, maxAiCommentsPerPost: 3 },
+    desc: "日常推荐：每账号约 1 小时发 1 条、约 20 分钟动一次，评论约 10 分钟一次。",
+    defaults: { postIntervalMinutes: 60, actionIntervalMinutes: 20, likeRate: 0.35, favoriteRate: 0.08, repostRate: 0.03, commentRate: 0.06, replyToUsersRate: 0.7, voteRate: 0.3, maxVotesPerDay: 5, groupJoinPerDay: 1, groupPostPerDay: 2, repostIntervalMinutes: 60, commentIntervalMinutes: 10 },
+    limits: { maxActionsPerTick: 30, aiConcurrency: 1, maxAiCommentsPerPost: 3, maxRepostsPerDay: 3, commentConcurrency: 2, maxCommentsPerTick: 10 },
   },
   {
     id: "fast", label: "快",
-    desc: "最活跃：每账号约半小时发 1 条、约 10 分钟动一次，AI 调用最多，容易触发限流。",
-    defaults: { postIntervalMinutes: 30, actionIntervalMinutes: 10, likeRate: 0.5, favoriteRate: 0.1, repostRate: 0.05, commentRate: 0.1, replyToUsersRate: 0.8, groupJoinPerDay: 2, groupPostPerDay: 4 },
-    limits: { maxActionsPerTick: 50, aiConcurrency: 2, maxAiCommentsPerPost: 5 },
+    desc: "最活跃：每账号约半小时发 1 条、约 10 分钟动一次，评论约 5 分钟一次，AI 调用最多，容易触发限流。",
+    defaults: { postIntervalMinutes: 30, actionIntervalMinutes: 10, likeRate: 0.5, favoriteRate: 0.1, repostRate: 0.05, commentRate: 0.1, replyToUsersRate: 0.8, voteRate: 0.5, maxVotesPerDay: 10, groupJoinPerDay: 2, groupPostPerDay: 4, repostIntervalMinutes: 30, commentIntervalMinutes: 5 },
+    limits: { maxActionsPerTick: 50, aiConcurrency: 2, maxAiCommentsPerPost: 5, maxRepostsPerDay: 5, commentConcurrency: 3, maxCommentsPerTick: 20 },
   },
 ];
-/** 当前设置对应哪个预设；改过任何一个数就是“自定义”。 */
+/** 当前设置对应哪个预设；改过任何一个数就是“自定义”。
+ *  只比预设里列出的键，且老服务端没返回的键（undefined）不参与比较——
+ *  这样旧设置不会因为缺新字段就误判为自定义；而新服务端返回了、又被改过的数一定会判自定义。 */
+function sameSubset(preset: Record<string, unknown>, actual: Record<string, unknown>): boolean {
+  return Object.keys(preset).every((k) => actual[k] === undefined || JSON.stringify(preset[k]) === JSON.stringify(actual[k]));
+}
 export function presetIdOf(s: PersonaSettings): FrequencyPresetId | "custom" {
   for (const p of FREQUENCY_PRESETS) {
-    if (same(s.defaults, p.defaults) && same(s.limits, p.limits)) return p.id;
+    if (sameSubset(p.defaults as unknown as Record<string, unknown>, s.defaults as unknown as Record<string, unknown>)
+      && sameSubset(p.limits as unknown as Record<string, unknown>, s.limits as unknown as Record<string, unknown>)) return p.id;
   }
   return "custom";
 }
-/** 把预设的频率 + 上限写进设置（其他项不动）。 */
+/** 把预设的频率 + 上限写进设置（其他项不动）。
+ *  R3：用合并而不是整体替换——预设里没有的键（如关注设置）要保留下来，
+ *  否则一切预设就会把每天关注上限 / 优先关注官方账号悄悄清掉。 */
 export function applyFrequencyPreset(s: PersonaSettings, id: FrequencyPresetId): PersonaSettings {
   const p = FREQUENCY_PRESETS.find((x) => x.id === id);
   if (!p) return s;
-  return { ...s, defaults: { ...p.defaults }, limits: { ...p.limits } };
+  return { ...s, defaults: { ...s.defaults, ...p.defaults }, limits: { ...s.limits, ...p.limits } };
 }
 
-/** 间隔的实际随机范围：服务端 jitter 是平均值 ×(0.5–1.5)，即 ±50%。 */
-export function intervalRangeText(minutes: number): string {
+/** 间隔的实际随机范围：服务端 jitter 是平均值 ×(0.5–1.5)，即 ±50%。没填（老服务端没给）时返回空。 */
+export function intervalRangeText(minutes: number | null | undefined): string {
   const m = Number(minutes);
   if (!Number.isFinite(m) || m <= 0) return "";
   return `${m} 分钟 → 实际 ${Math.round(m * 0.5)}–${Math.round(m * 1.5)} 分钟随机`;
 }
-/** 按当前设置估算每天的量：发帖数 ≈ 1440 / 发帖间隔，动作数 ≈ 1440 / 动作间隔
- *  （安静时段会更少；浏览/点赞/收藏/转帖不调 AI，只有发帖/评论/回复会调 AI）。 */
+/** 按当前设置估算每天的量：发帖数 ≈ 1440 / 发帖间隔，评论数 ≈ 1440 / 评论间隔，动作数 ≈ 1440 / 动作间隔
+ *  （安静时段会更少；浏览/点赞/收藏/转帖/投票/参加活动不调 AI，只有发帖/评论/回复会调 AI）。
+ *  老服务端没给评论间隔时不显示评论数，文案和以前一样。 */
 export function dailyBudgetText(s: PersonaSettings): string {
   const posts = s.defaults.postIntervalMinutes > 0 ? Math.round(1440 / s.defaults.postIntervalMinutes) : 0;
   const acts = s.defaults.actionIntervalMinutes > 0 ? Math.round(1440 / s.defaults.actionIntervalMinutes) : 0;
   const n = Math.max(0, Math.round(s.targetCount) || 0);
-  return `约每天每账号发 ${posts} 条、做 ${acts} 次动作；${n} 个账号合计约每天 ${posts * n} 条帖子`;
+  const comments = s.defaults.commentIntervalMinutes ? Math.round(1440 / s.defaults.commentIntervalMinutes) : 0;
+  const commentPart = comments > 0 ? `、评论约 ${comments} 条` : "";
+  return `约每天每账号发 ${posts} 条${commentPart}、做 ${acts} 次动作；${n} 个账号合计约每天 ${posts * n} 条帖子`;
 }
 
-const RATE_LIMIT_LABEL: [keyof PersonaDefaults, string][] = [
+const RATE_LIMIT_LABEL: [PersonaDefaultNumberKey, string][] = [
   ["likeRate", "点赞概率"], ["favoriteRate", "收藏概率"], ["repostRate", "转帖概率"],
-  ["commentRate", "评论概率"], ["replyToUsersRate", "回复真人概率"],
+  ["commentRate", "评论概率"], ["replyToUsersRate", "回复真人概率"], ["voteRate", "投票概率"],
 ];
 /** 校验整份设置，返回中文原因列表（空 = 通过）。
  *  传 orig 时，只校验相对 orig 改过的字段——已存的老值（如默认发帖间隔 480 分钟）
@@ -247,14 +290,28 @@ export function validatePersonaSettings(next: PersonaSettings, orig?: PersonaSet
   chk("动作间隔", d.actionIntervalMinutes, 1, 60, o?.actionIntervalMinutes, d.actionIntervalMinutes);
   chk("每天加入小组", d.groupJoinPerDay, 0, 100, o?.groupJoinPerDay, d.groupJoinPerDay);
   chk("每天小组发言", d.groupPostPerDay, 0, 500, o?.groupPostPerDay, d.groupPostPerDay);
+  // R2-9：转帖间隔 / 每天转帖上限只在本次改了、且新服务端给了值时才校验（老服务端没这字段时不拦）。
+  if (d.repostIntervalMinutes !== undefined) chk("转帖间隔", d.repostIntervalMinutes, 5, 1440, o?.repostIntervalMinutes, d.repostIntervalMinutes);
+  // R2-11：评论间隔同上（老服务端没这字段时不拦）。
+  if (d.commentIntervalMinutes !== undefined) chk("评论间隔", d.commentIntervalMinutes, 1, 60, o?.commentIntervalMinutes, d.commentIntervalMinutes);
+  // fix11：每天投票/参加上限同上（老服务端没这字段时不拦）。
+  if (d.maxVotesPerDay !== undefined) chk("每天投票/参加上限", d.maxVotesPerDay, 0, 50, o?.maxVotesPerDay, d.maxVotesPerDay);
   for (const [k, label] of RATE_LIMIT_LABEL) {
     if (!changed(o?.[k], d[k])) continue;
-    if (!Number.isFinite(d[k]) || d[k] < 0 || d[k] > 1) errs.push(`${label}请填 0% 到 100% 之间`);
+    const v = d[k];
+    if (v === undefined) continue;
+    if (!Number.isFinite(v) || v < 0 || v > 1) errs.push(`${label}请填 0% 到 100% 之间`);
   }
   const l = next.limits, lo = orig?.limits;
   chk("每轮动作", l.maxActionsPerTick, 1, 50, lo?.maxActionsPerTick, l.maxActionsPerTick);
   chk("AI 并发", l.aiConcurrency, 1, 2, lo?.aiConcurrency, l.aiConcurrency);
   chk("每帖 AI 评论", l.maxAiCommentsPerPost, 0, 5, lo?.maxAiCommentsPerPost, l.maxAiCommentsPerPost);
+  if (l.maxRepostsPerDay !== undefined) chk("每天转帖上限", l.maxRepostsPerDay, 0, 100, lo?.maxRepostsPerDay, l.maxRepostsPerDay);
+  // R2-11：评论并发 / 每轮评论上限同上。
+  if (l.commentConcurrency !== undefined) chk("评论并发", l.commentConcurrency, 1, 10, lo?.commentConcurrency, l.commentConcurrency);
+  if (l.maxCommentsPerTick !== undefined) chk("每轮评论", l.maxCommentsPerTick, 1, 100, lo?.maxCommentsPerTick, l.maxCommentsPerTick);
+  // R3：每天关注上限（0 = 关掉 AI 关注）；只在本次改了、且新服务端给了值时才校验。
+  if (l.maxFollowsPerDay !== undefined) chk("每天关注上限", l.maxFollowsPerDay, 0, 50, lo?.maxFollowsPerDay, l.maxFollowsPerDay);
   const h = next.activeHours, ho = orig?.activeHours;
   chk("安静开始时间", h.quietStart, 0, 23, ho?.quietStart, h.quietStart);
   chk("安静结束时间", h.quietEnd, 0, 24, ho?.quietEnd, h.quietEnd);
@@ -291,10 +348,10 @@ export function diffSettings(orig: PersonaSettings, next: PersonaSettings): Part
   return out as Partial<Record<keyof PersonaSettings, unknown>>;
 }
 
-/** 账号单独频率：只保留填了的字段；全空返回 null（= 用默认） */
-export function cleanOverrides(o: Partial<Record<keyof PersonaDefaults, number | null | undefined>>): Partial<PersonaDefaults> | null {
-  const out: Partial<PersonaDefaults> = {};
-  for (const [k, v] of Object.entries(o)) if (typeof v === "number" && Number.isFinite(v)) out[k as keyof PersonaDefaults] = v;
+/** 账号单独频率：只保留填了的数字字段；全空返回 null（= 用默认） */
+export function cleanOverrides(o: Partial<Record<keyof PersonaDefaults, number | boolean | null | undefined>>): Partial<PersonaDefaults> | null {
+  const out: Partial<Record<PersonaDefaultNumberKey, number>> = {};
+  for (const [k, v] of Object.entries(o)) if (typeof v === "number" && Number.isFinite(v)) out[k as PersonaDefaultNumberKey] = v;
   return Object.keys(out).length ? out : null;
 }
 

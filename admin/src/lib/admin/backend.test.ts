@@ -33,6 +33,7 @@ import {
   audienceLabel,
   readPostVisibility,
   hotErrorMessage,
+  readHotListMeta,
   isFeatureMissing,
   mapRemoteHotPost,
   DEFAULT_ENDPOINT_MAP,
@@ -796,5 +797,16 @@ describe("付款截图 404 = 没传截图", () => {
     assert.deepEqual(receiptFailure(500, "服务器出错"), { none: false, message: "服务器出错" });
     assert.deepEqual(receiptFailure(0, "连接超时"), { none: false, message: "连接超时" });
     assert.equal(DEFAULT_ENDPOINT_MAP.adminPaymentReceipt, "/api/admin/payments/:id/receipt");
+  });
+});
+
+describe("R2-3：热门列表附加字段", () => {
+  it("读出 added 和 replaced，非字符串过滤掉", () => {
+    assert.deepEqual(readHotListMeta({ items: [], added: ["a", "b"], replaced: ["c"] }), { added: ["a", "b"], replaced: ["c"] });
+    assert.deepEqual(readHotListMeta({ items: [], added: ["a", 1, null] }), { added: ["a"] });
+  });
+  it("旧服务端没有这两个字段时返回空对象", () => {
+    assert.deepEqual(readHotListMeta({ items: [] }), {});
+    assert.deepEqual(readHotListMeta(null), {});
   });
 });

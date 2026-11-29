@@ -93,7 +93,7 @@ export function ConnectionBadge() {
         ? "请先登录"
         : connection.mode === "degraded"
           ? "部分功能暂不可用"
-          : "网络不太好";
+          : "网络异常";
   const cls = connection.mode === "live"
       ? "nova-ok-soft"
       : connection.mode === "degraded"

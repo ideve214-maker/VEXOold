@@ -14,6 +14,7 @@ import {
   isFeatureMissing,
   hotErrorMessage,
   readErrorCode,
+  readHotListMeta,
   mapRemoteAudit,
   mapRemoteAdmin,
   mapRemoteContent,
@@ -580,7 +581,7 @@ export async function remotePublishAnnouncement(id: string): Promise<Remote<Publ
 }
 
 /** Bug 7：added = 这次自动补齐新加的帖子 id（旧服务器没有 auto-fill 接口时走 missing）。 */
-export type HotList = { items: MappedHotPost[]; max: number; already: boolean; added?: string[] };
+export type HotList = { items: MappedHotPost[]; max: number; already: boolean; added?: string[]; /** R2-3：这次刷新换掉的帖子 id（服务端替换模式返回；旧服务端没有） */ replaced?: string[] };
 
 function hotFail(res: RequestResult, fallback: string): RemoteError {
   const out = fail(res, fallback);
@@ -590,8 +591,8 @@ function hotFail(res: RequestResult, fallback: string): RemoteError {
 function hotOk(res: RequestResult): RemoteOk<HotList> {
   const rec = asRecord(res.json);
   const list = mapHotPostList(res.json);
-  const added = rec && Array.isArray(rec.added) ? rec.added.filter((x): x is string => typeof x === "string") : undefined;
-  return ok(res, { ...list, already: !!(rec && rec.already === true), added });
+  const meta = readHotListMeta(res.json);
+  return ok(res, { ...list, already: !!(rec && rec.already === true), ...meta });
 }
 
 export async function remoteHotPosts(): Promise<Remote<HotList>> {

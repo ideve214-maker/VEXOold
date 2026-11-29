@@ -9,6 +9,7 @@ import {
   useAdmin,
   vipPhase,
   type Member,
+  type UserKind,
 } from "@/lib/admin/store";
 import { sanitizeText } from "@/lib/admin/sanitize";
 import { VirtualRows } from "./virtual-list";
@@ -16,6 +17,8 @@ import { readScroll, saveScroll, scrollKey } from "@/lib/admin/scroll-restore";
 import { Avatar, DemoBanner, Field, inputClass, PendingApi, Pill, PrimaryButton, Screen, Seg, Sheet } from "./ui";
 
 type UserTab = "all" | "active" | "banned" | "vip";
+/** R3：按账号类型筛选（AI 账号 / 真实用户），服务端 kind 参数过滤，all = 不传。 */
+type KindTab = "all" | UserKind;
 
 export function UsersScreen() {
   const members = useAdmin((s) => s.members);
@@ -30,17 +33,24 @@ export function UsersScreen() {
   const canMutate = !!connection.available.adminUsers || !!useAdmin.getState().authed;
   useEffect(() => { void refreshUsers(); }, [refreshUsers]);
   const [tab, setTab] = useState<UserTab>("all");
+  const [kind, setKind] = useState<KindTab>("all");
   const [query, setQuery] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
-  // 状态 / 搜索走服务端过滤（q、status），否则 50 条以后的用户搜不到、切页也看不到。
+  // 状态 / 类型 / 搜索都走服务端过滤（q、status、kind），否则 50 条以后的用户搜不到、切页也看不到。
+  // 切筛选 = 重新拉取第一页（refreshUsers 会替换列表并重置游标）。
+  const kindParam = (k: KindTab): UserKind | undefined => (k === "all" ? undefined : k);
   const applyTab = (id: UserTab) => {
     setTab(id);
-    void refreshUsers({ status: id === "all" ? undefined : id, q: query.trim() || undefined });
+    void refreshUsers({ status: id === "all" ? undefined : id, q: query.trim() || undefined, kind: kindParam(kind) });
+  };
+  const applyKind = (id: KindTab) => {
+    setKind(id);
+    void refreshUsers({ status: tab === "all" ? undefined : tab, q: query.trim() || undefined, kind: kindParam(id) });
   };
   const submitSearch = () => {
-    void refreshUsers({ status: tab === "all" ? undefined : tab, q: query.trim() || undefined });
+    void refreshUsers({ status: tab === "all" ? undefined : tab, q: query.trim() || undefined, kind: kindParam(kind) });
   };
   const list = useMemo(() => {
     return members.filter((member) => {
@@ -81,6 +91,15 @@ export function UsersScreen() {
           { id: "vip", label: "VIP" },
         ]}
         onChange={(id) => applyTab(id as UserTab)}
+      />
+      <Seg
+        value={kind}
+        options={[
+          { id: "all", label: "全部类型" },
+          { id: "ai", label: "AI 账号" },
+          { id: "human", label: "真实用户" },
+        ]}
+        onChange={(id) => applyKind(id as KindTab)}
       />
       <DemoBanner />
       <form
@@ -326,7 +345,7 @@ export function UserScreen() {
         <div className="mt-2 bg-surface px-4 py-2">
           <ToggleRow label="允许发帖" on={member.canPost} disabled={member.status === "banned"} onClick={() => updateUser(member.id, { canPost: !member.canPost })} />
           <ToggleRow label="允许评论" on={member.canComment} disabled={member.status === "banned"} onClick={() => updateUser(member.id, { canComment: !member.canComment })} />
-          <p className="py-3 text-sm text-muted">开关立即生效，只限制发帖或评论，对方不用重新登录，正在用的会话也不会失效。被封禁的账号不能改权限，先解除封禁。</p>
+          <p className="py-3 text-sm text-muted">开关立即生效，只限制发帖或评论，正在用的会话不会失效。被封禁的账号不能改权限。</p>
         </div>
       )}
       {tab === "ops" && <UserOpsPanel userId={member.id} />}
@@ -387,7 +406,7 @@ export function UserScreen() {
         </PrimaryButton>
       </Sheet>
       <Sheet open={!!code} title="临时密码" onClose={() => setCode(null)}>
-        <p className="mb-2 text-sm text-muted">原密码已失效。请把下面的临时密码交给用户，登录后必须修改。请立刻复制，关闭后无法再从服务器取回。</p>
+        <p className="mb-2 text-sm text-muted">原密码已失效。登录后必须修改。关闭后无法再从服务器取回。</p>
         <p className="mb-4 break-all rounded-2xl bg-subtle px-3 py-4 text-center text-[18px] font-semibold tracking-wider">{code}</p>
         <PrimaryButton
           onClick={() => {

@@ -20,6 +20,7 @@ import { AppealsScreen, EventsScreen } from "./appeals";
 import { AssistantScreen } from "./assistant";
 import { AdsScreen } from "./ads";
 import { AiPersonasScreen } from "./ai-personas";
+import { MuseReportsScreen } from "./muse-reports";
 import { AiProvidersScreen } from "./ai-quota";
 import { AiReportScreen, NotifyScreen, TagsScreen, V2Screen } from "./ops2";
 import { Sparkles } from "lucide-react";
@@ -147,6 +148,7 @@ export function AdminApp() {
       {name === "channel" && <ChannelMessagesScreen />}
       {name === "blockwords" && <BlockwordsScreen />}
       {name === "marketing" && <MarketingScreen />}
+      {name === "musereports" && <MuseReportsScreen />}
       {name === "poststats" && <PostStatsScreen />}
       {name === "boost" && <BoostScreen />}
       {name === "personas" && <AiPersonasScreen />}

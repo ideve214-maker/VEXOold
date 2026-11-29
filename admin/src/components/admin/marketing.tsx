@@ -6,10 +6,10 @@ import { EmptyState, Field, inputClass, Pill, PrimaryButton, Screen, Seg, Sheet 
 import { AutoAdsTab } from "./auto-ads";
 import { MetaPills } from "./post-meta";
 import { ImportReviewCard } from "./import-review";
-import { zhipuModelLabel } from "@/lib/admin/ai-api";
+import { aiModelGet, effectiveSourceLabel, normalizeModelPresets, zhipuModelLabel, type AiModelPreset } from "@/lib/admin/ai-api";
 import { adjBody, normalizeStatPost, previewShown, STAT_KEYS, STAT_LABEL, type Quad, type StatKey, type StatPostV2 } from "@/lib/admin/personas";
 
-/* r10 营销管理：营销帖 / AI 审查 / AI 发帖。
+/* r10 营销管理：营销帖 / AI 审帖 / AI 发帖。
    2.0.8：「数据调整」「推流加热」拆成运营营销里的两个独立入口（PostStatsScreen / BoostScreen）。 */
 
 type Res<T> = { ok: true; data: T } | { ok: false; error: string; status?: number };
@@ -49,7 +49,7 @@ export const textareaClass = "w-full rounded-xl border border-line bg-subtle px-
 
 const TABS = [
   { id: "ads", label: "营销帖" },
-  { id: "ai", label: "AI 审查" },
+  { id: "ai", label: "AI 审帖" },
   { id: "auto", label: "AI 发帖" },
 ];
 const READY = new Set(["ads", "ai", "auto"]);
@@ -330,7 +330,7 @@ function StatsTab() {
         {v2 ? "显示 = 真人 + AI + 调整。这里只改「调整」，真人和 AI 的数据不动，可随时恢复。" : "修改的是用户看到的数字；真实数据单独保留，可随时恢复。之后的真实阅读、点赞、收藏会在此基础上继续累加。"}
       </p>
       {err && <p className="px-4 pt-2 text-sm text-danger">{err}</p>}
-      {!err && list.length === 0 && !busy && <EmptyState title="没有找到帖子" hint="换个关键词或用户名试试。" />}
+      {!err && list.length === 0 && !busy && <EmptyState title="没有找到帖子" />}
       <ul className="mt-2 space-y-2 px-4">
         {list.map((p) => {
           const adjusted = STAT_KEYS.some((k) => p.adj[k]);
@@ -478,7 +478,7 @@ function BoostTab() {
                 </div>
               ))}
             </div>
-            <p className="mt-2 text-[11px] leading-4 text-muted">参考：抖音 DOU+ 约 100 元 ≈ 5000 次播放（约 ¥20/千次），信息流 CPM 常见 ¥4–30/千次。这里每人只算 1 次、投满即止，用户少时请把曝光数设得保守些。</p>
+            <p className="mt-2 text-[11px] leading-4 text-muted">参考：抖音 DOU+ 约 100 元 ≈ 5000 次播放（约 ¥20/千次），信息流 CPM 常见 ¥4–30/千次。这里每人只算 1 次、投满即止。</p>
           </div>
         </Card>
       )}
@@ -554,8 +554,8 @@ function SlotsInput({ value, onSave }: { value: number[]; onSave: (v: number[]) 
   );
 }
 
-/* ---------- AI 审查（智谱 AI / OpenAI 兼容接口；2.0.8 加外部帖审查与补审） ---------- */
-type AiSettings = { enabled: boolean; mode: "block" | "flag"; model: string; rules: string; timeoutMs: number };
+/* ---------- AI 审帖（智谱 AI / OpenAI 兼容接口；2.0.8 加外部帖审查与补审） ---------- */
+type AiSettings = { enabled: boolean; mode: "block" | "flag"; model: string; rules: string; timeoutMs: number; /** R2-4：服务端本轮新增——实际生效的模型和来源（旧服务端没有） */ effectiveModel?: string | null; effectiveSource?: string | null };
 type AiStatus = {
   provider: string; keyConfigured: boolean; rpm: number; rpd: number; usedLastMinute: number; usedToday: number;
   cooldownUntil: number | null; lastError: string | null; models: string[]; defaultRules: string;
@@ -597,22 +597,36 @@ function AiTab() {
   const [rules, setRules] = useState("");
   const [err, setErr] = useState("");
   const [showDefault, setShowDefault] = useState(false);
+  // R2-5：模型下拉用服务端清单（GET /api/admin/ai/model 的 presets）；拉不到时用审查接口自带的 status.models 兜底。
+  const [presets, setPresets] = useState<AiModelPreset[]>([]);
   const load = useCallback(async (f: string) => {
     const q = f === "import" ? { kind: "import" } : { verdict: f || undefined };
     const r = await mk<{ settings: AiSettings; status: AiStatus; logs: AiLog[] }>("adminAiModeration", { query: q });
     if (!r.ok) { setErr(r.error); return; }
     setErr(""); setSt(r.data.settings); setStatus(r.data.status); setLogs(r.data.logs || []); setRules(r.data.settings.rules || "");
+    void aiModelGet().then((m) => { if (m.ok) setPresets(normalizeModelPresets(m.data.presets)); });
   }, []);
   useEffect(() => { void load(filter); }, [load, filter]);
   const reloadLogs = useCallback(() => { void load(filter); }, [load, filter]);
   const save = async (body: Partial<AiSettings>) => {
     const r = await mk<{ settings: AiSettings; status: AiStatus }>("adminAiModeration", { method: "POST", body });
     if (!r.ok) { flash(r.error); return; }
-    setSt(r.data.settings); setStatus(r.data.status); flash("已保存");
+    setSt(r.data.settings); setStatus(r.data.status);
+    // R2-4：保存成功也要核对生效值——只按 HTTP 200 报“已保存”是假保存。
+    // 服务端返回的 settings.model 就是实际生效值（另有 effectiveModel/effectiveSource 字段时优先用它们）。
+    if (body.model) {
+      const eff = r.data.settings.effectiveModel || r.data.settings.model;
+      if (eff && eff !== body.model) {
+        const src = r.data.settings.effectiveSource;
+        flash(`已保存但未生效：实际用的是 ${zhipuModelLabel(eff, presets)}${src ? `（来自${effectiveSourceLabel(src)}）` : ""}`);
+        return;
+      }
+    }
+    flash("已保存");
   };
   const delPost = async (l: AiLog) => {
     if (!l.postId) return;
-    const r = await mk("adminContentDelete", { method: "POST", params: { type: "post", id: l.postId }, body: { reason: "AI 审查标记：" + (l.reason || l.category || "") } });
+    const r = await mk("adminContentDelete", { method: "POST", params: { type: "post", id: l.postId }, body: { reason: "AI 审帖标记：" + (l.reason || l.category || "") } });
     if (!r.ok) { flash(r.error); return; }
     flash("已删除该帖子");
   };
@@ -621,17 +635,17 @@ function AiTab() {
       {err && <p className="px-4 pt-3 text-sm text-danger">{err}</p>}
       {status && !status.keyConfigured && (
         <div className="mx-4 mt-3 rounded-card border border-warn/40 bg-warn/10 p-3 text-[13px] leading-5">
-          服务器还没配置 AI 密钥（<span className="font-mono">AI_API_KEY</span> 或 <span className="font-mono">ZHIPU_API_KEY</span>），AI 审查不会调用，发帖只走屏蔽词过滤，外部帖补审也无法进行。在服务器环境变量里设置后重启服务即可生效。
+          服务器还没配置 AI 密钥（<span className="font-mono">AI_API_KEY</span> 或 <span className="font-mono">ZHIPU_API_KEY</span>），AI 审帖不会调用，发帖只走屏蔽词过滤，外部帖补审也无法进行。在服务器环境变量里设置后重启服务即可生效。
         </div>
       )}
       {st && status && (
         <Card>
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-[15px] font-semibold">AI 审查新帖</div>
+              <div className="text-[15px] font-semibold">AI 审帖新帖</div>
               <p className="text-[12px] text-muted">发帖和编辑时先过屏蔽词，再交给 AI 判断</p>
             </div>
-            <Toggle on={st.enabled} label="AI 审查开关" onChange={(v) => void save({ enabled: v })} />
+            <Toggle on={st.enabled} label="AI 审帖开关" onChange={(v) => void save({ enabled: v })} />
           </div>
           <div className="mt-3">
             <span className="mb-1 block text-[12px] text-muted">判定违规时</span>
@@ -639,12 +653,17 @@ function AiTab() {
           </div>
           <div className="mt-3">
             <Field label="模型">
-              <select className={inputClass} value={st.model} onChange={(e) => void save({ model: e.target.value })}>
-                {Array.from(new Set([st.model, ...status.models])).map((m) => (
-                  <option key={m} value={m}>{zhipuModelLabel(m) === m ? m : zhipuModelLabel(m) + " · " + m}</option>
+              <select className={inputClass} value={st.model} data-testid="ai-moderation-model" onChange={(e) => void save({ model: e.target.value })}>
+                {Array.from(new Set([st.model, ...(presets.length ? presets.map((p) => p.id) : status.models)])).filter(Boolean).map((m) => (
+                  <option key={m} value={m}>{zhipuModelLabel(m, presets) === m ? m : zhipuModelLabel(m, presets) + " · " + m}</option>
                 ))}
               </select>
             </Field>
+            {/* R2-4：下拉旁边直接写实际生效的模型和来源，刷新页面后显示的也是服务端返回的实际值。 */}
+            <p className="mt-1 text-[12px] leading-4 text-muted" data-testid="ai-moderation-effective">
+              实际生效：{zhipuModelLabel(st.effectiveModel || st.model, presets)}{st.effectiveSource ? `（来自${effectiveSourceLabel(st.effectiveSource)}）` : ""}
+              {(st.effectiveModel || st.model) !== st.model ? ` · 本页存的是 ${zhipuModelLabel(st.model, presets)}，但实际用的是上面那个` : ""}
+            </p>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-2 text-center">
             <Stat n={`${status.usedLastMinute}/${status.rpm}`} l="本分钟" />

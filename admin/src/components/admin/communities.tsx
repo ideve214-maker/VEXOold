@@ -18,7 +18,7 @@ export function CommunitiesScreen() {
 
   return (
     <Screen title="社区" onBack={() => backTo("manage")}>
-      <p className="px-4 pt-2 text-[12px] text-muted">成员数、频道和消息来自服务器，不是估计值。</p>
+      <p className="px-4 pt-2 text-[12px] text-muted">成员数、频道和消息来自服务器。</p>
       <div className="space-y-2.5 p-4">
         {list.length === 0 && (authed ? <EmptyState title="暂无社区" hint="用户创建社区后会出现在这里。" /> : <PendingApi />)}
         {list.map((c) => (
@@ -310,7 +310,7 @@ function actHint(a: ActLike) {
     case "takedown": return "下架后用户端搜不到、进不去这个社区，所有者会收到带申诉入口的通知。可以随时恢复。";
     case "restore": return "恢复后社区重新对用户可见，所有者会收到通知。";
     case "warn": return "向社区所有者发送一条警告通知，社区不受影响。";
-    case "delete": return "删除后社区和频道对所有人不可见，不能恢复。一般建议先下架。";
+    case "delete": return "删除后社区和频道对所有人不可见，不能恢复。";
     case "mute": return `「${a.name || ""}」在禁言期间不能在这个社区发言，会收到通知。`;
     case "unmute": return `恢复「${a.name || ""}」在这个社区的发言。`;
     case "remove": return `把「${a.name || ""}」移出社区${a.ban ? "，并且不能再加入" : ""}，对方和所有者都会收到通知。`;

@@ -457,7 +457,7 @@ export function VipScreen() {
       ) : reachable ? (
         <DataHint>暂时没有数据</DataHint>
       ) : (
-        <DataHint>网络不太好，请稍后再试</DataHint>
+        <DataHint>网络异常，请稍后再试</DataHint>
       )}
       {demoMode && (
         <div className="mx-4 overflow-hidden rounded-card bg-surface shadow-card">

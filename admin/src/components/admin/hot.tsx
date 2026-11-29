@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MetaPills } from "./post-meta";
-import { ArrowDown, ArrowUp, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useAdmin } from "@/lib/admin/store";
 import { sanitizeText } from "@/lib/admin/sanitize";
-import { moveItem, readErrorCode, type MappedContent, type MappedHotPost } from "@/lib/admin/backend";
+import { readErrorCode, type MappedContent, type MappedHotPost } from "@/lib/admin/backend";
 import * as remote from "@/lib/admin/remote";
 import { ConfirmSheet, DataHint, EmptyState, NotOpenYet, PendingApi, Pill, Screen, Sheet, inputClass } from "./ui";
 
@@ -14,26 +14,22 @@ function summary(item: { title: string; text: string }) {
   return t || "（这条帖子没有文字）";
 }
 
-/** 热门话题：管理员挑选出现在用户端首页“热门话题”栏的帖子，并调整顺序。 */
+/** 热门话题：管理员挑选出现在用户端首页“热门话题”栏的帖子。
+ *  R2-3：列表按服务端返回的顺序展示（服务端按 7 天内热度分从高到低排），管理端不再手动调序。 */
 export function HotScreen() {
   const back = useAdmin((s) => s.back);
   const flash = useAdmin((s) => s.flash);
   const [feed, setFeed] = useState<Feed>("loading");
   const [items, setItems] = useState<MappedHotPost[]>([]);
-  const [order, setOrder] = useState<MappedHotPost[] | null>(null);
   const [max, setMax] = useState(20);
-  const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [autoFilling, setAutoFilling] = useState(false);
   const [removing, setRemoving] = useState<MappedHotPost | null>(null);
   const [busyRemove, setBusyRemove] = useState(false);
-  const [confirmLeave, setConfirmLeave] = useState(false);
-  const dirtyRef = useRef(false);
 
   const apply = useCallback((list: remote.HotList) => {
     setItems(list.items);
     if (list.max > 0) setMax(list.max);
-    setOrder(null);
   }, []);
 
   const load = useCallback(async () => {
@@ -48,43 +44,13 @@ export function HotScreen() {
 
   useEffect(() => {
     void load();
-    const onRefresh = () => {
-      // 顺序还没保存时先确认，避免下拉刷新把调整悄悄丢掉。
-      if (dirtyRef.current) {
-        setConfirmLeave(true);
-        return;
-      }
-      void load();
-    };
+    const onRefresh = () => void load();
     window.addEventListener("nova-hot-refresh", onRefresh);
     return () => window.removeEventListener("nova-hot-refresh", onRefresh);
   }, [load]);
 
-  const shown = order ?? items;
-  const dirty = !!order && order.some((item, i) => item.postId !== items[i]?.postId);
-  dirtyRef.current = dirty;
+  const shown = items;
   const full = items.length >= max;
-
-  const move = (from: number, to: number) => setOrder(moveItem(shown, from, to));
-
-  const saveOrder = async () => {
-    if (!order) return;
-    setSaving(true);
-    const res = await remote.remoteSaveHotOrder(order.map((item) => item.postId));
-    setSaving(false);
-    if (res.ok) {
-      apply(res.data);
-      flash("顺序已保存");
-      return;
-    }
-    if ("conflict" in res && res.conflict) {
-      flash("列表已变化，已为你刷新");
-      if (res.conflict.items.length) apply(res.conflict);
-      else await load();
-      return;
-    }
-    flash(res.missing ? "服务器暂未开放此功能" : res.error);
-  };
 
   const remove = async () => {
     if (!removing) return;
@@ -100,7 +66,8 @@ export function HotScreen() {
     flash(res.data.already ? "这条帖子已不在热门里" : "已移出热门");
   };
 
-  // Bug 7：AI 自动补齐——只填满空位，按热度分从高到低补；手动挑的不动。
+  // R2-3：刷新最热 20 条——满 20 条也不禁用：服务端按 7 天内热度重算，刷新整个列表
+  // （替换模式），手动挑的也可能被换掉；换掉几条会如实提示。
   const autoFill = async () => {
     setAutoFilling(true);
     const res = await remote.remoteAutoFillHotPosts();
@@ -111,28 +78,21 @@ export function HotScreen() {
     }
     apply(res.data);
     const n = res.data.added?.length ?? 0;
-    flash(n > 0 ? `已自动补齐 ${n} 条` : "没有可补的热门帖子");
+    const replaced = res.data.replaced?.length ?? 0;
+    flash(replaced > 0 ? `已刷新最热 ${res.data.items.length} 条，换掉了 ${replaced} 条` : n > 0 ? `已自动补齐 ${n} 条` : "没有可补的热门帖子");
   };
 
   const footer =
-    feed !== "ok" ? undefined : dirty ? (
-      <div className="flex gap-2 border-t border-line bg-surface px-4 py-3 pb-safe">
-        <button type="button" className="h-11 flex-1 rounded-full bg-subtle font-semibold" onClick={() => setOrder(null)} disabled={saving}>
-          还原
-        </button>
-        <button type="button" className="h-11 flex-[2] rounded-full bg-primary font-semibold text-on-primary disabled:opacity-50" onClick={() => void saveOrder()} disabled={saving}>
-          {saving ? "正在保存…" : "保存顺序"}
-        </button>
-      </div>
-    ) : (
+    feed !== "ok" ? undefined : (
       <div className="flex gap-2 border-t border-line bg-surface px-4 py-3 pb-safe">
         <button
           type="button"
           className="h-11 flex-1 rounded-full bg-subtle font-semibold disabled:opacity-50"
-          disabled={full || autoFilling}
+          disabled={autoFilling}
+          data-testid="hot-autofill"
           onClick={() => void autoFill()}
         >
-          {autoFilling ? "正在补齐…" : "AI 自动补齐"}
+          {autoFilling ? "正在刷新…" : "刷新最热 20 条"}
         </button>
         <button
           type="button"
@@ -156,12 +116,11 @@ export function HotScreen() {
       ) : (
         <>
           <DataHint>
-            这里的帖子会按顺序出现在用户首页的“热门话题”栏，只有公开的帖子能加入。共 {items.length}/{max} 条。
-            热度分按转帖、点赞、收藏、评论算，分数越高越热；点“AI 自动补齐”会把分数最高的帖子填满空位，手动挑的不动。
+            这里的帖子会按热度从高到低出现在用户首页的“热门话题”栏，只有公开的帖子能加入。共 {items.length}/{max} 条。
+            热度分按转帖、点赞、收藏、评论算，分数越高越热；点“刷新最热 20 条”会按 7 天内热度重算，刷新整个列表，按热度从高到低排。
             {items.length === 0 ? " 一条都没挑时，首页会显示自动推荐。" : ""}
           </DataHint>
-          {dirty && <p className="px-4 pb-2 text-[13px] text-primary">顺序已调整，记得点下方“保存顺序”。</p>}
-          {shown.length === 0 && <EmptyState title="还没有热门帖子" hint="未挑选时首页显示自动推荐。点下方“添加帖子”，从最近的动态里挑选。" />}
+          {shown.length === 0 && <EmptyState title="还没有热门帖子" hint="未挑选时首页显示自动推荐。" />}
           <ol className="mx-4 overflow-hidden rounded-card bg-surface shadow-card">
             {shown.map((item, i) => (
               <li key={item.postId} className="flex items-start gap-2.5 border-b border-line px-3 py-3 last:border-b-0">
@@ -186,26 +145,7 @@ export function HotScreen() {
                 <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
-                    aria-label="上移"
-                    className="grid size-9 place-items-center rounded-full bg-subtle disabled:opacity-30"
-                    disabled={i === 0 || saving}
-                    onClick={() => move(i, i - 1)}
-                  >
-                    <ArrowUp className="size-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="下移"
-                    className="grid size-9 place-items-center rounded-full bg-subtle disabled:opacity-30"
-                    disabled={i === shown.length - 1 || saving}
-                    onClick={() => move(i, i + 1)}
-                  >
-                    <ArrowDown className="size-4" />
-                  </button>
-                  <button
-                    type="button"
                     className="h-9 rounded-full nova-danger-soft px-2.5 text-[13px] font-semibold disabled:opacity-40"
-                    disabled={dirty}
                     onClick={() => setRemoving(item)}
                   >
                     移出
@@ -214,7 +154,6 @@ export function HotScreen() {
               </li>
             ))}
           </ol>
-          {dirty && <p className="px-4 pt-2 text-[12px] text-muted">调整顺序时不能移出或添加，请先保存或还原。</p>}
         </>
       )}
 
@@ -227,18 +166,6 @@ export function HotScreen() {
           if (list.items.length >= list.max) setAdding(false);
         }}
         onReload={() => void load()}
-      />
-      <ConfirmSheet
-        open={confirmLeave}
-        title="顺序还没保存，要放弃吗？"
-        message="下拉刷新会丢掉还没保存的调整。"
-        confirmText="放弃"
-        danger
-        onClose={() => setConfirmLeave(false)}
-        onConfirm={() => {
-          setConfirmLeave(false);
-          void load();
-        }}
       />
       <ConfirmSheet
         open={!!removing}

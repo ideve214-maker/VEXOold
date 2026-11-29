@@ -5,7 +5,7 @@ import { autoAdsChips, checkPerRun, perRunPatch, readPerRun, stoppedText } from 
 import { sanitizeText } from "@/lib/admin/sanitize";
 import {
   autoAdsLog, autoAdsOverview, autoAdsRun, autoAdsSave, autoAdsTakedown, autoAdsTakedownAll,
-  type AutoAd, type AutoAdsLogRow, type AutoAdsOverview,
+  type AutoAd, type AutoAdsLogRow, type AutoAdsOverview, type AutoAdsRunResult,
 } from "@/lib/admin/ai-api";
 import { EmptyState, Field, inputClass, Pill, PrimaryButton, Seg, Sheet } from "./ui";
 import { Card, textareaClass, Toggle } from "./marketing";
@@ -65,11 +65,15 @@ export function AutoAdsTab() {
   const [cap, setCap] = useState("");
   const [query, setQuery] = useState("");
   const [words, setWords] = useState("");
+  // R2-6：搜索方向模式——manual 手动填方向，auto 由 AI 自动发现方向（方向可留空）。
+  const [mode, setMode] = useState<"manual" | "auto">("manual");
+  // 上次运行各方向的结果（服务端返回的 directions；source:'auto' 的是自动发现的）。
+  const [lastRun, setLastRun] = useState<AutoAdsRunResult | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const [log, setLog] = useState<AutoAdsLogRow[] | null>(null);
   const [logErr, setLogErr] = useState("");
 
-  const fill = (d: AutoAdsOverview) => { setData(d); { const n = readPerRun(d.settings as unknown as Record<string, unknown>); setCap(n ? String(n) : ""); } setQuery(toLines(d.settings.query)); setWords(d.settings.blockwords.join("\n")); };
+  const fill = (d: AutoAdsOverview) => { setData(d); { const n = readPerRun(d.settings as unknown as Record<string, unknown>); setCap(n ? String(n) : ""); } setQuery(toLines(d.settings.query)); setWords(d.settings.blockwords.join("\n")); setMode(d.settings.mode === "auto" ? "auto" : "manual"); };
   const load = useCallback(async (f = filter) => {
     const r = await autoAdsOverview(f);
     if (r.ok) { fill(r.data); setErr(""); } else setErr(r.error);
@@ -87,6 +91,7 @@ export function AutoAdsTab() {
     setBusy(false);
     if (!r.ok) { flash(r.error); return; }
     const x = r.data.result;
+    setLastRun(x);
     flash(x.skipped ? "没有运行：" + (SKIP[x.skipped] || x.skipped) : x.stopped === "quota_exhausted" ? `AI 额度都用完了，这一轮已停止（已发布 ${x.published?.length || 0} 条）` : x.stopped && x.stopped !== "quota_exhausted" ? `已发布 ${x.published?.length || 0} 条，拦下 ${x.rejected || 0} 条；没发满：${stoppedText(x.stopped)}` : x.reason ? "没有发帖：" + x.reason : x.error ? (x.error === "search_failed" ? "联网搜索失败，请稍后再试" : x.error) : `已发布 ${x.published?.length || 0} 条，拦下 ${x.rejected || 0} 条`);
     void load();
   };
@@ -143,19 +148,37 @@ export function AutoAdsTab() {
             {!!st.capMax && (
               <p className="-mt-1 mb-2 text-[12px] leading-4 text-warn">服务器 .env 里设了 ADMIN_AI_AUTO_ADS_CAP_MAX = {st.capMax}，超过的数字可能被服务器拒绝。</p>
             )}
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[14px] font-semibold">搜索方向</span>
+              <Seg value={mode} options={[{ id: "manual", label: "手动填方向" }, { id: "auto", label: "自动发现" }]} onChange={(v) => setMode(v as "manual" | "auto")} />
+            </div>
             <Field label="搜索方向（每行一个方向）">
-              <textarea className={textareaClass} rows={5} value={query} maxLength={600} placeholder={"例如：\n济南 新店开业 优惠活动\n济南 知识培训\n科研教育 机构"} onChange={(e) => setQuery(e.target.value)} />
+              <textarea className={textareaClass} rows={5} value={query} maxLength={600} disabled={mode === "auto"} placeholder={mode === "auto" ? "自动发现模式：留空 = AI 自动发现方向，不用填" : "例如：\n济南 新店开业 优惠活动\n济南 知识培训\n科研教育 机构"} onChange={(e) => setQuery(e.target.value)} />
             </Field>
-            <p className="-mt-1 mb-2 text-[12px] leading-4 text-muted">每个方向单独联网搜索一次（每轮最多 5 个，轮流搜），结果合并去重。不相关的方向不要写在同一行，否则容易一条都搜不到。</p>
+            <p className="-mt-1 mb-2 text-[12px] leading-4 text-muted">{mode === "auto" ? "自动发现：每轮 AI 发现方向再联网搜索，方向框留空；下面填的屏蔽词照常生效。" : "每个方向单独联网搜索一次（每轮最多 5 个，轮流搜），结果合并去重。"}</p>
             <Field label={`额外屏蔽词（每行一个；已内置 ${st.defaultBlockwords} 个高风险词和平台屏蔽词）`}>
               <textarea className={textareaClass} rows={3} value={words} placeholder={"例如：\n加盟\n代理"} onChange={(e) => setWords(e.target.value)} />
             </Field>
-            <button type="button" className="h-10 w-full rounded-full bg-subtle text-[13px] font-semibold" onClick={() => void save({ query, blockwords: words })}>保存搜索方向和屏蔽词</button>
+            <button type="button" className="h-10 w-full rounded-full bg-subtle text-[13px] font-semibold" onClick={() => void save({ query, blockwords: words, mode })}>保存搜索方向和屏蔽词</button>
           </Card>
           <div className="mt-3 flex gap-2 px-4">
             <div className="flex-1"><PrimaryButton disabled={busy || !st.active} onClick={() => void run()}>{busy ? "正在运行…" : "立即运行一轮"}</PrimaryButton></div>
             <button type="button" className="h-12 rounded-full nova-danger-soft px-4 text-[14px] font-semibold" onClick={() => void takedownAll()}>全部下架</button>
           </div>
+          {lastRun?.directions && lastRun.directions.length > 0 && (
+            <Card>
+              <div className="text-[15px] font-semibold">上次运行搜了哪些方向</div>
+              <ul className="mt-2 space-y-1.5 text-[13px]">
+                {lastRun.directions.map((d, i) => (
+                  <li key={i} className="flex flex-wrap items-center gap-1.5">
+                    {d.source === "auto" ? <Pill tone="vip">自动发现</Pill> : <Pill tone="muted">手动方向</Pill>}
+                    <span className="min-w-0 flex-1 break-all">{sanitizeText(d.query)}</span>
+                    <span className="shrink-0 text-muted">{d.error ? `失败：${sanitizeText(d.error)}` : `找到 ${d.count} 条${d.new != null ? `，新 ${d.new} 条` : ""}`}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <div className="mt-3 flex items-center justify-between px-4">
             <span className="text-[13px] text-muted">AI 发布的营销帖</span>
             <button type="button" className="h-9 px-1 text-[13px] font-semibold text-primary" onClick={() => void openLog()}>操作日志</button>

@@ -186,7 +186,7 @@ export function NotifyScreen() {
 const STAT_LABELS: Record<string, string> = {
   newUsers: "新注册", newPosts: "发帖", newComments: "评论", openReports: "待处理举报", decidedReports: "已处理举报",
   pendingPayments: "待核对付款", confirmedPayments: "确认付款", bans: "封禁", deletes: "注销", newCommunities: "新社区",
-  newExchange: "技能交换", newProjects: "共创项目", activitySignups: "活动报名", aiChecks: "AI 审查", aiBlocks: "AI 拦截", aiFlags: "AI 标记",
+  newExchange: "技能交换", newProjects: "共创项目", activitySignups: "活动报名", aiChecks: "AI 审帖", aiBlocks: "AI 拦截", aiFlags: "AI 标记",
 };
 
 export function AiReportScreen() {

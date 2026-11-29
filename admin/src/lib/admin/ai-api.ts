@@ -5,6 +5,7 @@
  */
 import { apiRequest, readErrorMessage, type EndpointName } from "./backend";
 import { makePersonasApi, type CallFn } from "./personas";
+import { makeMuseReportsApi, type CallFn as MuseReportsCallFn } from "./muse-reports";
 
 /** 接口还没上线（404）时的统一提示。 */
 export const NEEDS_SERVER_UPDATE = "需服务端更新";
@@ -17,12 +18,19 @@ export async function call<T = Record<string, unknown>>(
 ): Promise<ApiResult<T>> {
   const res = await apiRequest(name, { timeoutMs: 10000, ...opts, method: opts.method || (opts.body !== undefined ? "POST" : "GET") });
   if (res.ok && res.json && typeof res.json === "object") return { ok: true, data: res.json as T };
-  const j = res.json as { error?: { code?: string } } | null;
+  const j = res.json as { error?: { code?: string; purpose?: string; message?: string } } | null;
+  const code = j && j.error ? j.error.code : undefined;
+  // R2-1：同用途额度用完（AI_ALL_EXHAUSTED）：不要只显示错误码，按用途名提示，
+  // 该用途的接口额度用完。
+  if (code === "AI_ALL_EXHAUSTED") {
+    const purpose = typeof j?.error?.purpose === "string" ? j.error.purpose : "";
+    return { ok: false, status: res.status, code, error: allExhaustedMessage(purpose || null) };
+  }
   const missing = res.status === 404 && (!j || !j.error || j.error.code === "NOT_FOUND");
   return {
     ok: false,
     status: res.status,
-    code: j && j.error ? j.error.code : undefined,
+    code,
     error: missing && name.startsWith("adminAiPersonas") ? NEEDS_SERVER_UPDATE : missing && /^adminAi(Quota|Provider)/.test(name) ? "服务器还没有更新到支持 AI 额度和服务商切换的版本" : missing && name.startsWith("adminAi") ? "服务器还没有更新到带 AI 助手的版本" : readErrorMessage(res.json, res.error || "请求失败"),
   };
 }
@@ -59,7 +67,7 @@ export type AutoAd = {
   impressions: number; clicks: number; createdAt: number; endsAt: number | null;
   source: "ai"; sourceUrl: string; sourceTitle: string; trigger: "schedule" | "manual" | "assistant" | null; takenDownAt: number | null; live: boolean;
 };
-export type AutoAdsSettings = { enabled: boolean; dailyCap: number; perRun?: number; query: string; blockwords: string[] };
+export type AutoAdsSettings = { enabled: boolean; dailyCap: number; perRun?: number; query: string; blockwords: string[]; /** R2-6：manual = 手动填方向，auto = AI 自动发现方向 */ mode?: "manual" | "auto" };
 export type AutoAdsStatus = {
   envEnabled: boolean; switchOn: boolean; configured: boolean; active: boolean; hour: number; timezone: string; lastRunDay: string | null;
   todayPublished: number; dailyCap: number;
@@ -72,7 +80,7 @@ export type AutoAdsStatus = {
 };
 export type AutoAdsOverview = { settings: AutoAdsSettings; status: AutoAdsStatus; ads: AutoAd[] };
 export type AutoAdsLogRow = { id: number; at: number; actorId: number | null; action: string; target: string | null; detail: Record<string, unknown> | null };
-export type AutoAdsRunResult = { skipped?: string; error?: string; reason?: string | null; directions?: { query: string; count: number; new?: number; error?: string }[]; found?: number; published?: AutoAd[]; rejected?: number; stopped?: string | null };
+export type AutoAdsRunResult = { skipped?: string; error?: string; reason?: string | null; directions?: { query: string; count: number; new?: number; error?: string; /** R2-6：auto = 服务端自动发现的方向 */ source?: "auto" | "manual" | string }[]; found?: number; published?: AutoAd[]; rejected?: number; stopped?: string | null };
 
 export const autoAdsOverview = (status: "all" | "live" | "down" = "all") => call<AutoAdsOverview>("adminAutoAds", { query: { status, limit: 200 } });
 export const autoAdsSave = (patch: Partial<{ enabled: boolean; dailyCap: number; query: string; blockwords: string }> & Record<string, unknown>) => call<AutoAdsOverview>("adminAutoAdsSettings", { body: patch });
@@ -97,6 +105,20 @@ export type AiQuotaItem = {
   packageTokens?: number | null; packageSource?: "provider" | "estimated" | null; packagesError?: string | null;
   cashApplies?: boolean; cashNote?: "exempt" | "free_model" | "resource_package" | "no_cash_history" | null; cashExempt?: boolean; freeModel?: boolean;
 };
+
+/** 额度分组卡（服务端 2.1.0 fix10）：同一账号的多个 key 合并后共用一份额度，成员保留各自的用量/密钥/状态。 */
+export type AiQuotaGroup = {
+  id: string; members: AiQuotaItem[];
+  type: string; typeName: string; name: string; model: string; source: "provider" | "estimated" | "none";
+  balance: number | null; currency: string; unit: string; totalGranted: number | null; used: number | null;
+  resourcePackages: AiQuotaItem["resourcePackages"]; detail: Record<string, unknown> | null; fetchedAt: number | null; error: string | null; stale: boolean;
+  budgetTokens: number | null; budgetSince: number | null; usedSinceBudget: number | null; estimatedRemainingTokens: number | null;
+  lowBalance: number; low: boolean; empty: boolean;
+  packageTokens?: number | null; packageSource?: "provider" | "estimated" | null; packagesError?: string | null;
+  cashApplies?: boolean; cashNote?: "exempt" | "free_model" | "resource_package" | "no_cash_history" | null; cashExempt?: boolean; freeModel?: boolean;
+  stopBalance?: number; stopTokens?: number;
+};
+
 export type AiFailoverEvent = { at: number; from: string | null; fromName: string | null; to: string | null; toName: string | null; reason: string; kind?: string };
 export type AiFailoverStatus = { enabled: boolean; lastEvent: AiFailoverEvent | null; effectiveId: string | null };
 /** 服务商切换原因（和服务端 ai-failover.mjs 的 REASON_TEXT 对应）。 */
@@ -106,15 +128,18 @@ export const FAILOVER_REASON: Record<string, string> = {
   siliconflow_30001: "硅基流动余额不足", message: "服务商提示余额不足", all_exhausted: "所有接口额度都用完了",
 };
 export const failoverReason = (r: string | null | undefined) => (r ? FAILOVER_REASON[r] || "额度用完" : "额度用完");
-export type AiQuotaOverview = { providers: AiQuotaItem[]; activeId: string | null; searchProviderId: string | null; ttlMs: number; at: number; failover?: AiFailoverStatus | null; order?: string[] };
+export type AiQuotaOverview = { providers: AiQuotaItem[]; groups?: AiQuotaGroup[]; activeId: string | null; searchProviderId: string | null; ttlMs: number; at: number; failover?: AiFailoverStatus | null; order?: string[] };
+/** 每个模块实际生效的模型（服务端 2.1.0 fix10）：source 是 'provider' = 专属接口的模型，'active' =「当前使用」接口的模型，'global' = 全局「AI 模型」选择；used=false 表示目前没有模块调用它。 */
+export type EffectiveModelEntry = { model: string; source: "global" | "provider" | "active"; providerId?: string | null; providerName?: string | null; used: boolean; note?: string };
+export type EffectiveModels = { globalModel: string; models: Record<string, EffectiveModelEntry> };
 export type AiProviderType = { type: string; name: string; baseUrl: string; model: string; searchCapable: boolean; balanceApi: boolean; blocked: boolean; note: string };
 export type AiProvider = {
   id: string; type: string; typeName: string; name: string; baseUrl: string; model: string; keyMasked: string; hasKey: boolean; keyBroken: boolean;
   search: boolean; searchCapable: boolean; enabled: boolean; builtin: boolean; usable: boolean; balanceApi: boolean; blocked: boolean; active: boolean; selected: boolean; priority?: number;
   purpose: string | null; purposeLabel?: string;
 };
-export type AiProviderPurpose = { id: string; label: string };
-export type AiProvidersOverview = { providers: AiProvider[]; activeId: string | null; selectedId: string; fallback: boolean; searchProviderId: string | null; types: AiProviderType[]; keyStorage: string; savedId?: string; order?: string[]; failover?: AiFailoverStatus | null; purposes?: AiProviderPurpose[] };
+export type AiProviderPurpose = { id: string; label: string; /** R2-1：服务端返回 false = 这个用途尚未接入调用（不要自己猜） */ wired?: boolean };
+export type AiProvidersOverview = { providers: AiProvider[]; activeId: string | null; selectedId: string; fallback: boolean; searchProviderId: string | null; types: AiProviderType[]; keyStorage: string; savedId?: string; order?: string[]; failover?: AiFailoverStatus | null; purposes?: AiProviderPurpose[]; effectiveModels?: EffectiveModels };
 export type AiProviderDraft = { type?: string; name?: string; baseUrl?: string; apiKey?: string; model?: string; search?: boolean; enabled?: boolean; purpose?: string | null };
 
 export const aiQuota = (refresh = false) => call<AiQuotaOverview>("adminAiQuota", { query: refresh ? { refresh: 1 } : {}, timeoutMs: 20000 });
@@ -131,10 +156,25 @@ export const aiFailoverSet = (enabled: boolean) => call<AiQuotaOverview>("adminA
 export const aiProviderTest = (id: string) =>
   call<{ test: { ok: boolean; status?: number; latencyMs?: number; error?: string; model?: string } }>("adminAiProviderTest", { params: { id }, body: {}, timeoutMs: 25000 });
 
+// ---- 对话模型下拉框（服务端 2.1.x 的 GET /api/admin/ai/providers/:id/models）
+export type AiProviderModel = { id: string; free: boolean; current?: boolean };
+
+export type AiProviderModels = { providerId: string; models: AiProviderModel[]; source: "provider" | "fallback" | "none"; fetchedAt: number | null; error?: string | null; cached?: boolean };
+
+export const aiProviderModels = (id: string, refresh = false) =>
+  call<AiProviderModels>("adminAiProviderModels", { params: { id }, query: refresh ? { refresh: 1 } : {}, timeoutMs: 15000 });
+
 // ---- AI 模型选择（管理端 2.0.8；服务端 2.1.0 的 GET/POST /api/admin/ai/model）
+/** R2-5：服务端清单等纯函数在 ai-model-presets.ts（node --test 可直接跑），这里 import 后 re-export 供组件用。 */
+import { normalizeModelPresets, AI_PURPOSE_LABELS, EFFECTIVE_SOURCE_LABEL, effectiveSourceLabel, allExhaustedMessage, type AiModelPreset } from "./ai-model-presets";
+export { normalizeModelPresets, AI_PURPOSE_LABELS, EFFECTIVE_SOURCE_LABEL, effectiveSourceLabel, allExhaustedMessage, type AiModelPreset };
+/** 模型编码 → 显示名：先看服务端清单，再看本地硬编码，最后原样显示编码。 */
+export function modelPresetLabel(id: string, presets?: AiModelPreset[] | null): string {
+  return presets?.find((m) => m.id === id)?.label || zhipuModelLabel(id);
+}
 /** 智谱预设模型编码；第一项是默认。free = 免费模型。 */
 export const ZHIPU_MODELS: { id: string; label: string; free?: boolean }[] = [
-  { id: "glm-5.3-flash", label: "GLM-5.3-Flash（推荐）" },
+  { id: "glm-5.3-flash", label: "GLM-5.3-Flash" },
   { id: "glm-5.3-flashx", label: "GLM-5.3-FlashX" },
   { id: "glm-5.3", label: "GLM-5.3" },
   { id: "glm-5.2", label: "GLM-5.2" },
@@ -144,13 +184,19 @@ export const ZHIPU_MODELS: { id: string; label: string; free?: boolean }[] = [
   { id: "glm-4.6v-flash", label: "GLM-4.6V-Flash（视觉）" },
 ];
 export const DEFAULT_ZHIPU_MODEL = ZHIPU_MODELS[0].id;
-export const zhipuModelLabel = (id: string) => ZHIPU_MODELS.find((m) => m.id === id)?.label || id;
+/** R2-5：presets 传了就优先用服务端清单；不传时用本地硬编码（离线 fallback）。 */
+export const zhipuModelLabel = (id: string, presets?: AiModelPreset[] | null) =>
+  presets?.find((m) => m.id === id)?.label || ZHIPU_MODELS.find((m) => m.id === id)?.label || id;
 /** 模型编码只允许字母、数字和 . _ - : / [ ]，最长 80（与服务端 2.1.0 一致） */
 export const isValidModelCode = (s: string) => /^[A-Za-z0-9][\w.:/[\]-]{0,79}$/.test(s.trim());
 export type AiModelSetting = {
   provider: string; model: string; updatedAt?: number | null;
   /** 服务端 2.1.0：saved = 管理端是否保存过；source = admin / env / default；default = 服务器默认模型 */
-  saved?: boolean | string | null; source?: "admin" | "env" | "default" | string; default?: string; presets?: unknown;
+  saved?: boolean | string | null; source?: "admin" | "env" | "default" | string; default?: string;
+  /** R2-5：服务端返回的全站唯一模型清单（字符串数组或 {id,label} 数组）；旧服务端没有 */
+  presets?: AiModelPreset[] | string[];
+  /** R2-4：服务端本轮新增——实际生效的模型和它的来源（旧服务端没有） */
+  effectiveModel?: string | null; effectiveSource?: string | null;
 };
 export const aiModelGet = () => call<AiModelSetting>("adminAiModel");
 export const aiModelSave = (provider: string, model: string) => call<AiModelSetting>("adminAiModel", { body: { provider, model } });
@@ -176,3 +222,4 @@ export const v2Act = (kind: V2Kind, id: string, act: "remove" | "restore") => ca
 
 // ---- 2.0.9 AI 内部账号（设计文档 §8.1；接口 404 时提示「需服务端更新」）
 export const personasApi = makePersonasApi(call as CallFn);
+export const museReportsApi = makeMuseReportsApi(call as MuseReportsCallFn);

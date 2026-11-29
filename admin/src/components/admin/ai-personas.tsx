@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { useAdmin } from "@/lib/admin/store";
 import { apiBinary } from "@/lib/admin/backend";
 import { sanitizeText } from "@/lib/admin/sanitize";
-import { NEEDS_SERVER_UPDATE, personasApi as api, ZHIPU_MODELS, zhipuModelLabel } from "@/lib/admin/ai-api";
+import { NEEDS_SERVER_UPDATE, aiModelGet, effectiveSourceLabel, normalizeModelPresets, personasApi as api, ZHIPU_MODELS, zhipuModelLabel, type AiModelPreset } from "@/lib/admin/ai-api";
 import {
   CATEGORIES, categoryLabel, cleanOverrides, creatingText, DEFAULT_FIELDS, diffSettings, fmtTime, kindLabel, KIND_LABEL,
-  MODEL_SOURCE_LABEL, parseBoundedCount, parseCount, resolvePersonaAvatar, parseTags, pctToRate, rateToPct, sourceErrorText, STATUS_LABEL, SUGGESTED_PERSONA_MODEL,
+  MODEL_SOURCE_LABEL, parseBoundedCount, parseCount, resolvePersonaAvatar, parseTags, pctToRate, rateToPct, sourceErrorText, STATUS_LABEL,
   applyFrequencyPreset, dailyBudgetText, FREQUENCY_PRESETS, intervalRangeText, outOfRangeHint, PERSONA_SETTING_LIMITS, presetIdOf, validatePersonaSettings,
-  type AvatarStyle, type FrequencyPresetId, type PersonaAccount, type PersonaDefaults, type PersonaLogRow, type PersonaSettings, type PersonaSource,
+  type AvatarStyle, type FrequencyPresetId, type PersonaAccount, type PersonaDefaultNumberKey, type PersonaDefaults, type PersonaLogRow, type PersonaSettings, type PersonaSource,
   type PersonasOverview, type RunAction, type RunKind,
 } from "@/lib/admin/personas";
 import { ConfirmSheet, EmptyState, Field, inputClass, Pill, PrimaryButton, Screen, Seg, Sheet } from "./ui";
@@ -38,7 +38,7 @@ export function AiPersonasScreen() {
 }
 
 function Problem({ err }: { err: string }) {
-  if (err === NEEDS_SERVER_UPDATE) return <EmptyState title="需服务端更新" hint="AI 内部账号的接口还没上线，等服务端新版本发布后这里就能用。" />;
+  if (err === NEEDS_SERVER_UPDATE) return <EmptyState title="需服务端更新" hint="AI 内部账号接口未上线。" />;
   return <EmptyState title="暂时打不开" hint={err} />;
 }
 
@@ -148,7 +148,7 @@ function OverviewTab() {
     setActions(acts);
     if (r.data.settings) fill(r.data);
     const left = (r.data.result?.totalDue || 0) - (r.data.result?.ran || 0);
-    flash(`跑完一轮：成功 ${acts.filter((a) => a.ok).length} / ${acts.length}` + (left > 0 ? `，还剩 ${left} 个账号没跑，再跑一轮继续` : ""));
+    flash(`跑完一轮：成功 ${acts.filter((a) => a.ok).length} / ${acts.length}` + (left > 0 ? `，还剩 ${left} 个账号没跑` : ""));
   };
   const stopAll = async () => {
     setStopping(true);
@@ -166,7 +166,7 @@ function OverviewTab() {
   const a = st.accounts || { active: 0, paused: 0, retired: 0, creating: 0 };
   const T: [string, number | undefined][] = [
     ["浏览", today.browse], ["点赞", today.like], ["收藏", today.favorite], ["转帖", today.repost], ["评论", today.comment], ["回复", today.reply],
-    ["发帖", today.post], ["加入小组", today.join_group], ["小组发言", today.group_post], ["AI 调用", today.aiCalls], ["Tokens", today.aiTokens], ["AI 失败", today.aiFailures],
+    ["发帖", today.post], ["加入小组", today.join_group], ["小组发言", today.group_post], ["投票", today.vote], ["参加活动", today.join_activity], ["AI 调用", today.aiCalls], ["Tokens", today.aiTokens], ["AI 失败", today.aiFailures],
   ];
 
   return (
@@ -220,7 +220,7 @@ function OverviewTab() {
 
       <Card>
         <div className="text-[15px] font-semibold">两条通道</div>
-        <p className="text-[12px] leading-4 text-muted">AI 通道和快速通道各自独立运行：AI 慢了、失败了也不会堵住快速通道；账号数量按上面「账号数量」目标数来，两条通道轮着用同一批账号。</p>
+        <p className="text-[12px] leading-4 text-muted">AI 通道和快速通道各自独立运行；两条通道共用「账号数量」目标数的同一批账号。</p>
         {st.pipelines ? (
           <div className="mt-2 space-y-2 text-[13px]">
             <div className="rounded-xl bg-subtle px-3 py-2">
@@ -228,7 +228,12 @@ function OverviewTab() {
                 <span className="font-semibold">AI 通道 · 按频率运行</span>
                 {st.pipelines.ai.running ? <Pill tone="ok">运行中</Pill> : <Pill tone="muted">未运行</Pill>}
               </div>
-              <p className="mt-1 leading-5 text-muted">发帖 / 评论 / 回复 / 小组发言（要调 AI）：发帖间隔 {st.pipelines.ai.postIntervalMinutes} 分钟，动作间隔 {st.pipelines.ai.actionIntervalMinutes} 分钟，并发 {st.pipelines.ai.concurrency}。</p>
+              <p className="mt-1 leading-5 text-muted">发帖 / 小组发言（要调 AI）：发帖间隔 {st.pipelines.ai.postIntervalMinutes} 分钟，动作间隔 {st.pipelines.ai.actionIntervalMinutes} 分钟，并发 {st.pipelines.ai.concurrency}。</p>
+              {st.pipelines.ai.commentIntervalMinutes != null ? (
+                <p className="mt-1 leading-5 text-muted">评论 / 回复（要调 AI）：评论间隔 {st.pipelines.ai.commentIntervalMinutes} 分钟，并发 {st.pipelines.ai.commentConcurrency}，每轮最多 {st.pipelines.ai.maxCommentsPerTick} 条{st.pipelines.ai.commentsToday != null ? `，今天已评论/回复 ${st.pipelines.ai.commentsToday} 条` : ""}。</p>
+              ) : (
+                <p className="mt-1 leading-5 text-muted">评论 / 回复：服务器还是旧版本，没有评论单独排期。</p>
+              )}
               {st.pipelines.ai.lastTickAt ? <p className="text-muted">上次 {fmtTime(st.pipelines.ai.lastTickAt)}</p> : null}
             </div>
             <div className="rounded-xl bg-subtle px-3 py-2">
@@ -236,18 +241,18 @@ function OverviewTab() {
                 <span className="font-semibold">快速通道 · 持续运行</span>
                 {st.pipelines.fast.running ? <Pill tone="ok">运行中</Pill> : <Pill tone="muted">未运行</Pill>}
               </div>
-              <p className="mt-1 leading-5 text-muted">浏览 / 点赞 / 收藏 / 转帖 / 入组（不调 AI）：每 {st.pipelines.fast.intervalSeconds} 秒一轮，每轮最多 {st.pipelines.fast.batch} 个账号，{st.pipelines.fast.workers} 个并行。</p>
+              <p className="mt-1 leading-5 text-muted">浏览 / 点赞 / 收藏 / 转帖 / 关注 / 入组（不调 AI）：每 {st.pipelines.fast.intervalSeconds} 秒一轮，每轮最多 {st.pipelines.fast.batch} 个账号，{st.pipelines.fast.workers} 个并行。{st.pipelines.fast.repostsToday != null ? `今天已转帖 ${st.pipelines.fast.repostsToday} 条。` : ""}</p>
               {st.pipelines.fast.lastFastAt ? <p className="text-muted">上次 {fmtTime(st.pipelines.fast.lastFastAt)}</p> : null}
             </div>
           </div>
         ) : (
-          <p className="mt-2 text-[13px] text-muted">服务器还是旧版本，没有两条通道的信息，更新服务端后这里会显示。</p>
+          <p className="mt-2 text-[13px] text-muted">服务器还是旧版本，没有两条通道的信息。</p>
         )}
       </Card>
 
       <Card>
         <div className="text-[15px] font-semibold">手动跑一轮</div>
-        <p className="text-[12px] leading-4 text-muted">测试用，马上让 AI 账号做一轮动作。</p>
+        <p className="text-[12px] leading-4 text-muted">手动让 AI 账号做一轮动作。</p>
         <div className="mt-2 flex gap-2">
           <select className={selectClass} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="动作类型" data-testid="personas-run-kind">
             <option value="">自动（按频率）</option>
@@ -277,7 +282,7 @@ function OverviewTab() {
         <button type="button" className="h-11 flex-1 rounded-full nova-danger-soft text-[15px] font-semibold" onClick={() => { setStopOpts({ hideContent: false, undoInteractions: false }); setStopOpen(true); }}>一键停用</button>
       </div>
 
-      <SettingsSheet open={settingsOpen} settings={settings} onClose={() => setSettingsOpen(false)} onSave={async (patch) => { if (await save(patch)) setSettingsOpen(false); }} />
+      <SettingsSheet open={settingsOpen} settings={settings} effectiveModel={st.model} effectiveSource={st.modelSource} onClose={() => setSettingsOpen(false)} onSave={async (patch) => { if (await save(patch)) setSettingsOpen(false); }} />
 
       <ConfirmSheet
         open={stopOpen}
@@ -289,7 +294,7 @@ function OverviewTab() {
         onConfirm={() => void stopAll()}
         message={
           <span className="block">
-            <span className="block">所有 AI 账号立即停止活动。紧急情况用。</span>
+            <span className="block">所有 AI 账号立即停止活动。</span>
             <Check on={stopOpts.hideContent} onChange={(v) => setStopOpts({ ...stopOpts, hideContent: v })}>同时隐藏 AI 发的帖子</Check>
             <Check on={stopOpts.undoInteractions} onChange={(v) => setStopOpts({ ...stopOpts, undoInteractions: v })}>撤销 AI 的点赞、收藏、浏览（数据回到 真人 + 调整）</Check>
           </span>
@@ -326,13 +331,19 @@ function NumInput({ value, onChange, rate, label, placeholder, testId, min, max,
   );
 }
 
-function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; settings: PersonaSettings; onClose: () => void; onSave: (patch: Partial<Record<keyof PersonaSettings, unknown>>) => Promise<void> }) {
+function SettingsSheet({ open, settings, effectiveModel, effectiveSource, onClose, onSave }: { open: boolean; settings: PersonaSettings; effectiveModel?: string; effectiveSource?: string; onClose: () => void; onSave: (patch: Partial<Record<keyof PersonaSettings, unknown>>) => Promise<void> }) {
   const flash = useAdmin((s) => s.flash);
   const [d, setD] = useState<PersonaSettings>(settings);
   const [bad, setBad] = useState<Set<string>>(new Set());
   const [styles, setStyles] = useState<AvatarStyle[] | null>(null);
   const [stylesErr, setStylesErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // R2-5：模型下拉用服务端清单（GET /api/admin/ai/model 的 presets）；拉不到时用本地硬编码兜底。
+  const [presets, setPresets] = useState<AiModelPreset[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    void aiModelGet().then((r) => { if (r.ok) setPresets(normalizeModelPresets(r.data.presets)); });
+  }, [open]);
   // Bug 8：默认只显示 3 个预设 + 算出来的范围和每天的量；12 个数字收到“高级”里。
   const [advanced, setAdvanced] = useState(false);
   useEffect(() => { if (open) { setD(structuredClone(settings)); setBad(new Set()); } }, [open, settings]);
@@ -347,7 +358,8 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
   };
   const patch = useMemo(() => diffSettings(settings, d), [settings, d]);
   const changed = Object.keys(patch).length;
-  const modelKnown = !d.model || ZHIPU_MODELS.some((m) => m.id === d.model);
+  const modelOptions = presets.length ? presets : ZHIPU_MODELS.map((m) => ({ id: m.id, label: m.label }));
+  const modelKnown = !d.model || modelOptions.some((m) => m.id === d.model);
   const catList = [...CATEGORIES.map((c) => c.id), ...d.categories.filter((c) => !CATEGORIES.some((x) => x.id === c))];
   const styleList: { key: string; label: string; preview?: string; license?: string }[] = styles && styles.length ? styles : d.avatarStyles.map((k) => ({ key: k, label: k }));
   const toggleIn = (arr: string[], k: string, on: boolean) => (on ? [...new Set([...arr, k])] : arr.filter((x) => x !== k));
@@ -359,6 +371,15 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
     if (errs.length) { flash(errs[0]); return; }
     if (!changed) { flash("没有改动"); return; }
     setBusy(true); await onSave(patch); setBusy(false);
+    // R2-4：保存成功也要核对生效值——只按 HTTP 200 报“已保存”是假保存。
+    // 选了具体模型却实际用的不是它（被接口行覆盖），要明确提示，而不是只报“已保存”。
+    if (d.model) {
+      const v = await api.overview();
+      if (v.ok) {
+        const eff = v.data.status.model;
+        if (eff && eff !== d.model) flash(`已保存但未生效：实际用的是 ${zhipuModelLabel(eff, presets)}${v.data.status.modelSource ? `（来自${MODEL_SOURCE_LABEL[v.data.status.modelSource] || effectiveSourceLabel(v.data.status.modelSource)}）` : ""}`);
+      }
+    }
   };
 
   return (
@@ -373,13 +394,16 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
         <Field label="模型">
           <select className={selectClass} value={d.model} onChange={(e) => setD({ ...d, model: e.target.value })} data-testid="personas-model">
             <option value="">跟全站设置</option>
-            {ZHIPU_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.id}</option>)}
+            {modelOptions.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.id}</option>)}
             {!modelKnown && <option value={d.model}>{d.model}</option>}
           </select>
         </Field>
-        {d.model !== SUGGESTED_PERSONA_MODEL && (
-          <p className="-mt-1 mb-2 text-[12px] text-muted">建议用免费的 GLM-4.7-Flash，省资源包。<button type="button" className="font-semibold text-primary" onClick={() => setD({ ...d, model: SUGGESTED_PERSONA_MODEL })}>改用</button></p>
-        )}
+        {/* R2-4：下拉旁边直接写实际生效的模型和来源（总览接口返回的 status.model/modelSource）。 */}
+        {effectiveModel ? (
+          <p className="-mt-1 mb-2 text-[12px] text-muted" data-testid="personas-model-effective">
+            实际生效：{zhipuModelLabel(effectiveModel, presets)}{effectiveSource ? `（来自${MODEL_SOURCE_LABEL[effectiveSource] || effectiveSourceLabel(effectiveSource)}）` : ""}
+          </p>
+        ) : null}
 
         <div className="mt-3 text-[14px] font-semibold">安静时段（北京时间）</div>
         <div className="grid grid-cols-3 gap-2">
@@ -408,14 +432,15 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
         </div>
         <p className="mt-1 text-[12px] leading-4 text-muted">
           {presetIdOf(d) === "custom" ? "当前是自定义频率。" : ""}
-          {intervalRangeText(d.defaults.postIntervalMinutes)}；{intervalRangeText(d.defaults.actionIntervalMinutes)}。
+          发帖{intervalRangeText(d.defaults.postIntervalMinutes)}；动作{intervalRangeText(d.defaults.actionIntervalMinutes)}{d.defaults.commentIntervalMinutes ? `；评论${intervalRangeText(d.defaults.commentIntervalMinutes)}` : ""}。
         </p>
         <p className="text-[12px] leading-4 text-muted">{dailyBudgetText(d)}</p>
-        {(outOfRangeHint("postIntervalMinutes", d.defaults.postIntervalMinutes) || outOfRangeHint("actionIntervalMinutes", d.defaults.actionIntervalMinutes)) && (
-          <p className="mt-1 text-[12px] leading-4 text-danger">
-            {outOfRangeHint("postIntervalMinutes", d.defaults.postIntervalMinutes) || outOfRangeHint("actionIntervalMinutes", d.defaults.actionIntervalMinutes)}
-          </p>
-        )}
+        {(() => {
+          const hint = outOfRangeHint("postIntervalMinutes", d.defaults.postIntervalMinutes)
+            || outOfRangeHint("actionIntervalMinutes", d.defaults.actionIntervalMinutes)
+            || (d.defaults.commentIntervalMinutes != null ? outOfRangeHint("commentIntervalMinutes", d.defaults.commentIntervalMinutes) : "");
+          return hint ? <p className="mt-1 text-[12px] leading-4 text-danger">{hint}</p> : null;
+        })()}
         <button type="button" className="mt-2 text-[13px] font-semibold text-primary" data-testid="personas-advanced-toggle" onClick={() => setAdvanced((v) => !v)}>
           {advanced ? "收起高级设置 ▲" : "高级：调具体数字 ▼"}
         </button>
@@ -429,7 +454,7 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
                 return (
                   <NumInput key={f.key} label={f.label} rate={f.rate} value={d.defaults[f.key]} testId={"personas-def-" + f.key}
                     min={f.rate ? undefined : lim?.min} max={f.rate ? undefined : lim?.max}
-                    hint={f.key === "postIntervalMinutes" || f.key === "actionIntervalMinutes" ? intervalRangeText(d.defaults[f.key]) : undefined}
+                    hint={f.key === "postIntervalMinutes" || f.key === "actionIntervalMinutes" || f.key === "commentIntervalMinutes" ? intervalRangeText(d.defaults[f.key]) : undefined}
                     onChange={(v, ok) => num("d." + f.key, v, ok, (n) => setD((x) => ({ ...x, defaults: { ...x.defaults, [f.key]: n } })))} />
                 );
               })}
@@ -442,6 +467,15 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
           {catList.map((c) => <Check key={c} on={d.categories.includes(c)} onChange={(on) => setD({ ...d, categories: toggleIn(d.categories, c, on) })}>{categoryLabel(c)}</Check>)}
         </div>
 
+        {/* R3：AI 关注——关注不调 AI，走快速通道；0 = 关掉 AI 关注。 */}
+        <div className="mt-3 text-[14px] font-semibold">关注</div>
+        <p className="mb-1 text-[12px] text-muted">AI 账号关注其他账号（优先关注官方账号），关注不调 AI；填 0 表示关掉 AI 关注。</p>
+        <NumInput label="每天关注上限（0–50，0 = 关掉）" value={d.limits.maxFollowsPerDay} min={0} max={50} testId="personas-max-follows-per-day" onChange={(v, ok) => num("maxFollowsPerDay", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxFollowsPerDay: n } })))} />
+        <div className="mt-1 flex items-center justify-between">
+          <span className="text-[14px]">优先关注官方账号</span>
+          <Toggle on={d.defaults.followOfficialFirst !== false} label="优先关注官方账号" onChange={(v) => setD((x) => ({ ...x, defaults: { ...x.defaults, followOfficialFirst: v } }))} />
+        </div>
+
         {advanced && (
           <>
             <div className="mt-3 text-[14px] font-semibold">上限</div>
@@ -449,6 +483,11 @@ function SettingsSheet({ open, settings, onClose, onSave }: { open: boolean; set
               <NumInput label="每轮动作" value={d.limits.maxActionsPerTick} min={1} max={50} onChange={(v, ok) => num("maxActionsPerTick", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxActionsPerTick: n } })))} />
               <NumInput label="AI 并发" value={d.limits.aiConcurrency} min={1} max={2} onChange={(v, ok) => num("aiConcurrency", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, aiConcurrency: n } })))} />
               <NumInput label="每帖 AI 评论" value={d.limits.maxAiCommentsPerPost} min={0} max={5} onChange={(v, ok) => num("maxAiCommentsPerPost", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxAiCommentsPerPost: n } })))} />
+              {/* R2-9：转帖速率——每账号每天转帖上限（默认 3，0–100）。转帖间隔在上面“默认频率”里。 */}
+              <NumInput label="每天转帖上限" value={d.limits.maxRepostsPerDay} min={0} max={100} onChange={(v, ok) => num("maxRepostsPerDay", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxRepostsPerDay: n } })))} />
+              {/* R2-11：评论/回复单独的并发和每轮上限（评论走 bot_comment 接口）。评论间隔在上面“默认频率”里。 */}
+              <NumInput label="评论并发" value={d.limits.commentConcurrency} min={1} max={10} onChange={(v, ok) => num("commentConcurrency", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, commentConcurrency: n } })))} />
+              <NumInput label="每轮评论上限" value={d.limits.maxCommentsPerTick} min={1} max={100} onChange={(v, ok) => num("maxCommentsPerTick", v, ok, (n) => setD((x) => ({ ...x, limits: { ...x.limits, maxCommentsPerTick: n } })))} />
             </div>
           </>
         )}
@@ -534,10 +573,7 @@ function AccountsTab() {
         {(list || []).map((acc) => (
           <li key={acc.userId} className="rounded-card bg-surface p-3 shadow-card">
             <button type="button" className="flex w-full items-center gap-2.5 text-left" onClick={() => setEdit(acc)}>
-              <span className="relative shrink-0">
-                <PersonaAvatarImg avatar={acc.avatar} name={acc.displayName} className="size-10" />
-                <span className="absolute -bottom-0.5 -right-0.5 rounded bg-primary px-0.5 text-[8px] font-bold leading-3 text-on-primary">AI</span>
-              </span>
+              <PersonaAvatarImg avatar={acc.avatar} name={acc.displayName} className="size-10 shrink-0" />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-[15px] font-semibold">{sanitizeText(acc.displayName)}</span>
@@ -567,7 +603,7 @@ function AccountSheet({ acc, onClose, onChanged }: { acc: PersonaAccount | null;
   const flash = useAdmin((s) => s.flash);
   const [name, setName] = useState("");
   const [interests, setInterests] = useState("");
-  const [ov, setOv] = useState<Partial<Record<keyof PersonaDefaults, number | null>>>({});
+  const [ov, setOv] = useState<Partial<Record<PersonaDefaultNumberKey, number | null>>>({});
   const [bad, setBad] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [retireOpen, setRetireOpen] = useState(false);
@@ -575,7 +611,7 @@ function AccountSheet({ acc, onClose, onChanged }: { acc: PersonaAccount | null;
   const id = acc?.userId;
   useEffect(() => {
     if (!acc) return;
-    setName(acc.displayName); setInterests(acc.interests.join("、")); setOv({ ...(acc.overrides || {}) }); setBad(new Set());
+    setName(acc.displayName); setInterests(acc.interests.join("、")); setOv(cleanOverrides(acc.overrides || {}) ?? {}); setBad(new Set());
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!acc) return null;
 

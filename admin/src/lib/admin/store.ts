@@ -29,7 +29,9 @@ import { resolveAvatar } from "./avatar";
 import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_TITLE_MAX, countChars } from "./backend";
 import { SESSION_KEY, STORE_KEY, clearAuthStorage, migrateAdminStorage } from "./storage-keys";
 
+import { usersListQuery, type UserKind } from "./users-filter";
 export type { ConnectionStatus } from "./backend";
+export type { UserKind } from "./users-filter";
 
 export function markAppBooted() {
   if (typeof window === "undefined") return;
@@ -81,7 +83,8 @@ export type PageName =
   | "notify"
   | "aireport"
   | "aiquota"
-  | "v2";
+  | "v2"
+  | "musereports";
 
 export type Nav = { name: PageName; userId?: string; channelId?: string };
 
@@ -320,7 +323,7 @@ export type AdminState = Persisted & {
   channelInfo: MappedChannel | null;
   /** 游标分页（每页 50 条，nextCursor 为空 = 已加载全部；绝不一次拉全量）。 */
   usersCursor: string | null;
-  usersFilter: { status?: string; q?: string };
+  usersFilter: { status?: string; q?: string; kind?: UserKind };
   communitiesCursor: string | null;
   channelCursor: string | null;
   blockwords: MappedBlockword[];
@@ -347,7 +350,7 @@ export type AdminState = Persisted & {
   restoreContent: (kind: "post" | "comment", id: string) => Promise<string | null>;
   setPostCategory: (id: string, category: import("./post-category").PostCategory | null) => Promise<string | null>;
   refreshContent: (opts?: { type?: string; status?: string; q?: string; category?: string; source?: string }) => Promise<void>;
-  refreshUsers: (opts?: { status?: string; q?: string }) => Promise<void>;
+  refreshUsers: (opts?: { status?: string; q?: string; kind?: UserKind }) => Promise<void>;
   loadMoreUsers: () => Promise<void>;
   /** 详情页直接点进来时，该用户可能还没翻到所在页：按 id 单独拉一次并补进列表。 */
   ensureUser: (id: string) => Promise<void>;
@@ -612,7 +615,7 @@ export const useAdmin = create<AdminState>((set, get) => ({
     saveConfig({ baseUrl: (baseUrl || "").trim(), ...(endpoints ? { endpoints } : {}) });
     const status = await probeConnection(baseUrl);
     applyConnection(status);
-    get().flash(status.reachable ? (status.mode === "live" ? "已连接服务器" : "已连上服务器，部分功能暂不可用") : "网络不太好，请稍后再试");
+    get().flash(status.reachable ? (status.mode === "live" ? "已连接服务器" : "已连上服务器，部分功能暂不可用") : "网络异常，请稍后再试");
     return status;
   },
   go: (name, userId, channelId) => {
@@ -800,7 +803,7 @@ export const useAdmin = create<AdminState>((set, get) => ({
     ]
       .filter(Boolean)
       .join("、");
-    get().flash(`已更新 ${result.data.name} 的权限：${changed}（对方不用重新登录）`);
+    get().flash(`已更新 ${result.data.name} 的权限：${changed}`);
     void get().refreshAudit();
     return null;
   },
@@ -902,8 +905,8 @@ export const useAdmin = create<AdminState>((set, get) => ({
     set({ posts: result.data.map(toPost) });
   },
   refreshUsers: async (opts) => {
-    const filter = opts ? { status: opts.status, q: opts.q } : get().usersFilter;
-    const result = await remote.remoteUsers({ status: filter.status, q: filter.q, limit: 50 });
+    const filter = opts ? { status: opts.status, q: opts.q, kind: opts.kind } : get().usersFilter;
+    const result = await remote.remoteUsers(usersListQuery(filter));
     if (!result.ok) {
       get().flash(result.error);
       return;
@@ -914,7 +917,7 @@ export const useAdmin = create<AdminState>((set, get) => ({
     const cursor = get().usersCursor;
     if (!cursor) return;
     const filter = get().usersFilter;
-    const result = await remote.remoteUsers({ status: filter.status, q: filter.q, limit: 50, cursor });
+    const result = await remote.remoteUsers(usersListQuery(filter, cursor));
     if (!result.ok) {
       get().flash(result.error);
       return;
@@ -1636,7 +1639,7 @@ export function hydrateAdmin() {
         const status = await Promise.race([
           probeConnection(base, 8000, false),
           new Promise<ConnectionStatus>((resolve) =>
-            setTimeout(() => resolve({ ...emptyConnection(base), message: "网络不太好，请稍后再试", lastChecked: Date.now() }), 8000),
+            setTimeout(() => resolve({ ...emptyConnection(base), message: "网络异常，请稍后再试", lastChecked: Date.now() }), 8000),
           ),
         ]);
         applyConnection(status);
@@ -1651,7 +1654,7 @@ export function hydrateAdmin() {
     } catch (err) {
       useAdmin.setState({
         booted: true,
-        bootError: err instanceof Error ? err.message : "网络不太好，请稍后再试",
+        bootError: err instanceof Error ? err.message : "网络异常，请稍后再试",
         connection: emptyConnection(),
       });
       markAppBooted();

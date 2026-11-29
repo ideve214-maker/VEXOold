@@ -35,6 +35,7 @@ export const PAGE_NAMES = [
   "aireport",
   "aiquota",
   "v2",
+  "musereports",
 ] as const;
 
 export type HashPageName = (typeof PAGE_NAMES)[number];

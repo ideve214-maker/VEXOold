@@ -14,7 +14,7 @@ export type ImportReviewSettings = {
   reviewComments: boolean;
   /** AI 不可用（没配密钥、限速、超时）时：skip = 本轮先不入库，下轮再审；keyword = 只过屏蔽词就入库 */
   onAiDown: "skip" | "keyword";
-  /** 服务端 2.1.0：每轮导入后顺手补审 10 条旧帖（默认开） */
+  /** 服务端 2.1.0：每轮导入后补审 10 条旧帖（默认开） */
   autoBackfill?: boolean;
 };
 export type BackfillJob = {
@@ -112,7 +112,7 @@ export function ImportReviewCard({ aiReady, onChanged }: { aiReady: boolean; onC
     return (
       <Card>
         <div className="text-[15px] font-semibold">外部帖审查（V2EX / HN）</div>
-        <p className="mt-1 text-[13px] leading-5 text-muted">服务器还不支持外部帖审查，升级到服务端 2.1.0 后这里会出现开关和「补审」按钮。</p>
+        <p className="mt-1 text-[13px] leading-5 text-muted">服务器还不支持外部帖审查。</p>
       </Card>
     );
   }
@@ -138,7 +138,7 @@ export function ImportReviewCard({ aiReady, onChanged }: { aiReady: boolean; onC
             <div className="mt-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <span className="text-[13px]">自动补审旧帖</span>
-                <p className="text-[11px] leading-4 text-muted">每轮导入后顺手补审 10 条已发布的外部帖</p>
+                <p className="text-[11px] leading-4 text-muted">每轮导入后补审 10 条已发布的外部帖</p>
               </div>
               <Toggle on={!!st.autoBackfill} label="自动补审开关" onChange={(v) => void save({ autoBackfill: v })} />
             </div>
