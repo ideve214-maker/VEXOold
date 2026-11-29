@@ -73,6 +73,33 @@ export function createFeedPersonalize(db, {now = Date.now, env = process.env} = 
   const upsertScore = db.prepare(`INSERT INTO user_category_scores(user_id,category,score,updated_at) VALUES(?,?,?,?)
     ON CONFLICT(user_id,category) DO UPDATE SET score=excluded.score, updated_at=excluded.updated_at`);
   const scoresOf = db.prepare('SELECT category, score, updated_at FROM user_category_scores WHERE user_id=?');
+  const followedIds = db.prepare('SELECT followee_id FROM follows WHERE follower_id=?');
+  // 点过赞的作者：表态 + 行为上报里的 like 动作（两处都算）。惰性 prepare：旧库/最小库缺表时返回空，不让构造失败。
+  let likedAuthorsStmt = null;
+  function likedAuthors(userId) {
+    try {
+      if (!likedAuthorsStmt) likedAuthorsStmt = db.prepare(`SELECT DISTINCT p.author_id AS author_id FROM post_reactions r JOIN posts p ON p.id=r.post_id WHERE r.user_id=?
+        UNION SELECT DISTINCT p.author_id FROM feed_signals s JOIN posts p ON p.id=s.post_id WHERE s.user_id=? AND s.action='like'`);
+      return new Set(likedAuthorsStmt.all(Number(userId), Number(userId)).map(r => Number(r.author_id)));
+    } catch { return new Set(); }
+  }
+  // 批量取热度（为你推荐无信号时的兜底排序用）：旧库缺表时返回空，不让推荐流打不开。
+  let popStmt = null;
+  function popularityMap(ids) {
+    const out = new Map();
+    if (!ids.length) return out;
+    try {
+      if (!popStmt) popStmt = db.prepare(`SELECT p.id AS id,
+        (SELECT COUNT(*) FROM post_reactions r WHERE r.post_id=p.id) AS likes,
+        (SELECT COUNT(*) FROM saved_items s WHERE s.kind='post' AND s.target=p.id) AS favorites,
+        (SELECT COUNT(*) FROM post_comments c WHERE c.post_id=p.id AND c.deleted_at IS NULL) AS comments,
+        (SELECT COUNT(*) FROM posts rp WHERE rp.repost_of=p.id AND rp.deleted_at IS NULL) AS reposts,
+        (SELECT COUNT(*) FROM post_views v WHERE v.post_id=p.id) AS views
+        FROM posts p WHERE p.id IN (SELECT value FROM json_each(?))`);
+      for (const r of popStmt.all(JSON.stringify(ids))) out.set(r.id, r);
+    } catch { /* 旧库缺表/缺列时当 0 处理 */ }
+    return out;
+  }
 
   const halfLifeMs = Math.max(1, envNum(env, 'FEED_SCORE_HALFLIFE_DAYS', 7)) * 864e5;
   const keepMs = Math.max(1, envNum(env, 'FEED_SIGNAL_KEEP_DAYS', 30)) * 864e5;
@@ -81,6 +108,8 @@ export function createFeedPersonalize(db, {now = Date.now, env = process.env} = 
   const dislikePenalty = envNum(env, 'FEED_DISLIKE_PENALTY', 8);
   const learnedWeight = envNum(env, 'FEED_LEARNED_WEIGHT', 1);
   const freshnessWeight = envNum(env, 'FEED_FRESHNESS_WEIGHT', 2);
+  const followAuthorBonus = envNum(env, 'FEED_FOLLOW_AUTHOR_BONUS', 3);   // 关注的作者加分
+  const likedAuthorBonus = envNum(env, 'FEED_LIKED_AUTHOR_BONUS', 2);     // 点过赞的作者加分
   const exploreRatio = Math.min(0.5, Math.max(0, envNum(env, 'FEED_EXPLORE_RATIO', 0.2)));
   const poolSize = Math.min(1000, Math.max(50, envNum(env, 'FEED_CANDIDATE_POOL', 300)));
   const sigRpm = Math.max(1, envNum(env, 'FEED_SIGNALS_RPM', 30));
@@ -265,16 +294,34 @@ export function createFeedPersonalize(db, {now = Date.now, env = process.env} = 
     return normalizePostCategory(row && row.category) || 'other';
   }
 
-  function scorePost(row, ints, learned, t) {
+  function scorePost(row, ints, learned, t, authors = null) {
     const cat = catOf(row);
     let s = 0;
     const learnedScore = learned.get(cat) || 0;
     s += learnedScore * learnedWeight;
     if (ints.like.includes(cat)) s += likeBonus;
     if (ints.dislike.includes(cat)) s -= dislikePenalty;
+    // 喜欢的作者优先：关注的作者 > 点过赞的作者。
+    if (authors) {
+      const aid = Number(row.author_id);
+      if (authors.followed.has(aid)) s += followAuthorBonus;
+      else if (authors.liked.has(aid)) s += likedAuthorBonus;
+    }
     const age = Math.max(0, t - (Number(row.created_at) || t));
     s += Math.exp(-age / freshnessHalfLifeMs) * freshnessWeight;
     return s;
+  }
+
+  /** 热度分（无信号兜底用）：点赞×1 + 转帖×3 + 收藏×2 + 评论×2 + 浏览×0.1，再按新鲜度衰减；含管理员调整量。 */
+  function popularityScore(row, counts, t) {
+    const c = counts || {};
+    const raw = (Number(c.likes) || 0) + (Number(row.adj_likes) || 0)
+      + 3 * ((Number(c.reposts) || 0) + (Number(row.adj_reposts) || 0))
+      + 2 * ((Number(c.favorites) || 0) + (Number(row.adj_saves) || 0))
+      + 2 * (Number(c.comments) || 0)
+      + 0.1 * ((Number(c.views) || 0) + (Number(row.adj_views) || 0));
+    const age = Math.max(0, t - (Number(row.created_at) || t));
+    return raw * Math.exp(-age / freshnessHalfLifeMs);
   }
 
   function topInterestSet(ints, learned) {
@@ -308,7 +355,10 @@ export function createFeedPersonalize(db, {now = Date.now, env = process.env} = 
     const hiddenPost = new Set(hiddenPostsOf.all(Number(user.id)).map(r => r.post_id));
     const hiddenSrc = new Set(ints.hiddenSources);
     const learned = learnedMap(Number(user.id), t);
-    const hasData = ints.like.length || ints.dislike.length || learned.size > 0;
+    const followed = new Set(followedIds.all(Number(user.id)).map(r => Number(r.followee_id)));
+    const liked = likedAuthors(user.id);
+    const authors = {followed, liked};
+    const hasData = ints.like.length || ints.dislike.length || learned.size > 0 || followed.size > 0 || liked.size > 0;
 
     const pool = posts.candidates(user, {limit: poolSize});
     const visible = pool.filter(r => !hiddenPost.has(r.id) && !(r.source && hiddenSrc.has(r.source)));
@@ -318,10 +368,14 @@ export function createFeedPersonalize(db, {now = Date.now, env = process.env} = 
       // 最新：跳过兴趣分，按时间倒序（candidates 本来就是时间倒序）。
       ordered = visible;
     } else if (!hasData) {
-      // 新用户 / 没有偏好和兴趣分：保持现在的时间倒序，也不做探索打散。
-      ordered = visible;
+      // 2.1.4（R2-7b）：新用户 / 没有偏好和兴趣分时按热度（互动量 + 新鲜度）排序兜底，
+      // 绝不退化成时间序——否则“为你推荐”和“最新”就是同一份列表。
+      const pop = popularityMap(visible.map(r => r.id));
+      const scored = visible.map(r => ({r, s: popularityScore(r, pop.get(r.id), t)}));
+      scored.sort((a, b) => b.s - a.s || (b.r.created_at - a.r.created_at) || (a.r.id < b.r.id ? 1 : -1));
+      ordered = scored.map(x => x.r);
     } else {
-      const scored = visible.map(r => ({r, s: scorePost(r, ints, learned, t)}));
+      const scored = visible.map(r => ({r, s: scorePost(r, ints, learned, t, authors)}));
       scored.sort((a, b) => b.s - a.s || (b.r.created_at - a.r.created_at) || (a.r.id < b.r.id ? 1 : -1));
       const top = topInterestSet(ints, learned);
       const primary = [], explore = [];

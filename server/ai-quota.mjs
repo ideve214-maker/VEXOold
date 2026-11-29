@@ -13,6 +13,7 @@ import {createHash} from 'node:crypto';
 import {ApiError} from './errors.mjs';
 import {ENV_ID, maskKey, typeInfo} from './ai-providers.mjs';
 import {temperatureFor} from './ai-model.mjs';
+import {listProviderModels, isZhipuBase} from './ai-provider-models.mjs';
 
 /** 智谱免费模型（调用不扣现金，见 bigmodel.cn 定价页“免费模型”）：不按现金余额判断是否用完。 */
 export const ZHIPU_FREE_MODELS = ['glm-4.7-flash', 'glm-4.6v-flash', 'glm-4-flash', 'glm-4-flash-250414', 'glm-4.5-flash', 'glm-4v-flash', 'glm-z1-flash', 'glm-4.1v-thinking-flash', 'cogview-3-flash', 'cogvideox-flash'];
@@ -223,6 +224,44 @@ export function createAiUsage(db, {now = Date.now, keepDays = 90} = {}) {
   return {record, stats};
 }
 
+// ---- 额度卡按账号归并（2.1.0 fix10）----
+// 同一厂商同一账号的多个 key：余额/资源包接口返回的是账号级数据，每个 key 查出来完全一样，
+// 以前每个 key 一张大卡，白白占地方。现在额度数据相同的 key 合并成一张共享卡，卡上注明覆盖
+// 了哪几个 key；每个 key 的今天/7 天用量是按 key 统计的，保留在卡内成员行里。
+// 不同厂商、不同账号（额度数据不同）、查不到实时额度（estimated/none）、某张卡查错了的，
+// 都不归并——各显示一张。不是写死成永远一张。
+// 归并条件还包括预算/停用线这些按 key 设置的数字：它们不同时卡面显示的数字也不同，就不合并。
+function packageSignature(pkgs) {
+  return (pkgs || []).map(p => [p.name, p.remaining, p.total ?? null, p.unit, p.expiresAt ?? null].join('|')).sort().join(';');
+}
+export function quotaGroupKey(q) {
+  if (!q || q.source !== 'provider' || q.error) return null;
+  return [q.type, q.balance, q.currency, q.totalGranted, q.used, JSON.stringify(q.detail || null), packageSignature(q.resourcePackages),
+    q.budgetTokens, q.stopBalance, q.stopTokens].join('\u0000');
+}
+// 卡面共享字段：同组内这些字段都相同（归并条件保证了），取第一个成员的；成员数组保留每个
+// key 自己的名字/模型/密钥打码/今天·7 天用量/当前使用/已用完状态。
+function sharedQuotaFields(q) {
+  return {type: q.type, typeName: q.typeName, name: q.name, source: q.source, balance: q.balance, currency: q.currency, unit: q.unit,
+    totalGranted: q.totalGranted, used: q.used, resourcePackages: q.resourcePackages, detail: q.detail, fetchedAt: q.fetchedAt,
+    error: q.error, stale: q.stale, budgetTokens: q.budgetTokens, budgetSince: q.budgetSince, usedSinceBudget: q.usedSinceBudget,
+    estimatedRemainingTokens: q.estimatedRemainingTokens, lowBalance: q.lowBalance, low: q.low, empty: q.empty,
+    cashApplies: q.cashApplies, cashNote: q.cashNote, packageTokens: q.packageTokens, packageSource: q.packageSource,
+    packagesError: q.packagesError, cashExempt: q.cashExempt, freeModel: q.freeModel, model: q.model,
+    stopBalance: q.stopBalance, stopTokens: q.stopTokens};
+}
+export function groupQuotaItems(items) {
+  const groups = [], byKey = new Map();
+  for (const q of items || []) {
+    const k = quotaGroupKey(q);
+    if (k == null) { groups.push({id: 'single-' + q.id, members: [q], ...sharedQuotaFields(q)}); continue; }
+    let g = byKey.get(k);
+    if (!g) { g = {id: 'group-' + q.id, members: [], ...sharedQuotaFields(q)}; byKey.set(k, g); groups.push(g); }
+    g.members.push(q);
+  }
+  return groups;
+}
+
 export function createAiQuota(db, {providers, usage, fetchImpl, env = process.env, now = Date.now} = {}) {
   const doFetch = fetchImpl || ((...a) => fetch(...a));
   const ttl = () => { const n = Number(env.ADMIN_AI_QUOTA_TTL_MS); return Number.isFinite(n) && n >= 10e3 ? n : 60e3; };
@@ -362,7 +401,7 @@ export function createAiQuota(db, {providers, usage, fetchImpl, env = process.en
     const list = providers.ordered().filter(p => p.builtin ? true : p.enabled || p.id === providers.activeId());
     const items = [];
     for (const [i, p] of list.entries()) items.push(await item(p, !!refresh, a ? a.id : null, s ? s.id : null, i + 1));
-    return {providers: items, activeId: a ? a.id : null, searchProviderId: s ? s.id : null, ttlMs: ttl(), at: now()};
+    return {providers: items, groups: groupQuotaItems(items), activeId: a ? a.id : null, searchProviderId: s ? s.id : null, ttlMs: ttl(), at: now()};
   }
 
   function saveSettings(id, body = {}) {
@@ -460,6 +499,14 @@ export function aiQuotaRoutes({adminAuth, ip, audit, providers, quota, router, m
       const admin = A(req); const r = providers.remove(req.params.id);
       audit(admin.id, 'admin.ai.provider.deleted', 'ai_provider:' + r.id, ip(req), {name: r.name, type: r.type, wasActive: r.wasSelected});
       return view();
+    },
+    async 'GET /api/admin/ai/providers/:id/models'(req) {
+      A(req); const p = providers.find(req.params.id);
+      if (!p) throw new ApiError(404, 'NOT_FOUND', '没有找到这个服务商');
+      if (typeInfo(p.type).blocked) throw new ApiError(400, 'BLOCKED_PROVIDER', '按之前的决定暂不使用 DeepSeek');
+      const q = req.query || {};
+      return listProviderModels(p, {fetchImpl: meteredFetch, now, refresh: q.refresh === '1' || q.refresh === 'true',
+        isFree: m => isZhipuBase(p.base) && isZhipuFreeModel(m)});
     },
     async 'POST /api/admin/ai/providers/:id/test'(req) {
       const admin = A(req); const p = providers.find(req.params.id);

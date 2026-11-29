@@ -89,6 +89,17 @@ export function createAdminOps(db, {now, vip, profile, pay, audit, notifications
       where.push('EXISTS (SELECT 1 FROM user_tags ut WHERE ut.user_id=u.id AND ut.tag=?)');
       args.push(tag);
     }
+    // fix5：按类型过滤——all（全部）/ ai（AI 账号）/ human（真实用户），默认 all。
+    // AI 身份只读底层标记，不改它：badge='internal' 或 ai_personas 表里有记录都算 AI
+    // （线上有 5 个 AI 账号的 badge 被改成了 authorized 或空，只看 badge 会漏掉，所以两边都要查；
+    //  ai_personas 表不存在的老库由 createInternalHints 自动只用 badge 判断）。
+    const kind = String(q.kind || 'all').trim();
+    if (kind === 'ai' || kind === 'human') {
+      const hints = createInternalHints(db);
+      where.push(kind === 'ai' ? hints.isSql('u.id') : hints.notSql('u.id'));
+    } else if (kind !== 'all') {
+      throw new ApiError(400, 'BAD_KIND', '类型只能是 all / ai / human');
+    }
     if (cursor != null && Number.isFinite(cursor)) { where.push('u.id<?'); args.push(cursor); }
     const sql = `SELECT u.* FROM users u LEFT JOIN profiles p ON p.user_id=u.id
       ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY u.id DESC LIMIT ?`;

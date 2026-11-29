@@ -4,7 +4,7 @@
 // - 官方助手：只根据 assistant-faq.md 回答 VEXO 的使用问题；AI 失败时按关键词返回最相关的帮助段落。
 // 密钥与接口跟 AI 审查共用：AI_API_KEY 或 ZHIPU_API_KEY，AI_API_BASE（默认智谱）；模型 AI_ASSIST_MODEL / AI_MODEL，管理端设置优先，默认 glm-4.7-flash。
 // 限额：全站 AI_ASSIST_RPM（默认 20 次/分钟）、AI_ASSIST_RPD（默认 1500 次/天），另有每人每小时限额（见 LIMITS）。
-import {DEFAULT_AI_MODEL, zhipuThinkingExtras, minTokensFor} from './ai-model.mjs';
+import {DEFAULT_AI_MODEL, zhipuThinkingExtras, minTokensFor, temperatureFor} from './ai-model.mjs';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -42,12 +42,20 @@ export function detectTarget(text) {
   return han * 2 >= latin ? 'en' : 'zh';
 }
 
-export function createAiAssist(db, {now = Date.now, env = process.env, fetchImpl, exchange, friends, faqPath, aiModel = null} = {}) {
+export function createAiAssist(db, {now = Date.now, env = process.env, fetchImpl, exchange, friends, faqPath, aiModel = null, providers = null} = {}) {
   const doFetch = fetchImpl || ((...a) => fetch(...a));
   const base = String(env.AI_API_BASE || DEFAULT_BASE).trim().replace(/\/+$/, '');
   const apiKey = () => String(env.AI_API_KEY || env.ZHIPU_API_KEY || '').trim();
   // 2.1.0：模型读管理端「AI 模型」设置（ai-model.mjs），每次调用时取，改了立即生效
   const modelOf = () => aiModel ? aiModel.model(env.AI_ASSIST_MODEL || env.AI_MODEL) : (String(env.AI_ASSIST_MODEL || env.AI_MODEL || '').trim() || DEFAULT_AI_MODEL);
+  // 2.1.4（R2-1c）：AI 助手走管 assistant 用途的接口；没人管这个用途时回落老行为（读 .env + 全站模型）。
+  function endpoint() {
+    try {
+      const p = providers && typeof providers.providerFor === 'function' ? providers.providerFor('assistant') : null;
+      if (p && p.usable && p.base && p.key) return {base: String(p.base).replace(/\/+$/, ''), key: p.key, model: p.model || modelOf(), id: p.id};
+    } catch {}
+    return {base, key: apiKey(), model: modelOf(), id: null};
+  }
   const rpm = Math.max(1, Number(env.AI_ASSIST_RPM) || 20), rpd = Math.max(1, Number(env.AI_ASSIST_RPD) || 1500);
   const win = []; let day = '', dayCount = 0, cooldownUntil = 0, lastError = '';
   const perUser = new Map();           // `${kind}:${uid}` -> [时间]
@@ -57,7 +65,8 @@ export function createAiAssist(db, {now = Date.now, env = process.env, fetchImpl
 
   const dayKey = () => new Date(now() + 8 * 3600e3).toISOString().slice(0, 10);
   function aiReady() {
-    if (!apiKey() || banned(base) || banned(modelOf())) return false;
+    const ep = endpoint();
+    if (!ep.key || banned(ep.base) || banned(ep.model)) return false;
     const t = now(); if (t < cooldownUntil) return false;
     while (win.length && win[0] < t - 60e3) win.shift();
     if (day !== dayKey()) { day = dayKey(); dayCount = 0; }
@@ -73,13 +82,15 @@ export function createAiAssist(db, {now = Date.now, env = process.env, fetchImpl
   }
   async function chat(messages, {maxTokens = 600, temperature = 0.2, timeoutMs = 12000, json = false} = {}) {
     if (!aiReady()) throw new Error('unavailable');
+    const ep = endpoint();
+    const model = ep.model;
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
     win.push(now()); dayCount++;
     let res;
     try {
-      res = await doFetch(base + '/chat/completions', {method: 'POST', signal: ctl.signal,
-        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey()},
-        body: JSON.stringify({model: modelOf(), temperature, max_tokens: minTokensFor(modelOf(), maxTokens), messages, ...zhipuThinkingExtras(modelOf(), base), ...(json ? {response_format: {type: 'json_object'}} : {})})});
+      res = await doFetch(ep.base + '/chat/completions', {method: 'POST', signal: ctl.signal,
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + ep.key},
+        body: JSON.stringify({model, temperature: temperatureFor(model, temperature), max_tokens: minTokensFor(model, maxTokens), messages, ...zhipuThinkingExtras(model, ep.base), ...(json ? {response_format: {type: 'json_object'}} : {})})});
     } catch (e) { clearTimeout(timer); lastError = e && e.name === 'AbortError' ? 'timeout' : 'network'; throw new Error(lastError); }
     clearTimeout(timer);
     if (res.status === 429) { cooldownUntil = now() + 20e3; lastError = 'rate_limited'; throw new Error(lastError); }
@@ -193,6 +204,6 @@ export function createAiAssist(db, {now = Date.now, env = process.env, fetchImpl
       return {answer: en ? "I couldn't answer that right now. Please try again later, or contact us via the email in the Privacy Policy." : '暂时无法回答这个问题，请稍后再试，或通过隐私政策里的联系邮箱联系官方。', source: 'none'};
     }
   }
-  function status() { return {provider: /bigmodel\.cn/.test(base) ? 'zhipu' : 'openai-compatible', model: modelOf(), keyOk: !!apiKey(), lastError, rpm, rpd, usedToday: day === dayKey() ? dayCount : 0}; }
+  function status() { const ep = endpoint(); return {provider: /bigmodel\.cn/.test(ep.base) ? 'zhipu' : 'openai-compatible', model: ep.model, providerId: ep.id, keyOk: !!ep.key, lastError, rpm, rpd, usedToday: day === dayKey() ? dayCount : 0}; }
   return {translate, match, ask, status, faqSections: () => sections};
 }

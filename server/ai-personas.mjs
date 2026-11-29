@@ -2,17 +2,19 @@
 // 读新闻写自己的看法发帖、加入公开小组并在小组里聊天。
 //
 // ideve 定下的规则（全部在这里执行）：
-// - 身份：users.badge='internal'，资料简介以「官方内部账号」开头；头像是 DiceBear CC0 插画（AI 角标由用户端叠加）。
+// - 身份：users.badge='internal' 是唯一标记（简介不再写「官方内部账号」，不从简介暴露身份；
+//   线上有 5 个 AI 账号的 badge 被改成了 authorized 或空，认身份要同时查 ai_personas 表）；头像是 DiceBear CC0 插画（AI 角标由用户端叠加）。
 // - 不私聊任何人、不进群聊（conversations 表完全不碰）、不创建小组；只加入 visibility='public' 的小组，私密小组一律跳过。
 // - 计数：AI 的浏览 / 点赞 / 收藏 / 转帖写进和真人一样的表，用户端显示 = 真人 + 数据调整 + AI。
 //   AI 浏览按真实用户算，会消耗推流曝光（ideve 确认）；保留开关 countAiViewsForBoost（默认 true）。
 // - 通知：AI 对真人做的每个动作（点赞、收藏、转帖、评论、回复）都按正常方式推送通知；浏览不推（真人浏览也不推）。
-// - 模型：默认 glm-4.7-flash（免费）；设置里 model 留空 = 跟全站 /api/admin/ai/model。浏览 / 点赞 / 收藏 / 转帖 / 入组不调用 AI。
+// - 模型：默认 glm-4.7-flash（免费）；设置里 model 留空 = 跟全站 /api/admin/ai/model。浏览 / 点赞 / 收藏 / 转帖 / 入组 / 投票 / 参加活动不调用 AI。
 // - AI 内容只过屏蔽词，不走 AI 审查。
 // - 账号数量不设上限；每轮最多处理 maxActionsPerTick 个账号，只是控制服务器负担，可在管理端调大。
 //   账号总数以管理端「账号数量」（目标数）为准，不写死、不假设总数。
 // - 两条通道（2.1.4）：AI 通道只做要调 AI 的动作（发帖 / 评论 / 回复 / 小组发言），按频率设置跑；
-//   快速通道只做不调 AI 的动作（浏览 / 点赞 / 收藏 / 转帖 / 入组），每 fastIntervalSeconds 秒一轮持续跑，
+//   其中发帖慢（发帖间隔）、评论 / 回复快（自己的评论间隔 + 评论并发，走评论专用接口 bot_comment）；
+//   快速通道只做不调 AI 的动作（浏览 / 点赞 / 收藏 / 转帖 / 入组 / 关注 / 投票 / 参加活动），每 fastIntervalSeconds 秒一轮持续跑，
 //   两条通道各有自己的定时器、互不等待，AI 慢了 / 失败重试时快速通道照常跑。手动「跑一轮」只是测试触发。
 // 对现有代码的所有调用都经过 ai-personas-adapter.mjs。
 import {readFileSync} from 'node:fs';
@@ -22,16 +24,16 @@ import {createPersonaAdapter} from './ai-personas-adapter.mjs';
 import {createPersonaFeeds, PERSONA_CATEGORIES, CATEGORY_LABEL, postCategoryOf, postMessages, commentMessages, groupMessages,
   parseAiText, scrubAiText, overlapRatio, MAX_OVERLAP, composePost, COMMENT_MAX} from './ai-personas-feeds.mjs';
 import {avatarJpeg, avatarStylesWithPreview, isAvatarStyle, DEFAULT_AVATAR_STYLES} from './ai-personas-avatar.mjs';
+import {uniqueDisplayName, assertDisplayNameAvailable, personaBio} from './ai-personas-names.mjs';
 import {temperatureFor} from './ai-model.mjs';
 
 export const PERSONA_BADGE = 'internal';
-export const PERSONA_BIO_PREFIX = '官方内部账号';
 export const PERSONA_MODEL = 'glm-4.7-flash';
 export const SETTINGS_KEY = 'personas.settings';
 export const CREATE_BATCH = 20;
 export const AVATAR_ROUTE_RE = /^\/api\/admin\/ai\/personas\/accounts\/(\d+)\/avatar$/;
 export const avatarPathOf = userId => `/api/admin/ai/personas/accounts/${userId}/avatar`;
-const KINDS = ['browse', 'like', 'favorite', 'repost', 'comment', 'reply', 'post', 'join_group', 'group_post'];
+const KINDS = ['browse', 'like', 'favorite', 'repost', 'vote', 'join_activity', 'comment', 'reply', 'post', 'join_group', 'group_post', 'follow'];
 const ONCE_KINDS = new Set(['browse', 'like', 'favorite', 'repost', 'join_group']);
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -39,17 +41,19 @@ export const DEFAULT_SETTINGS = Object.freeze({
   targetCount: 0,
   model: PERSONA_MODEL,
   activeHours: {quietStart: 1, quietEnd: 7, quietFactor: 0.1},
-  defaults: {postIntervalMinutes: 480, actionIntervalMinutes: 15, likeRate: 0.35, favoriteRate: 0.08, repostRate: 0.03,
-    commentRate: 0.06, replyToUsersRate: 0.7, groupJoinPerDay: 1, groupPostPerDay: 2},
+  defaults: {postIntervalMinutes: 480, actionIntervalMinutes: 15, likeRate: 0.35, favoriteRate: 0.08, repostRate: 0.02,
+    commentRate: 0.06, replyToUsersRate: 0.7, groupJoinPerDay: 1, groupPostPerDay: 2, repostIntervalMinutes: 60, commentIntervalMinutes: 5, followOfficialFirst: true,
+    voteRate: 0.3, maxVotesPerDay: 5},
   categories: ['news', 'politics', 'sports', 'economy'],
-  limits: {maxActionsPerTick: 60, aiConcurrency: 2, maxAiCommentsPerPost: 3},
+  limits: {maxActionsPerTick: 60, aiConcurrency: 2, maxAiCommentsPerPost: 3, maxRepostsPerDay: 3, maxFollowsPerDay: 5,
+    commentConcurrency: 3, maxCommentsPerTick: 20},
   avatarStyles: [...DEFAULT_AVATAR_STYLES],
   countAiViewsForBoost: true,
   feedRefreshMinutes: 5,
   // 快速通道：每 fastIntervalSeconds 秒一轮，每轮最多 fastBatch 个账号（按 user_id 轮换，账号总数按管理端目标数来，不写死）
   fastIntervalSeconds: 5, fastBatch: 50,
 });
-const RATE_KEYS = ['likeRate', 'favoriteRate', 'repostRate', 'commentRate', 'replyToUsersRate'];
+const RATE_KEYS = ['likeRate', 'favoriteRate', 'repostRate', 'commentRate', 'replyToUsersRate', 'voteRate'];
 const NUM_KEYS = ['postIntervalMinutes', 'actionIntervalMinutes', 'groupJoinPerDay', 'groupPostPerDay'];
 
 /** Bug 8（2.1.3）：频率与上限的硬范围。以前超出范围的值被悄悄截断（例如发帖间隔
@@ -60,15 +64,24 @@ const NUM_KEYS = ['postIntervalMinutes', 'actionIntervalMinutes', 'groupJoinPerD
 export const PERSONA_SETTING_LIMITS = Object.freeze({
   postIntervalMinutes: {min: 5, max: 120, label: '发帖间隔'},
   actionIntervalMinutes: {min: 1, max: 60, label: '动作间隔'},
+  repostIntervalMinutes: {min: 5, max: 1440, label: '转帖间隔'},
   groupJoinPerDay: {min: 0, max: 100, label: '每天加入小组'},
   groupPostPerDay: {min: 0, max: 500, label: '每天小组发言'},
   maxActionsPerTick: {min: 1, max: 50, label: '每轮动作'},
   aiConcurrency: {min: 1, max: 2, label: 'AI 并发'},
   maxAiCommentsPerPost: {min: 0, max: 5, label: '每帖 AI 评论'},
+  maxRepostsPerDay: {min: 0, max: 100, label: '每天转帖上限'},
+  commentIntervalMinutes: {min: 1, max: 60, label: '评论间隔'},
+  commentConcurrency: {min: 1, max: 10, label: '评论并发'},
+  maxCommentsPerTick: {min: 1, max: 100, label: '每轮评论'},
+  maxFollowsPerDay: {min: 0, max: 50, label: '每天关注上限'},
+  maxVotesPerDay: {min: 0, max: 50, label: '每天投票上限'},
+  fastIntervalSeconds: {min: 1, max: 300, label: '快速通道间隔'},
+  fastBatch: {min: 1, max: 1000, label: '快速通道每轮账号'},
   quietStart: {min: 0, max: 23, label: '安静开始时间'},
   quietEnd: {min: 0, max: 24, label: '安静结束时间'},
 });
-const RATE_LABELS = {likeRate: '点赞概率', favoriteRate: '收藏概率', repostRate: '转帖概率', commentRate: '评论概率', replyToUsersRate: '回复真人概率', quietFactor: '安静时段活跃度'};
+const RATE_LABELS = {likeRate: '点赞概率', favoriteRate: '收藏概率', repostRate: '转帖概率', commentRate: '评论概率', replyToUsersRate: '回复真人概率', voteRate: '投票概率', quietFactor: '安静时段活跃度'};
 /** 整数设置：非整数或超出范围直接 400（不截断）。 */
 export function checkPersonaIntSetting(key, v) {
   const lim = PERSONA_SETTING_LIMITS[key];
@@ -84,9 +97,7 @@ export function checkPersonaRateSetting(key, v) {
   return n;
 }
 
-// 昵称：本地词库随机组合，不调 AI。
-const NAME_A = ['北岸', '南城', '早八', '晚风', '山海', '小满', '清和', '橘子', '海盐', '青柠', '半夏', '白露', '西窗', '东篱', '野生', '慢热', '路过', '认真', '随缘', '温吞'];
-const NAME_B = ['阿杰', '的猫', '小林', '老王', '一一', '同学', '观察员', '读者', '小陈', '球迷', '跑者', '看客', '阿宁', '大叔', '学姐', '小周', '酱', '君', '星', '鱼'];
+// 昵称：本地词库随机组合 + 查库查重（ai-personas-names.mjs），不调 AI。
 const TONES = ['理性克制，喜欢摆事实', '轻松幽默，偶尔自嘲', '热情直接，爱提问题', '温和友善，喜欢鼓励别人', '冷静简洁，一针见血', '好奇心强，喜欢追问细节'];
 
 const clampNum = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
@@ -103,12 +114,15 @@ export function createAiPersonas(db, deps = {}) {
     getSet: db.prepare('SELECT value FROM admin_ai_settings WHERE key=?'),
     setSet: db.prepare(`INSERT INTO admin_ai_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`),
     persona: db.prepare('SELECT * FROM ai_personas WHERE user_id=?'),
-    insP: db.prepare('INSERT INTO ai_personas(user_id,status,persona,avatar_style,avatar_seed,next_at,next_post_at,created_at) VALUES(?,?,?,?,?,?,?,?)'),
+    insP: db.prepare('INSERT INTO ai_personas(user_id,status,persona,avatar_style,avatar_seed,next_at,next_post_at,next_comment_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)'),
     countBy: db.prepare('SELECT status, COUNT(*) n FROM ai_personas GROUP BY status'),
     live: db.prepare("SELECT * FROM ai_personas WHERE status IN ('active','paused') ORDER BY created_at DESC, user_id DESC"),
     due: db.prepare("SELECT * FROM ai_personas WHERE status='active' AND next_at<=? ORDER BY next_at LIMIT ?"),
     setNext: db.prepare('UPDATE ai_personas SET next_at=?, last_action_at=? WHERE user_id=?'),
     setNextPost: db.prepare('UPDATE ai_personas SET next_post_at=? WHERE user_id=?'),
+    // 评论/回复单独排期（R2-11）：按 next_comment_at 取到期的账号；成功失败都往后推一个评论间隔
+    dueComments: db.prepare("SELECT * FROM ai_personas WHERE status='active' AND next_comment_at<=? ORDER BY next_comment_at LIMIT ?"),
+    setNextComment: db.prepare('UPDATE ai_personas SET next_comment_at=? WHERE user_id=?'),
     setReplied: db.prepare('UPDATE ai_personas SET replied_until=? WHERE user_id=?'),
     setStatus: db.prepare('UPDATE ai_personas SET status=?, retired_at=? WHERE user_id=?'),
     setPersona: db.prepare('UPDATE ai_personas SET persona=?, overrides=? WHERE user_id=?'),
@@ -157,6 +171,35 @@ export function createAiPersonas(db, deps = {}) {
         AND NOT EXISTS (SELECT 1 FROM ai_persona_actions a WHERE a.user_id=? AND a.kind=? AND a.target='post:'||p.id AND a.ok=1)
       ORDER BY (p.author_id IN (SELECT user_id FROM ai_personas)) ASC, RANDOM() LIMIT 1`),
     myPosts: db.prepare('SELECT id FROM posts WHERE author_id=? AND deleted_at IS NULL'),
+    // 转帖节流（R2-9a）：上次转帖时间、今天已转帖条数（ai_persona_actions 日志）。
+    lastRepostAt: db.prepare("SELECT MAX(at) m FROM ai_persona_actions WHERE user_id=? AND kind='repost' AND ok=1"),
+    repostsTodayCount: db.prepare("SELECT COUNT(*) n FROM ai_persona_actions WHERE user_id=? AND kind='repost' AND ok=1 AND at>=?"),
+    // 投票 / 参加活动（fix11）：帖子上的投票与活动按 post_id 现查；两个动作共用一个每天上限
+    // （votesToday 同时数 vote 和 join_activity，管理端只设 maxVotesPerDay 一个数）。
+    // pollByPost 多取 author_id / community_id，供 followers / community 权限预检用；
+    // activityByPost 的「未取消」即 deleted_at IS NULL（activities 表没有单独的取消列）。
+    pollByPost: db.prepare('SELECT id, question, allow_multiple, vote_perm, closes_at, author_id, community_id FROM polls WHERE post_id=? AND deleted_at IS NULL ORDER BY created_at LIMIT 1'),
+    pollOpts: db.prepare('SELECT id FROM poll_options WHERE poll_id=? ORDER BY position, id'),
+    alreadyVoted: db.prepare('SELECT 1 FROM poll_votes WHERE poll_id=? AND user_id=? LIMIT 1'),
+    activityByPost: db.prepare('SELECT id, cap, starts_at, ends_at FROM activities WHERE post_id=? AND deleted_at IS NULL ORDER BY created_at LIMIT 1'),
+    alreadyJoined: db.prepare('SELECT 1 FROM activity_signups WHERE activity_id=? AND user_id=? AND cancelled_at IS NULL LIMIT 1'),
+    activityCount: db.prepare('SELECT COUNT(*) n FROM activity_signups WHERE activity_id=? AND cancelled_at IS NULL'),
+    votesToday: db.prepare("SELECT COUNT(*) n FROM ai_persona_actions WHERE user_id=? AND kind IN ('vote','join_activity') AND ok=1 AND at>=?"),
+    isCommunityMember: db.prepare(`SELECT 1 FROM community_members m JOIN communities c ON c.id=m.community_id AND c.deleted_at IS NULL AND c.taken_down_at IS NULL
+      WHERE m.community_id=? AND m.user_id=? AND m.status='active' LIMIT 1`),
+    // 关注（fix5）：今天已关注条数；是否已关注；关注候选——官方账号优先（badge='official' 的真人账号），
+    // 再是其他 AI 账号；都排除自己、已关注的、已停用的账号。
+    followsTodayCount: db.prepare("SELECT COUNT(*) n FROM ai_persona_actions WHERE user_id=? AND kind='follow' AND ok=1 AND at>=?"),
+    hasFollow: db.prepare('SELECT 1 FROM follows WHERE follower_id=? AND followee_id=?'),
+    officialCand: db.prepare(`SELECT u.id FROM users u
+      WHERE u.badge='official' AND u.status='active' AND u.deleted_at IS NULL AND u.id<>?
+        AND NOT EXISTS (SELECT 1 FROM ai_personas a WHERE a.user_id=u.id)
+        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id=? AND f.followee_id=u.id)
+      ORDER BY RANDOM() LIMIT 1`),
+    aiCand: db.prepare(`SELECT a.user_id AS id FROM ai_personas a JOIN users u ON u.id=a.user_id
+      WHERE a.status='active' AND u.status='active' AND u.deleted_at IS NULL AND a.user_id<>?
+        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id=? AND f.followee_id=a.user_id)
+      ORDER BY RANDOM() LIMIT 1`),
   };
   const hasMuted = (() => { try { db.prepare('SELECT muted_until FROM community_members LIMIT 1').get(); return true; } catch { return false; } })();
   if (!hasMuted) q.myGroups = db.prepare(`SELECT c.* FROM communities c JOIN community_members m ON m.community_id=c.id
@@ -183,8 +226,11 @@ export function createAiPersonas(db, deps = {}) {
     for (const k of RATE_KEYS) if (src[k] != null) out[k] = checkPersonaRateSetting(k, src[k]);
     if (src.postIntervalMinutes != null) out.postIntervalMinutes = checkPersonaIntSetting('postIntervalMinutes', src.postIntervalMinutes);
     if (src.actionIntervalMinutes != null) out.actionIntervalMinutes = checkPersonaIntSetting('actionIntervalMinutes', src.actionIntervalMinutes);
+    if (src.repostIntervalMinutes != null) out.repostIntervalMinutes = checkPersonaIntSetting('repostIntervalMinutes', src.repostIntervalMinutes);
+    if (src.commentIntervalMinutes != null) out.commentIntervalMinutes = checkPersonaIntSetting('commentIntervalMinutes', src.commentIntervalMinutes);
     if (src.groupJoinPerDay != null) out.groupJoinPerDay = checkPersonaIntSetting('groupJoinPerDay', src.groupJoinPerDay);
     if (src.groupPostPerDay != null) out.groupPostPerDay = checkPersonaIntSetting('groupPostPerDay', src.groupPostPerDay);
+    if (src.maxVotesPerDay != null) out.maxVotesPerDay = checkPersonaIntSetting('maxVotesPerDay', src.maxVotesPerDay);
     return out;
   }
   function saveSettings(admin, body = {}, ip) {
@@ -208,7 +254,10 @@ export function createAiPersonas(db, deps = {}) {
         quietFactor: a.quietFactor != null ? checkPersonaRateSetting('quietFactor', a.quietFactor) : cur.activeHours.quietFactor,
       };
     }
-    if (body.defaults) next.defaults = cleanFreq(body.defaults, cur.defaults);
+    if (body.defaults) {
+      next.defaults = cleanFreq(body.defaults, cur.defaults);
+      if (body.defaults.followOfficialFirst != null) next.defaults.followOfficialFirst = !!body.defaults.followOfficialFirst;
+    }
     if (body.categories != null) {
       const c = uniq((Array.isArray(body.categories) ? body.categories : []).map(String)).filter(x => PERSONA_CATEGORIES.includes(x));
       if (!c.length) throw new ApiError(400, 'BAD_CATEGORY', '至少选一个分类');
@@ -220,6 +269,10 @@ export function createAiPersonas(db, deps = {}) {
         maxActionsPerTick: l.maxActionsPerTick != null ? checkPersonaIntSetting('maxActionsPerTick', l.maxActionsPerTick) : cur.limits.maxActionsPerTick,
         aiConcurrency: l.aiConcurrency != null ? checkPersonaIntSetting('aiConcurrency', l.aiConcurrency) : cur.limits.aiConcurrency,
         maxAiCommentsPerPost: l.maxAiCommentsPerPost != null ? checkPersonaIntSetting('maxAiCommentsPerPost', l.maxAiCommentsPerPost) : cur.limits.maxAiCommentsPerPost,
+        maxRepostsPerDay: l.maxRepostsPerDay != null ? checkPersonaIntSetting('maxRepostsPerDay', l.maxRepostsPerDay) : cur.limits.maxRepostsPerDay,
+        commentConcurrency: l.commentConcurrency != null ? checkPersonaIntSetting('commentConcurrency', l.commentConcurrency) : cur.limits.commentConcurrency,
+        maxCommentsPerTick: l.maxCommentsPerTick != null ? checkPersonaIntSetting('maxCommentsPerTick', l.maxCommentsPerTick) : cur.limits.maxCommentsPerTick,
+        maxFollowsPerDay: l.maxFollowsPerDay != null ? checkPersonaIntSetting('maxFollowsPerDay', l.maxFollowsPerDay) : cur.limits.maxFollowsPerDay,
       };
     }
     if (body.avatarStyles != null) {
@@ -229,10 +282,13 @@ export function createAiPersonas(db, deps = {}) {
     }
     if (body.countAiViewsForBoost != null) next.countAiViewsForBoost = !!body.countAiViewsForBoost;
     if (body.feedRefreshMinutes != null) next.feedRefreshMinutes = Math.round(clampNum(body.feedRefreshMinutes, 5, 1440, cur.feedRefreshMinutes));
-    if (body.fastIntervalSeconds != null) next.fastIntervalSeconds = Math.round(clampNum(body.fastIntervalSeconds, 1, 300, cur.fastIntervalSeconds));
-    if (body.fastBatch != null) next.fastBatch = Math.round(clampNum(body.fastBatch, 1, 1000, cur.fastBatch));
+    // 2.1.4（R2-9b）：快速通道间隔 / 每轮账号超范围直接 400，不再悄悄截断（与 Bug 8 一致）。
+    if (body.fastIntervalSeconds != null) next.fastIntervalSeconds = checkPersonaIntSetting('fastIntervalSeconds', body.fastIntervalSeconds);
+    if (body.fastBatch != null) next.fastBatch = checkPersonaIntSetting('fastBatch', body.fastBatch);
     q.setSet.run(SETTINGS_KEY, JSON.stringify(next), now());
     if (admin) adapter.audit(admin.id, 'admin.ai.personas.settings', 'personas', {changed: Object.keys(body)});
+    // 2.1.4（R2-9b）：快速通道间隔改了立即生效，不用重启 nova：正在跑的快速定时器按新间隔重建。
+    if (body.fastIntervalSeconds != null && timer && fastTimer) scheduleFastTimer();
     return overview();
   }
 
@@ -241,7 +297,6 @@ export function createAiPersonas(db, deps = {}) {
   const personaOf = row => { try { return JSON.parse(row.persona || '{}') || {}; } catch { return {}; } };
   const overridesOf = row => { try { return row.overrides ? JSON.parse(row.overrides) : null; } catch { return null; } };
   const freqOf = (row, s) => ({...s.defaults, ...(overridesOf(row) || {})});
-  const bioOf = interests => (PERSONA_BIO_PREFIX + ' · 关注' + interests.map(c => CATEGORY_LABEL[c] || c).join('、')).slice(0, 80);
   const jitter = mins => Math.max(30e3, mins * 60e3 * (0.5 + random()));
 
   function counts() {
@@ -258,22 +313,29 @@ export function createAiPersonas(db, deps = {}) {
     }
     if (!user) throw new Error('生成用户名失败');
     const interests = uniq([pick(s.categories), pick(s.categories)]);
-    const displayName = (pick(NAME_A) + pick(NAME_B)).slice(0, 20);
+    // 取名：本地大词库 + 查库查重，一号一名；简介不再写「官方内部账号」，不暴露身份。
+    const displayName = uniqueDisplayName(db, {random});
     const persona = {interests, tone: pick(TONES), displayName};
     const style = pick(s.avatarStyles), seed = 'vexo-ai-' + user.id + '-' + Math.floor(random() * 1e6);
     const t = now(), f = s.defaults;
     db.exec('BEGIN');
     try {
       adapter.setBadge(user.id, PERSONA_BADGE);
-      q.insP.run(user.id, 'active', JSON.stringify(persona), style, seed, t + Math.floor(random() * f.actionIntervalMinutes * 60e3), t + Math.floor(random() * f.postIntervalMinutes * 60e3), t);
+      q.insP.run(user.id, 'active', JSON.stringify(persona), style, seed, t + Math.floor(random() * f.actionIntervalMinutes * 60e3), t + Math.floor(random() * f.postIntervalMinutes * 60e3), t + Math.floor(random() * f.commentIntervalMinutes * 60e3), t);
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     const fresh = adapter.getUser(user.id);
-    adapter.saveProfile(fresh, {displayName, bio: bioOf(interests)});
+    adapter.saveProfile(fresh, {displayName, bio: personaBio(interests.map(c => CATEGORY_LABEL[c] || c), random)});
     try { adapter.closeRequests(fresh); } catch { /* 隐私表在旧库可能没有 */ }
-    try { await adapter.setAvatar(fresh, await avatarGen(style, seed)); }
-    catch (e) { lastCreateError = '头像生成失败：' + String(e.message || e).slice(0, 120); }   // 头像失败不影响账号，管理端可以「换头像」重试
-    adapter.audit(null, 'ai.personas.create', 'user:' + user.id, {style});
+    // 头像：先试抽到的风格，失败按顺序试设置里的其他风格，成功就把实际生效的风格写回 ai_personas；
+    // 全部失败才记 lastCreateError，账号继续用字母头像（不阻塞建号）。
+    let avatarOk = false, usedStyle = style;
+    for (const st of uniq([style, ...s.avatarStyles])) {
+      try { await adapter.setAvatar(fresh, await avatarGen(st, seed)); if (st !== style) q.setAvatar.run(st, seed, user.id); avatarOk = true; usedStyle = st; break; }
+      catch (e) { lastCreateError = '头像生成失败：' + String(e.message || e).slice(0, 120); }
+    }
+    if (!avatarOk && !lastCreateError) lastCreateError = '头像生成失败';
+    adapter.audit(null, 'ai.personas.create', 'user:' + user.id, {style: usedStyle});
     return user.id;
   }
   /** 补齐 / 减少账号。每次最多新建 CREATE_BATCH 个（数量不设上限，分批创建）。
@@ -296,6 +358,7 @@ export function createAiPersonas(db, deps = {}) {
           const f = freqOf(r, s);
           q.setStatus.run('active', null, r.user_id);
           q.setNext.run(now() + jitter(f.actionIntervalMinutes), now(), r.user_id);
+          q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), r.user_id);
           restored++; need--;
         }
         for (let i = 0; i < need; i++) {
@@ -318,7 +381,8 @@ export function createAiPersonas(db, deps = {}) {
       avatar: {kind: pr.avatar_image ? 'image' : 'letter', image: pr.avatar_image ? avatarPathOf(row.user_id) : letterAvatarData(name), path: avatarPathOf(row.user_id),
         fallback: letterAvatarData(name), color: colorOf(name), letter: letterOf(name), mediaId: pr.avatar_image || null},
       style: row.avatar_style, status: row.status, interests: p.interests || [], tone: p.tone || '',
-      overrides: overridesOf(row), lastActionAt: row.last_action_at, nextAt: row.next_at, nextPostAt: row.next_post_at, createdAt: row.created_at,
+      overrides: overridesOf(row), lastActionAt: row.last_action_at, nextAt: row.next_at, nextPostAt: row.next_post_at,
+      nextCommentAt: row.next_comment_at ?? null, createdAt: row.created_at,
       counts: {posts: c.post || 0, comments: (c.comment || 0) + (c.reply || 0), likes: c.like || 0, favorites: c.favorite || 0, reposts: c.repost || 0, views: c.browse || 0, groupPosts: c.group_post || 0},
     };
   }
@@ -349,12 +413,14 @@ export function createAiPersonas(db, deps = {}) {
       if (row.status === 'retired') {   // 恢复：重新排期，让账号尽快回到待处理队列
         const f = freqOf(row, settings());
         q.setNext.run(now() + jitter(f.actionIntervalMinutes), now(), row.user_id);
+        q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), row.user_id);
       }
     }
     const user = adapter.getUser(row.user_id);
     if (body.displayName != null) {
       const n = String(body.displayName).trim();
       if (![...n].length || [...n].length > 20) throw new ApiError(400, 'BAD_DISPLAY_NAME', '显示名需要 1 到 20 个字');
+      assertDisplayNameAvailable(db, n, row.user_id);
       p.displayName = n;
       adapter.saveProfile(user, {displayName: n});
     }
@@ -362,7 +428,7 @@ export function createAiPersonas(db, deps = {}) {
       const c = uniq((Array.isArray(body.interests) ? body.interests : []).map(String)).filter(x => PERSONA_CATEGORIES.includes(x));
       if (!c.length) throw new ApiError(400, 'BAD_CATEGORY', '至少选一个分类');
       p.interests = c;
-      adapter.saveProfile(adapter.getUser(row.user_id), {bio: bioOf(c)});
+      adapter.saveProfile(adapter.getUser(row.user_id), {bio: personaBio(c.map(x => CATEGORY_LABEL[x] || x), random)});
     }
     if (body.overrides !== undefined) ov = body.overrides ? cleanFreq(body.overrides, {}) : null;
     q.setPersona.run(JSON.stringify(p), ov && Object.keys(ov).length ? JSON.stringify(ov) : null, row.user_id);
@@ -395,6 +461,7 @@ export function createAiPersonas(db, deps = {}) {
     const s = settings(), f = freqOf(row, s);
     q.setStatus.run('active', null, row.user_id);
     q.setNext.run(now() + jitter(f.actionIntervalMinutes), now(), row.user_id);
+    q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), row.user_id);
     adapter.audit(admin && admin.id, 'admin.ai.personas.restore', 'user:' + row.user_id, {});
     return {account: pubAccount(q.persona.get(row.user_id))};
   }
@@ -422,8 +489,9 @@ export function createAiPersonas(db, deps = {}) {
   const did = (userId, kind, target) => !!q.didOnce.get(userId, kind, target);
   const modelOf = s => (s.model ? s.model : undefined);   // 空 = 跟全站设置
 
-  // 手动跑一轮的两种模式（管理端「手动跑一轮」下拉框）：ai = 只做要调 AI 的动作；fast = 不调 AI，只做浏览 / 点赞 / 收藏 / 转帖 / 入组。
-  const MANUAL_KINDS = [...KINDS, 'ai', 'fast'];
+  // 手动跑一轮的两种模式（管理端「手动跑一轮」下拉框）：ai = 只做要调 AI 的动作；fast = 不调 AI，只做浏览 / 点赞 / 收藏 / 转帖 / 入组 / 投票 / 参加活动。
+  // follow 不进手动跑：它是快速通道里的持续动作，按每天上限自动跑，不用手动触发。
+  const MANUAL_KINDS = [...KINDS.filter(k => k !== 'follow'), 'ai', 'fast'];
   const MANUAL_RUN_MAX = 10;   // 手动跑一轮一次最多 10 个账号：60 个一起冲会把 AI 额度瞬间打爆，剩下的下一轮再跑
   // AI 调用失败里哪些值得重试：限速 / 超时 / 网络抖动 / 服务端 5xx；400 这类参数错重试也没用
   const isTransientAiError = e => /rate_limited|429|timeout|network|http_5|ECONN|ETIMEDOUT|AI_ALL_EXHAUSTED|AI_UNAVAILABLE/i.test(String((e && (e.message || e.code)) || e || ''));
@@ -437,12 +505,24 @@ export function createAiPersonas(db, deps = {}) {
     aiRunning++;
     try { return await fn(); } finally { aiRunning--; const w = aiWaiters.shift(); if (w) w(); }
   }
+  // 评论/回复单独的并发闸门（R2-11）：评论走用户单独配的接口（bot_comment），有自己的密钥 / 额度 / 限流，
+  // 不跟发帖共用 aiConcurrency；发帖 / 小组发言仍走主闸门。
+  let commentAiRunning = 0; const commentAiWaiters = [];
+  async function withAiComment(fn, s) {
+    const max = s.limits.commentConcurrency;
+    if (commentAiRunning >= max) await new Promise(r => commentAiWaiters.push(r));
+    commentAiRunning++;
+    try { return await fn(); } finally { commentAiRunning--; const w = commentAiWaiters.shift(); if (w) w(); }
+  }
   async function gen(messages, s, maxTokens, purpose = null) {
     // 按模块选接口：这个用途指定了哪家就用那家的模型（只对智谱有效；备用服务商用它自己的模型），
     // 用途通过 adapter → admin-ai → router 一路传下去，额度用完也只在同用途里切。没指定就跟原来的设置。
+    // 2.1.4（R2-4c）：唯一优先级——模块设置（personas.settings.model）> 用途接口自带的模型 > 全站模型。
     const prov = purpose && deps.providers && typeof deps.providers.resolveProvider === 'function' ? deps.providers.resolveProvider(purpose) : null;
-    const model = prov ? prov.model : modelOf(s);
-    return withAi(async () => {
+    const model = modelOf(s) || (prov ? prov.model : undefined);
+    // 评论/回复（bot_comment）走自己的并发闸门，不跟发帖抢 aiConcurrency
+    const gate = purpose === 'bot_comment' ? withAiComment : withAi;
+    return gate(async () => {
       const r = await adapter.llm(messages, {model, json: true, maxTokens, temperature: temperatureFor(model, 0.8), purpose});
       return {text: scrubAiText(parseAiText(r.content)), model: r.model || model || 'default', tokens: r.tokens, providerId: prov ? prov.id : null};
     }, s);
@@ -535,18 +615,118 @@ export function createAiPersonas(db, deps = {}) {
     } catch (e) { log(row.user_id, 'comment', target, {ok: false, error: e.code || e.message, model: g.model}); return {kind: 'comment', ok: false}; }
   }
 
-  /** 浏览一条帖子，然后按概率点赞 / 收藏 / 转帖 / 评论（后三项各自独立判断）。 */
+  /** 转帖节流（R2-9a）：每账号两次转帖至少隔 repostIntervalMinutes 分钟（默认 60），
+   *  每天最多 maxRepostsPerDay 条（默认 3）；超限跳过，不写转帖。返回原因或 null。 */
+  function repostBlocked(row, s, f) {
+    const cap = s.limits.maxRepostsPerDay;
+    if (Number.isFinite(cap) && cap >= 0) {
+      const n = q.repostsTodayCount.get(row.user_id, dayStart()).n;
+      if (n >= cap) return 'repost_daily_cap';
+    }
+    const gap = (f.repostIntervalMinutes || 0) * 60e3;
+    if (gap > 0) {
+      const last = q.lastRepostAt.get(row.user_id).m;
+      if (last && now() - last < gap) return 'repost_interval';
+    }
+    return null;
+  }
+
+  /** 投票 / 参加活动共用每天上限（fix11）：maxVotesPerDay 个数同时管 vote 和 join_activity，
+   *  0 = 关掉两个动作。不调大模型，全程零 LLM 调用，走快速通道。 */
+  function votesCapped(f, userId) {
+    const cap = f.maxVotesPerDay;
+    if (!Number.isFinite(cap) || cap < 0) return false;
+    if (cap === 0) return true;
+    return q.votesToday.get(userId, dayStart()).n >= cap;
+  }
+
+  /** 给一张帖子上的投票投一票（fix11）：任何人的投票都投，包括 AI 自己发的；followers 权限的
+   *  投票须先关注作者、社区投票须是成员，投不上就跳过、不报错；遵守截止时间；单选只投一项；
+   *  多选投票也只投 1 项（选项随机均匀选）。同一账号同一投票不重复投：
+   *  did('vote') + alreadyVoted + poll_votes 主键三层防重，deps.polls.vote 里的
+   *  canVote / ALREADY_VOTED 是第二道防线。403/409 只记 ok=0，不重试、不烧号。
+   *  投票本身不发通知。返回 null = 没投（没投票 / 预检没过），对象 = 投过或投失败。 */
+  async function doVote(row, user, s, f, post) {
+    const target = 'post:' + post.id;
+    const poll = q.pollByPost.get(post.id);
+    if (!poll) return null;
+    if (poll.closes_at && now() >= poll.closes_at) return null;
+    if (did(row.user_id, 'vote', target)) return null;
+    if (q.alreadyVoted.get(poll.id, row.user_id)) return null;
+    if (votesCapped(f, row.user_id)) return null;
+    const perm = poll.vote_perm || 'anyone';
+    if (perm === 'followers' && Number(poll.author_id) !== Number(row.user_id)
+      && !q.hasFollow.get(row.user_id, poll.author_id)) return null;
+    if (perm === 'community' && Number(poll.author_id) !== Number(row.user_id)
+      && !(poll.community_id && q.isCommunityMember.get(poll.community_id, row.user_id))) return null;
+    const opts = q.pollOpts.all(poll.id);
+    if (!opts.length) return null;
+    const optId = opts[Math.floor(random() * opts.length)].id;
+    if (!deps.polls || typeof deps.polls.vote !== 'function') {
+      log(row.user_id, 'vote', target, {ok: false, error: 'no_polls_dep'});
+      return {kind: 'vote', ok: false};
+    }
+    try {
+      const r = deps.polls.vote(user, poll.id, {optionIds: [optId]});
+      if (r && r.already) { log(row.user_id, 'vote', target, {ok: false, error: 'already_voted'}); return {kind: 'vote', ok: false, reason: 'already'}; }
+      log(row.user_id, 'vote', target, {refId: poll.id});
+      return {kind: 'vote', ok: true, target, refId: poll.id};
+    } catch (e) {
+      log(row.user_id, 'vote', target, {ok: false, error: e.code || e.message});
+      return {kind: 'vote', ok: false};
+    }
+  }
+
+  /** 参加一张帖子上的活动（fix11）：预检（有活动、未结束、未满、未报名、当天未超上限）→
+   *  调 deps.activities.signup(user, act.id, {silent:true})，静默报名不给作者发通知。
+   *  满员预判用 activityCount，未报名用 alreadyJoined + did('join_activity')，
+   *  signup 内部的 FULL / ended 是第二道防线。返回 null = 没报，对象 = 报过或报失败。 */
+  async function doJoinActivity(row, user, s, f, post) {
+    const target = 'post:' + post.id;
+    const act = q.activityByPost.get(post.id);
+    if (!act) return null;
+    if (act.ends_at ? now() >= act.ends_at : now() >= act.starts_at + 6 * 3600e3) return null;
+    if (did(row.user_id, 'join_activity', target)) return null;
+    if (q.alreadyJoined.get(act.id, row.user_id)) return null;
+    if (votesCapped(f, row.user_id)) return null;
+    if (act.cap && q.activityCount.get(act.id).n >= act.cap) return null;
+    if (!deps.activities || typeof deps.activities.signup !== 'function') {
+      log(row.user_id, 'join_activity', target, {ok: false, error: 'no_activities_dep'});
+      return {kind: 'join_activity', ok: false};
+    }
+    try {
+      const r = deps.activities.signup(user, act.id, {silent: true});
+      if (r && r.already) { log(row.user_id, 'join_activity', target, {ok: false, error: 'already_joined'}); return {kind: 'join_activity', ok: false, reason: 'already'}; }
+      log(row.user_id, 'join_activity', target, {refId: act.id});
+      return {kind: 'join_activity', ok: true, target, refId: act.id};
+    } catch (e) {
+      log(row.user_id, 'join_activity', target, {ok: false, error: e.code || e.message});
+      return {kind: 'join_activity', ok: false};
+    }
+  }
+
+  /** 浏览一条帖子，然后按概率点赞 / 收藏 / 转帖 / 评论（后三项各自独立判断）。
+   *  手动强制指定某个动作时（only 是 like / favorite / repost / comment / vote / join_activity 之一），
+   *  这次 view 只是为了找到目标帖子，不是“浏览”这个动作本身：照常记一次阅读（post_views），
+   *  但不写 ai_persona_actions、不进结果列表、不计入今日浏览统计，结果里只能有被指定的动作。
+   *  only='browse' 时浏览就是被指定的动作，only='fast' / null 时浏览是按概率跑的正经动作，都保持原样。 */
   async function doBrowse(row, user, s, f, only) {
     const since = now() - 48 * 3600e3;
     const post = only ? q.actCand.get(since, row.user_id, row.user_id, only) : q.browseCand.get(since, row.user_id, row.user_id);
-    if (!post) return [{kind: 'browse', ok: false, reason: 'no_posts'}];
+    // 手动强制单动作：view 只用来找目标，不算一次浏览动作
+    const targetFinding = !!only && only !== 'fast' && only !== 'browse';
+    if (!post) return targetFinding ? [] : [{kind: 'browse', ok: false, reason: 'no_posts'}];
     const target = 'post:' + post.id, out = [];
-    try {
-      const seen = did(row.user_id, 'browse', target);
-      adapter.view(user, post.id, {countForBoost: s.countAiViewsForBoost});
-      if (!seen) { log(row.user_id, 'browse', target); out.push({kind: 'browse', ok: true, target}); }
+    if (targetFinding) {
+      try { adapter.view(user, post.id, {countForBoost: s.countAiViewsForBoost}); } catch { /* 找目标的阅读失败不阻塞被指定的动作 */ }
+    } else {
+      try {
+        const seen = did(row.user_id, 'browse', target);
+        adapter.view(user, post.id, {countForBoost: s.countAiViewsForBoost});
+        if (!seen) { log(row.user_id, 'browse', target); out.push({kind: 'browse', ok: true, target}); }
+      }
+      catch (e) { log(row.user_id, 'browse', target, {ok: false, error: e.code || e.message}); return [{kind: 'browse', ok: false}]; }
     }
-    catch (e) { log(row.user_id, 'browse', target, {ok: false, error: e.code || e.message}); return [{kind: 'browse', ok: false}]; }
     // only='fast'（快速跑）：只做不调 AI 的动作，评论不做；only 指定某个动作时只做那一个；否则按概率
     const want = k => (only === 'fast' ? (k === 'comment' ? false : random() < f[k + 'Rate'])
       : (only ? only === k : random() < f[k + 'Rate']));
@@ -559,8 +739,20 @@ export function createAiPersonas(db, deps = {}) {
       catch (e) { log(row.user_id, 'favorite', target, {ok: false, error: e.code || e.message}); }
     }
     if (want('repost') && !did(row.user_id, 'repost', target) && !post.repost_of) {
-      try { const r = adapter.repost(user, post.id); log(row.user_id, 'repost', target, {refId: r.id}); out.push({kind: 'repost', ok: true, target, refId: r.id}); }
-      catch (e) { log(row.user_id, 'repost', target, {ok: false, error: e.code || e.message}); }
+      const blocked = repostBlocked(row, s, f);
+      if (blocked) log(row.user_id, 'repost', target, {ok: false, error: blocked});
+      else {
+        try { const r = adapter.repost(user, post.id); log(row.user_id, 'repost', target, {refId: r.id}); out.push({kind: 'repost', ok: true, target, refId: r.id}); }
+        catch (e) { log(row.user_id, 'repost', target, {ok: false, error: e.code || e.message}); }
+      }
+    }
+    // 投票 / 参加活动（fix11）：不调 AI，走快速通道。want('vote') 一个门管两个动作——
+    // 帖子带投票就投一票，带活动就报个名；两个动作共用 voteRate 概率和 maxVotesPerDay 上限。
+    // only='vote' 时只跑投票（want('vote') 为真），only='join_activity' 时同样触发；
+    // only='fast' 和 AI 通道里按 voteRate 概率跑。
+    if (want('vote') || want('join_activity')) {
+      const v = await doVote(row, user, s, f, post); if (v) out.push(v);
+      const j = await doJoinActivity(row, user, s, f, post); if (j) out.push(j);
     }
     if (want('comment')) { const r = await doComment(row, user, s, post); if (r) out.push(r); }
     return out;
@@ -599,17 +791,12 @@ export function createAiPersonas(db, deps = {}) {
     const res = [];
     const kind = forced || null;
     if (kind === 'ai') {
-      // AI 单独跑：只做要调 AI 的动作（发帖 / 回复真人评论 / 小组发言 / 评论），不做点赞收藏这些
+      // AI 单独跑：只做要调 AI 的动作（发帖 / 小组发言），不做点赞收藏这些；
+      // 评论 / 回复不在这里做，改由评论轮（tickComments）按自己的间隔跑，免得跟发帖抢同一个动作间隔。
       if (now() >= row.next_post_at) res.push(await doPost(row, user, s));
       else {
-        const pending = q.pendingReplies.all(row.user_id, row.replied_until || 0, row.user_id);
-        if (pending.length) {
-          q.setReplied.run(pending[pending.length - 1].created_at, row.user_id);
-          const target = pending.find(() => random() < f.replyToUsersRate);
-          if (target) res.push(await doReply(row, user, s, target));
-        }
         if (!res.length && random() < f.groupPostPerDay / perDay) res.push(await doGroupPost(row, user, s));
-        if (!res.length) res.push(...await doBrowse(row, user, s, f, 'comment'));
+        if (!res.length) res.push(...await doBrowse(row, user, s, f, 'browse'));
       }
     } else if (kind === 'fast') {
       // 快速跑：不调 AI，只做浏览 / 点赞 / 收藏 / 转帖 / 入组
@@ -630,7 +817,7 @@ export function createAiPersonas(db, deps = {}) {
       }
     } else if (kind === 'join_group') res.push(doJoin(row, user));
     else if (kind === 'group_post') res.push(await doGroupPost(row, user, s));
-    else res.push(...await doBrowse(row, user, s, f, ['like', 'favorite', 'repost', 'comment'].includes(kind) ? kind : null));
+    else res.push(...await doBrowse(row, user, s, f, ['like', 'favorite', 'repost', 'vote', 'join_activity', 'comment'].includes(kind) ? kind : null));
     q.setNext.run(now() + jitter(f.actionIntervalMinutes), now(), row.user_id);
     return res.map(r => ({userId: row.user_id, ...r}));
   }
@@ -644,6 +831,7 @@ export function createAiPersonas(db, deps = {}) {
   let lastFeedAt = 0, lastTickAt = null, lastError = null, ticking = false;
   /** AI 通道一轮。opts.force：管理端手动跑（开关关着也跑一轮，但不建号）；opts.kind / opts.userId：只做指定动作 / 指定账号。
    *  定时跑（非手动）只走 AI 通道：actOnce(kind='ai') 只做要调 AI 的动作，按发帖间隔 / 动作间隔排期；
+   *  评论 / 回复另有自己的轮（tickComments），按评论间隔跑；
    *  不调 AI 的动作由快速通道（tickFast，自己的定时器）持续跑，不在这里做。 */
   async function tick(opts = {}) {
     const s = settings();
@@ -680,25 +868,104 @@ export function createAiPersonas(db, deps = {}) {
       // 手动快速跑不调 AI、可以多线程并行；AI 通道按 aiConcurrency（LLM 闸门也在）
       const workers = effKind === 'fast' ? Math.min(FAST_WORKERS, Math.max(1, rows.length)) : Math.min(s.limits.aiConcurrency, Math.max(1, rows.length));
       await Promise.all(Array.from({length: workers}, worker));
-      return {accounts, actions, ran: rows.length, totalDue};
+      // 评论 / 回复单独排期（R2-11）：定时跑才跑；手动跑一轮走原来的 kind，不在这里重复做。
+      // 发帖慢、评论快：评论轮不碰 next_at / next_post_at，所以不会推迟发帖排期。
+      let commentRan = 0;
+      if (!opts.force) {
+        const cr = await tickComments(s);
+        commentRan = cr.ran;
+        actions.push(...cr.actions);
+      }
+      return {accounts, actions, ran: rows.length, totalDue, commentRan};
     } finally { ticking = false; }
+  }
+
+  /** 关注（fix5）：不调 AI，走快速通道。目标策略：followOfficialFirst=true 时先找官方账号
+   *  （badge='official' 的真人账号），没有可关注的官方账号再找其他 AI 账号。
+   *  上限：每账号每天最多 maxFollowsPerDay 次（默认 5，0 = 关掉 AI 关注），每轮最多 1 次；
+   *  已关注的不重复关注（候选 SQL 已排除 + 写前再查一次）。 */
+  async function doFollow(row, user, s) {
+    const cap = s.limits.maxFollowsPerDay;
+    if (!Number.isFinite(cap) || cap <= 0) return {kind: 'follow', ok: false, reason: 'disabled'};
+    if (q.followsTodayCount.get(row.user_id, dayStart()).n >= cap) return {kind: 'follow', ok: false, reason: 'daily_cap'};
+    const target = (s.defaults.followOfficialFirst !== false ? q.officialCand.get(row.user_id, row.user_id) : null)
+      || q.aiCand.get(row.user_id, row.user_id);
+    if (!target) return {kind: 'follow', ok: false, reason: 'no_targets'};
+    const tid = Number(target.id);
+    if (q.hasFollow.get(row.user_id, tid)) return {kind: 'follow', ok: false, reason: 'already'};
+    try {
+      db.prepare('INSERT OR IGNORE INTO follows(follower_id,followee_id,created_at) VALUES(?,?,?)').run(row.user_id, tid, now());
+      log(row.user_id, 'follow', 'user:' + tid);
+      return {kind: 'follow', ok: true, target: 'user:' + tid};
+    } catch (e) { log(row.user_id, 'follow', 'user:' + tid, {ok: false, error: e.code || e.message}); return {kind: 'follow', ok: false}; }
+  }
+
+  /** 一个账号做一次评论 / 回复（评论轮用）：先回真人留在我帖子下的评论（最老的先回），
+   *  没有就去评论一篇新帖。成功失败都把 next_comment_at 往后推一个评论间隔，不反复冲同一个目标。 */
+  async function commentOnce(row, s, f) {
+    const user = adapter.getUser(row.user_id);
+    if (!user) { q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), row.user_id); return []; }
+    const pending = q.pendingReplies.all(row.user_id, row.replied_until || 0, row.user_id);
+    let res = null;
+    if (pending.length) {
+      const target = pending[0];
+      res = await doReply(row, user, s, target);
+      if (res && res.ok) q.setReplied.run(target.created_at, row.user_id);
+      // 没回上（AI 失败等）不推进 replied_until，下次还从这条开始
+    } else {
+      const post = q.actCand.get(now() - 48 * 3600e3, row.user_id, row.user_id, 'comment');
+      if (post) res = await doComment(row, user, s, post);
+    }
+    q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), row.user_id);
+    return res ? [{userId: row.user_id, ...res}] : [];
+  }
+
+  /** 评论 / 回复单独一轮（R2-11）：评论和回复要调 AI，不能进快速通道（快速通道永不调 AI），
+   *  但也不该跟发帖共用 60 分钟动作间隔。评论 / 回复有自己的时钟 next_comment_at 和自己的
+   *  间隔 commentIntervalMinutes（默认 5 分钟）、并发 commentConcurrency、每轮上限 maxCommentsPerTick，
+   *  走用户给评论 / 回复单独配的接口（bot_comment），发帖仍按发帖间隔严格限速。
+   *  定时跑才跑；手动跑一轮走原来的 kind（comment / reply / ai），不在这里重复做。 */
+  async function tickComments(s) {
+    const rows = q.dueComments.all(now(), s.limits.maxCommentsPerTick);
+    if (!rows.length) return {ran: 0, actions: []};
+    const actions = [];
+    const quiet = inQuiet(s);
+    let i = 0;
+    const worker = async () => {
+      while (i < rows.length) {
+        const row = rows[i++];
+        if (!settings().enabled) return;   // 紧急停止：下一个动作前停下
+        const f = freqOf(row, s);
+        if (quiet && random() > s.activeHours.quietFactor) { q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), row.user_id); continue; }
+        try { actions.push(...await commentOnce(row, s, f)); }
+        catch (e) { lastError = String(e.message || e).slice(0, 200); q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), row.user_id); }
+      }
+    };
+    await Promise.all(Array.from({length: Math.min(s.limits.commentConcurrency, Math.max(1, rows.length))}, worker));
+    return {ran: rows.length, actions};
   }
 
   // ---------- 快速通道 ----------
   const FAST_WORKERS = 10;   // 快速通道不调 AI，并行度可以高；AI 通道仍按 aiConcurrency 走 LLM 闸门
   let lastFastAt = null, fastTicking = false, fastIdx = 0;
-  /** 快速通道的一步：只做不调 AI 的动作（浏览 / 点赞 / 收藏 / 转帖 / 入组）。
+  /** 快速通道的一步：只做不调 AI 的动作（浏览 / 点赞 / 收藏 / 转帖 / 入组 / 关注 / 投票 / 参加活动）。
    *  绝不碰 next_at / next_post_at，所以不会推迟 AI 通道的排期；也不走安静时段，设计上就是持续跑。 */
   async function actFast(row, s) {
     const user = adapter.getUser(row.user_id);
     if (!user) return [];
     const f = freqOf(row, s);
     const perDay = Math.max(1, 1440 / f.actionIntervalMinutes);
+    // 关注：每轮先以 25% 概率试一次（每天有上限，到上限自动停）；关注成了这轮就只做关注，
+    // 没成（关掉了 / 到上限 / 没目标）继续做浏览等动作，不空手而归。
+    if (random() < 0.25) {
+      const fr = await doFollow(row, user, s);
+      if (fr.ok) return [{userId: row.user_id, ...fr}];
+    }
     if (random() < f.groupJoinPerDay / perDay) return [{userId: row.user_id, ...doJoin(row, user)}];
     return (await doBrowse(row, user, s, f, 'fast')).map(r => ({userId: row.user_id, ...r}));
   }
   /** 快速通道一轮：按 user_id 轮换取 fastBatch 个活跃账号（账号总数按管理端「账号数量」目标数来，
-   *  不写死、不假设总数），FAST_WORKERS 个 worker 并行，只做不调 AI 的动作。
+   *  不写死、不假设总数），FAST_WORKERS 个 worker 并行，只做不调 AI 的动作（浏览 / 点赞 / 收藏 / 转帖 / 入组 / 关注 / 投票 / 参加活动）。
    *  和 AI 通道各自独立的定时器、各自的 ticking 标志：AI 在调 LLM 或失败重试时，快速通道不等它，照常跑。 */
   async function tickFast(opts = {}) {
     const s = settings();
@@ -742,15 +1009,17 @@ export function createAiPersonas(db, deps = {}) {
     return {...out, aiCalls, aiTokens, aiFailures};
   }
   function status() {
-    const s = settings(), c = counts();
+    const s = settings(), c = counts(), t = today();
     return {envEnabled: env.AI_PERSONAS === '1', running: !!timer, lastTickAt, model: s.model || null, modelSource: s.model ? 'personas' : 'admin',
       accounts: {...c, creating: s.enabled ? Math.max(0, s.targetCount - c.active - c.paused) : 0}, aiReady: !!(deps.llm || (deps.adminAi && deps.adminAi.llm)),
       lastError: lastError || lastCreateError, adapter: {usingDift: adapter.usingDift},
       // 两条通道（管理端「两条通道」卡片用；旧管理端没有这个字段时显示兼容提示）
       pipelines: {
         ai: {running: !!timer, intervalMs: aiIntervalMs, concurrency: s.limits.aiConcurrency,
-          postIntervalMinutes: s.defaults.postIntervalMinutes, actionIntervalMinutes: s.defaults.actionIntervalMinutes, lastTickAt},
-        fast: {running: !!fastTimer, intervalSeconds: s.fastIntervalSeconds, batch: s.fastBatch, workers: FAST_WORKERS, lastFastAt, continuous: true},
+          postIntervalMinutes: s.defaults.postIntervalMinutes, actionIntervalMinutes: s.defaults.actionIntervalMinutes, lastTickAt,
+          commentIntervalMinutes: s.defaults.commentIntervalMinutes, commentConcurrency: s.limits.commentConcurrency,
+          maxCommentsPerTick: s.limits.maxCommentsPerTick, commentsToday: (t.comment || 0) + (t.reply || 0)},
+        fast: {running: !!fastTimer, intervalSeconds: s.fastIntervalSeconds, batch: s.fastBatch, workers: FAST_WORKERS, lastFastAt, continuous: true, repostsToday: t.repost},
       }};
   }
   function overview() { return {settings: settings(), status: status(), today: today(), sources: feeds.stats()}; }
@@ -826,6 +1095,15 @@ export function createAiPersonas(db, deps = {}) {
   }
 
   let timer = null, fastTimer = null, aiIntervalMs = 30e3;
+  /** 快速通道定时器：按当前设置的 fastIntervalSeconds 建；改设置后调它重建就立即生效，不用重启 nova。 */
+  function scheduleFastTimer() {
+    if (fastTimer) { clearInterval(fastTimer); fastTimer = null; }
+    if (env.AI_PERSONAS !== '1') return false;
+    const fastMs = Math.max(1000, (settings().fastIntervalSeconds || 5) * 1000);
+    fastTimer = setInterval(() => { tickFast().catch(e => { lastError = String(e.message || e).slice(0, 200); }); }, fastMs);
+    if (fastTimer.unref) fastTimer.unref();
+    return true;
+  }
   /** 两条通道各一个定时器：AI 通道每 intervalMs（默认 30 秒）一轮按频率跑；
    *  快速通道每 fastIntervalSeconds 秒一轮持续跑。环境变量 AI_PERSONAS=1 才启动
    *  （和 ADMIN_AI_AUTO_ADS 一样的保险）；还要管理端开关打开才会真的动。 */
@@ -834,13 +1112,11 @@ export function createAiPersonas(db, deps = {}) {
     aiIntervalMs = intervalMs;
     timer = setInterval(() => { tick().catch(e => { lastError = String(e.message || e).slice(0, 200); }); }, intervalMs);
     if (timer.unref) timer.unref();
-    const fastMs = Math.max(1000, (settings().fastIntervalSeconds || 5) * 1000);
-    fastTimer = setInterval(() => { tickFast().catch(e => { lastError = String(e.message || e).slice(0, 200); }); }, fastMs);
-    if (fastTimer.unref) fastTimer.unref();
+    scheduleFastTimer();
     return true;
   }
   function stop() { if (timer) clearInterval(timer); timer = null; if (fastTimer) clearInterval(fastTimer); fastTimer = null; }
 
-  return {settings, saveSettings, ensureCount, listAccounts, updateAccount, retireAccount, restoreAccount, stopAll, tick, tickFast, actOnce, actFast, overview, status, today,
+  return {settings, saveSettings, ensureCount, listAccounts, updateAccount, retireAccount, restoreAccount, stopAll, tick, tickFast, actOnce, actFast, doFollow, overview, status, today,
     actionLog, avatarFile, serveAvatar, routes, start, stop, feeds, adapter, isPersona: id => !!q.persona.get(Number(id))};
 }

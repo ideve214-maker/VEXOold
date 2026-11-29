@@ -3,6 +3,7 @@
 // 注意：每次搜索都会调用一次智谱接口（会产生费用），所以有每天的本地上限 ADMIN_AI_SEARCH_RPD（默认 30 次）。
 import {ApiError} from './errors.mjs';
 import {billingReason, BillingError} from './ai-failover.mjs';
+import {temperatureFor} from './ai-model.mjs';
 
 const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
 const dayOf = t => new Date(t + 8 * 3600e3).toISOString().slice(0, 10);
@@ -75,7 +76,7 @@ export function createWebSearch({env = process.env, fetchImpl, now = Date.now, b
     try {
       res = await doFetch(p.base + '/chat/completions', {method: 'POST', signal: AbortSignal.timeout(30000),
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + p.key},
-        body: JSON.stringify({model: p.model, temperature: 0.1, max_tokens: 300,
+        body: JSON.stringify({model: p.model, temperature: temperatureFor(p.model, 0.1), max_tokens: 300,
           messages: [{role: 'user', content: '联网搜索：' + q}],
           tools: [{type: 'web_search', web_search: {enable: true, search_engine: engine(), search_result: true, search_query: q}}]})});
     } catch { throw new ApiError(503, 'SEARCH_UNAVAILABLE', '联网搜索暂时连不上，请稍后再试'); }

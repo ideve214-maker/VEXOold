@@ -11,7 +11,9 @@
 //    再加管理员调整量 adj_*；不另外建表、不调 AI）；
 // - category：帖子自带的主题分类（tech/game/crypto/finance/news/life/other）；
 // - source：'manual'（管理员手动挑）/ 'auto'（AI 自动补齐，迁移 069 的 hot_posts.source 列）。
-// - autoFill：只填满空位，按分数从高到低补；手动挑的原地不动、不删除、不重排。
+// - autoFill（2.1.4 R2-3 刷新模式）：按 7 天窗口重算分数取前 20 名，替换整个列表；
+//   手动挑的只有仍在前 20 才保留；满员不再静默返回。list / forUser 一律按衰减后分数降序，
+//   超过 7 天的帖子自动下榜（不展示）；HOT_FULL 409 只保留给手动添加路径。
 import {ApiError} from './errors.mjs';
 
 export const HOT_MAX = 20;
@@ -21,7 +23,8 @@ export const HOT_SCORE_WEIGHTS = Object.freeze({reposts: 3, likes: 1, favorites:
 export const HOT_SCORE_HALF_LIFE_MS = 48 * 3600_000;
 /** 自动补齐只看最近 7 天的帖子。 */
 export const HOT_AUTOFILL_WINDOW_MS = 7 * 24 * 3600_000;
-/** 自动补齐一次最多扫多少条候选（按时间倒序取，避免全表扫）。 */
+/** 2.1.4（R2-3c）：topScored 按 7 天窗口全量取候选再算分，不再只扫最近 200 条。
+ *  HOT_AUTOFILL_SCAN 保留导出（兼容旧调用），不再用作扫描上限。 */
 export const HOT_AUTOFILL_SCAN = 200;
 
 /** 热度分（纯函数，可单测）：raw 按权重求和，再按帖龄衰减，保留 1 位小数。 */
@@ -47,10 +50,12 @@ export function createFeatured(db, {now, posts, pubPost, audit} = {}) {
     maxPos: db.prepare('SELECT COALESCE(MAX(position), 0) m FROM hot_posts'),
     ins: db.prepare('INSERT INTO hot_posts(post_id, position, added_at, added_by_admin_id) VALUES(?,?,?,?)'),
     insAuto: hasSource ? db.prepare("INSERT INTO hot_posts(post_id, position, added_at, added_by_admin_id, source) VALUES(?,?,?,?, 'auto')") : null,
+    insManual: hasSource ? db.prepare("INSERT INTO hot_posts(post_id, position, added_at, added_by_admin_id, source) VALUES(?,?,?,?, 'manual')") : null,
     del: db.prepare('DELETE FROM hot_posts WHERE post_id=?'),
+    delAll: db.prepare('DELETE FROM hot_posts'),
     pos: db.prepare('UPDATE hot_posts SET position=? WHERE post_id=?'),
     post: db.prepare('SELECT * FROM posts WHERE id=?'),
-    recent: db.prepare('SELECT * FROM posts WHERE deleted_at IS NULL AND created_at>=? ORDER BY created_at DESC, id DESC LIMIT ?'),
+    recent: db.prepare('SELECT * FROM posts WHERE deleted_at IS NULL AND created_at>=? ORDER BY created_at DESC, id DESC'),
   };
   // 互动计数：表缺失（旧库）时返回 0，不让热门列表整个打不开。
   const cnt = {};
@@ -80,18 +85,20 @@ export function createFeatured(db, {now, posts, pubPost, audit} = {}) {
 
   // ---------- 用户端 ----------
   // 结构与 GET /api/posts 相同；已删除/被隐藏/看不到的跳过；不翻页。
+  // 2.1.4（R2-3b）：按衰减后分数降序，超过 7 天的帖子自动下榜，不再按管理员手动顺序。
   function forUser(user, query = {}) {
     const limit = Math.min(Math.max(Number(query.limit) || HOT_MAX, 1), HOT_MAX);
-    const out = [];
+    const scored = [];
     for (const h of q.all.all()) {
-      if (out.length >= limit) break;
       const row = posts.byId.get(h.post_id);
       if (!row || row.deleted_at || row.admin_hidden || !posts.canSee(row, user)) continue;
+      if (nowFn() - row.created_at > HOT_AUTOFILL_WINDOW_MS) continue;
       const p = posts.pub(row, user);
       if (!p) continue;
-      p.hotPosition = out.length + 1;
-      out.push(p);
+      scored.push({p, score: hotScore(countsOf(row), nowFn() - row.created_at), createdAt: row.created_at});
     }
+    scored.sort((a, b) => b.score - a.score || b.createdAt - a.createdAt);
+    const out = scored.slice(0, limit).map((x, i) => { x.p.hotPosition = i + 1; return x.p; });
     return {posts: out, nextCursor: null, picked: q.count.get().n};
   }
 
@@ -114,19 +121,24 @@ export function createFeatured(db, {now, posts, pubPost, audit} = {}) {
       post: r ? pubPost(r) : null,
     };
   }
-  function list() { return {items: q.all.all().map(item), max: HOT_MAX}; }
+  // 2.1.4（R2-3b）：管理端列表同样按衰减后分数降序，超过 7 天的帖子自动下榜（不展示）；
+  // 分数相同时按管理员手动顺序（position）排，再按新优先。HOT_FULL 只在手动添加时按有效条数判断。
+  function list() {
+    const items = q.all.all().map(item).filter(x => x.post && (nowFn() - x.post.createdAt) <= HOT_AUTOFILL_WINDOW_MS);
+    items.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.position - b.position || b.addedAt - a.addedAt);
+    return {items, max: HOT_MAX};
+  }
 
-  /** 未进热门的公开帖子，按热度分从高到低排（分数相同按新优先）。 */
+  /** 7 天窗口内的公开帖子，按热度分从高到低排（分数相同按新优先）。
+   *  2.1.4（R2-3c）：窗口内全量取候选再算分，不再只扫最近 200 条；已在榜的帖子也参与重算（刷新模式要它们）。 */
   function topScored({limit = HOT_MAX, windowMs = HOT_AUTOFILL_WINDOW_MS} = {}) {
     const lim = Math.min(Math.max(Number(limit) || 1, 1), HOT_MAX);
     const win = Number(windowMs) > 0 ? Number(windowMs) : HOT_AUTOFILL_WINDOW_MS;
     const since = nowFn() - win;
-    const hotIds = new Set(q.all.all().map(h => h.post_id));
     let rows = [];
-    try { rows = q.recent.all(since, HOT_AUTOFILL_SCAN); } catch { rows = []; }
+    try { rows = q.recent.all(since); } catch { rows = []; }
     const out = [];
     for (const r of rows) {
-      if (hotIds.has(r.id)) continue;
       if (r.admin_hidden || (r.audience || 'public') !== 'public') continue;
       // 纯转帖（没写一句话）本身没有内容，不占热门位；带评语的引用转帖正常参选。
       if (r.repost_of && !(r.text || '').trim()) continue;
@@ -145,7 +157,8 @@ export function createFeatured(db, {now, posts, pubPost, audit} = {}) {
     if (q.one.get(id)) return {...list(), already: true};
     if (r.deleted_at || r.admin_hidden) throw new ApiError(409, 'POST_REMOVED', '这条动态已被删除，不能设为热门');
     if ((r.audience || 'public') !== 'public') throw new ApiError(409, 'POST_NOT_PUBLIC', '只有公开的动态才能设为热门');
-    if (q.count.get().n >= HOT_MAX) throw new ApiError(409, 'HOT_FULL', '热门最多 ' + HOT_MAX + ' 条，请先移出一些', {max: HOT_MAX});
+    // 2.1.4（R2-3b）：满员按有效条数（7 天内）算，超期自动下榜的不占位；HOT_FULL 409 只保留给手动添加。
+    if (list().items.length >= HOT_MAX) throw new ApiError(409, 'HOT_FULL', '热门最多 ' + HOT_MAX + ' 条，请先移出一些', {max: HOT_MAX});
     q.ins.run(id, q.maxPos.get().m + 1, nowFn(), admin.id);
     const pos = Number(body.position);
     const ids = q.all.all().map(h => h.post_id).filter(x => x !== id);
@@ -174,25 +187,30 @@ export function createFeatured(db, {now, posts, pubPost, audit} = {}) {
     if (audit) audit(admin.id, 'admin.hot.reorder', 'hot_posts', ip, {adminUsername: admin.username, postIds: want});
     return list();
   });
-  // AI 自动补齐：只填满空位。手动挑的原地不动、不删除、不重排；新补的排在最后。
-  // 分数全是 0 时也补（按新优先），否则新站一条都补不出来；分数只决定顺序，不决定资格。
+  // AI 自动补齐（2.1.4 R2-3a 刷新模式）：按 7 天窗口重算分数取前 20 名，替换整个列表。
+  // 手动挑的只有仍在前 20 才保留（保留原 source 与 added_at）；被换掉的进 replaced[]。
+  // 满员不再静默返回：满员也刷新。分数全是 0 时也补（按新优先），否则新站一条都补不出来。
   const autoFill = tx((admin, body = {}, ip = null) => {
-    const free = HOT_MAX - q.count.get().n;
-    if (free <= 0) return {...list(), added: [], addedCount: 0};
-    const cands = topScored({limit: free});
-    const added = [];
-    let pos = q.maxPos.get().m;
-    for (const c of cands) {
-      const r = q.post.get(c.postId);
-      if (!r || r.deleted_at || r.admin_hidden || (r.audience || 'public') !== 'public') continue;
-      if (q.one.get(c.postId)) continue;
-      if (q.insAuto) q.insAuto.run(c.postId, pos + 1, nowFn(), admin.id);
-      else q.ins.run(c.postId, pos + 1, nowFn(), admin.id);
+    const cur = q.all.all();
+    const top = topScored({limit: HOT_MAX});
+    const topIds = new Set(top.map(c => c.postId));
+    const added = top.map(c => c.postId).filter(id => !cur.some(h => h.post_id === id));
+    const replaced = cur.map(h => h.post_id).filter(id => !topIds.has(id));
+    const kept = new Map(cur.map(h => [h.post_id, h]));
+    q.delAll.run();
+    let pos = 0;
+    for (const c of top) {
+      const old = kept.get(c.postId);
       pos += 1;
-      added.push(c.postId);
+      if (old && (old.source === 'manual' || !hasSource)) {
+        // 手动挑的留下来：保留手动来源与原加入时间，只重排位置。
+        if (q.insManual) q.insManual.run(c.postId, pos, old.added_at, old.added_by_admin_id);
+        else q.ins.run(c.postId, pos, old.added_at, old.added_by_admin_id);
+      } else if (q.insAuto) q.insAuto.run(c.postId, pos, nowFn(), admin.id);
+      else q.ins.run(c.postId, pos, nowFn(), admin.id);
     }
-    if (audit) audit(admin.id, 'admin.hot.autofill', 'hot_posts', ip, {adminUsername: admin.username, added});
-    return {...list(), added, addedCount: added.length};
+    if (audit) audit(admin.id, 'admin.hot.autofill', 'hot_posts', ip, {adminUsername: admin.username, added, replaced});
+    return {...list(), added, addedCount: added.length, replaced, replacedCount: replaced.length};
   });
   // 管理端搜索结果标注“已在热门”用
   function marks() { const m = new Map(); for (const h of q.all.all()) m.set(h.post_id, h.position); return m; }

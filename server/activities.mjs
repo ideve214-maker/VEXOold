@@ -94,7 +94,7 @@ export function createActivities(db, {now, notifications, authorOf}) {
     return row;
   }
   function get(user, id) { return {activity: pub(need(id), user)}; }
-  function signup(user, id) {
+  function signup(user, id, opts = {}) {
     const row = need(id);
     if (state(row) === 'ended') throw new ApiError(403, 'ENDED', '活动已结束');
     const r = tx(() => {
@@ -104,7 +104,8 @@ export function createActivities(db, {now, notifications, authorOf}) {
       if (m) reS.run(now(), id, Number(user.id)); else insS.run(id, Number(user.id), now());
       return {already: false};
     });
-    if (!r.already && notifications && Number(row.author_id) !== Number(user.id)) {
+    // fix11：AI 静默报名（opts.silent）不给作者发通知；真人报名照常通知。
+    if (!r.already && !(opts && opts.silent) && notifications && Number(row.author_id) !== Number(user.id)) {
       const who = authorOf ? authorOf(user.id) : null;
       try {
         notifications.push(row.author_id, {kind: 'activity_signup', title: '活动有新报名', body: ((who && who.displayName) || '有人') + ' 报名了「' + row.title + '」',

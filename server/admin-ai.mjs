@@ -16,7 +16,7 @@ import {createAds} from './admin-ads.mjs';
 import {createWebSearch} from './ai-web-search.mjs';
 import {createAutoAds} from './ai-auto-ads.mjs';
 import {createAiProviders} from './ai-providers.mjs';
-import {DEFAULT_AI_MODEL, zhipuThinkingExtras, minTokensFor} from './ai-model.mjs';
+import {DEFAULT_AI_MODEL, zhipuThinkingExtras, minTokensFor, temperatureFor} from './ai-model.mjs';
 import {billingReason, BillingError} from './ai-failover.mjs';
 
 export const PENDING_TTL_MS = 5 * 60e3;
@@ -247,7 +247,7 @@ export function createAdminAi(db, {now = Date.now, env = process.env, fetchImpl,
     try {
       res = await doFetch(p.base + '/chat/completions', {method: 'POST', signal: AbortSignal.timeout(/^glm-5/i.test(model) ? 60000 : 25000),
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + p.key},
-        body: JSON.stringify({model, temperature, max_tokens: minTokensFor(model, maxTokens), messages, ...zhipuThinkingExtras(model, p.base),
+        body: JSON.stringify({model, temperature: temperatureFor(model, temperature), max_tokens: minTokensFor(model, maxTokens), messages, ...zhipuThinkingExtras(model, p.base),
           ...(tools ? {tools, tool_choice: 'auto'} : {}), ...(json ? {response_format: {type: 'json_object'}} : {})})});
     } catch { throw new ApiError(503, 'AI_UNAVAILABLE', 'AI 暂时连不上，请稍后再试'); }
     if (!res.ok) {

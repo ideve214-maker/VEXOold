@@ -36,6 +36,7 @@ import {createNotifications} from './notifications.mjs';
 import {createSearch} from './search.mjs';
 import {createAdmins} from './admin.mjs';
 import {createReports} from './reports.mjs';
+import {createMuseReports} from './muse-reports.mjs';
 import {createE2ee, safetyNumber} from './e2ee.mjs';
 import {createPay} from './pay.mjs';
 import {createAdminOps} from './admin-ops.mjs';
@@ -219,6 +220,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   const admins = createAdmins(db, {now});
   const adminSeed = admins.seedFromEnv({username: adminUsername, password: adminPassword});
   const reports = createReports(db, {now, notifications, profile, moderation: () => adminOps});
+  const museReports = createMuseReports(db, {now});
 
   // vip 是否有效由服务端按到期时间算出，不信任任何客户端字段。
   const pubUser = u => { const v = vip.status(u); return {id: u.id, username: u.username, email: u.email, role: u.role, vip: v.active, vipUntil: v.active ? v.until : null, badge: u.badge || null, ai: isInternalAccount(u, db), mustChangePw: !!u.must_change_pw, createdAt: u.created_at, legalVersion: u.legal_version || null, legalAgreedAt: u.legal_agreed_at || null, skin: u.ui_skin || null, profile: profile.publicOf(u)}; };
@@ -266,7 +268,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   const activities = createActivities(db, {now, notifications: notifyProxy, authorOf: id => chats.authorOf(id)});
   posts.attach({activityOf: (id, me) => activities.ofPost(id, me)});
   const exchange = createExchange(db, {now, authorOf: id => chats.authorOf(id), friends, chats});
-  const aiAssist = createAiAssist(db, {now, env: aiEnv || process.env, fetchImpl: aiFetch, exchange, friends, aiModel});
+  const aiAssist = createAiAssist(db, {now, env: aiEnv || process.env, fetchImpl: aiFetch, exchange, friends, aiModel, providers: aiProviders});
   const projects = createProjects(db, {now, authorOf: id => chats.authorOf(id), chats, notifications: notifyProxy});
   chats.setRoleHook((cvId, uid, role) => projects.syncFromChat(cvId, uid, role));
   media.attachLook(id => communities.look.isLookMedia(id) || activities.isCoverMedia(id));
@@ -1212,6 +1214,33 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       audit(admin.id, 'admin.report.decision', 'report:' + r.report.id, ip(req), {action: (b && b.action), penalty: r.enforced && r.enforced.penalty, contentHidden: !!(r.enforced && r.enforced.contentHidden), userBanned: !!(r.enforced && r.enforced.userBanned), adminUsername: admin.username});
       return r;
     },
+    // 向慕斯报问题（管理端报问题入口，异步对话）。只记录，不自动修、不自动部署。
+    'POST /api/admin/muse-reports'(req, b) {
+      const {admin} = adminAuth(req);
+      const r = museReports.submit(admin, b || {});
+      audit(admin.id, 'admin.muse_report.submit', 'muse-report:' + r.report.id, ip(req), {title: r.report.title, module: r.report.module, adminUsername: admin.username});
+      return r;
+    },
+    'GET /api/admin/muse-reports'(req) {
+      const {admin} = adminAuth(req);
+      return museReports.list(req.query || {});
+    },
+    'GET /api/admin/muse-reports/:id'(req) {
+      const {admin} = adminAuth(req);
+      return museReports.get(req.params.id);
+    },
+    'POST /api/admin/muse-reports/:id/replies'(req, b) {
+      const {admin} = adminAuth(req);
+      const r = museReports.reply(admin, req.params.id, b || {});
+      audit(admin.id, 'admin.muse_report.reply', 'muse-report:' + r.report.id, ip(req), {adminUsername: admin.username});
+      return r;
+    },
+    'POST /api/admin/muse-reports/:id/status'(req, b) {
+      const {admin} = adminAuth(req);
+      const r = museReports.setStatus(admin, req.params.id, b || {});
+      audit(admin.id, 'admin.muse_report.status', 'muse-report:' + r.report.id, ip(req), {status: r.report.status, adminUsername: admin.username});
+      return r;
+    },
     'GET /api/admin/audit'(req) {
       const {admin} = adminAuth(req);
       const limit = Math.min(Math.max(Number((req.query || {}).limit) || 50, 1), 100);
@@ -2001,7 +2030,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   Object.assign(routes, aiQuotaRoutes({adminAuth, ip, audit, providers: aiProviders, quota: aiQuota, router: aiRouter, meteredFetch: adminAiFetch, now}));
   const aiPersonas = createAiPersonas(db, {
     now, env: aiEnv || process.env,
-    posts, comments, saved, postStats, communities, notifications, profile, media,
+    posts, comments, saved, postStats, communities, polls, activities, notifications, profile, media,
     blockwords, hashtags, adminAi, userActions, providers: aiProviders,
     llm: (messages, opts) => adminAi.llm(messages, opts),
     audit,
@@ -2277,7 +2306,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       }
     });
   });
-  server.db = db; server.vip = vip; server.saved = saved; server.profile = profile; server.posts = posts; server.comments = comments; server.follows = follows; server.communities = communities; server.chats = chats; server.friends = friends; server.events = events; server.media = media; server.notifications = notifications; server.search = search; server.admins = admins; server.reports = reports; server.e2ee = e2ee; server.adminSeed = adminSeed; server.pay = pay; server.adminOps = adminOps; server.adminV2 = adminV2; server.featured = featured; server.polls = polls; server.activities = activities; server.exchange = exchange; server.projects = projects; server.hashtags = hashtags; server.schedule = schedule; server.blockwords = blockwords; server.flags = flags; server.marketing = marketing; server.postStats = postStats; server.boost = boost; server.aiMod = aiMod; server.aiAssist = aiAssist; server.presence = presence; server.exporter = exporter; server.account = account; server.secEvents = secEvents; server.alerts = alerts; server.rate = rate; server.tldr = tldr; server.weather = weather; server.importFeed = importFeed; server.aiReview = aiReview; server.feed = feed; server.userActions = userActions; server.aiPersonas = aiPersonas; server.backupOpen = (dest) => backupOpen(db, dest); server.adminAi = adminAi;
+  server.db = db; server.vip = vip; server.saved = saved; server.profile = profile; server.posts = posts; server.comments = comments; server.follows = follows; server.communities = communities; server.chats = chats; server.friends = friends; server.events = events; server.media = media; server.notifications = notifications; server.search = search; server.admins = admins; server.reports = reports; server.museReports = museReports; server.e2ee = e2ee; server.adminSeed = adminSeed; server.pay = pay; server.adminOps = adminOps; server.adminV2 = adminV2; server.featured = featured; server.polls = polls; server.activities = activities; server.exchange = exchange; server.projects = projects; server.hashtags = hashtags; server.schedule = schedule; server.blockwords = blockwords; server.flags = flags; server.marketing = marketing; server.postStats = postStats; server.boost = boost; server.aiMod = aiMod; server.aiAssist = aiAssist; server.presence = presence; server.exporter = exporter; server.account = account; server.secEvents = secEvents; server.alerts = alerts; server.rate = rate; server.tldr = tldr; server.weather = weather; server.importFeed = importFeed; server.aiReview = aiReview; server.feed = feed; server.userActions = userActions; server.aiPersonas = aiPersonas; server.backupOpen = (dest) => backupOpen(db, dest); server.adminAi = adminAi;
 
   const autoSched = scheduleAuto != null ? !!scheduleAuto : (dbPath !== ':memory:');
   if (autoSched) schedule.start();

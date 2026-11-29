@@ -21,7 +21,32 @@ export const DEFAULT_BLOCKWORDS = ['赌博', '博彩', '赌场', '彩票', '六�
   '色情', '裸聊', '约炮', '成人用品', '代孕', '枪支', '毒品', '冰毒', '大麻', '发票', '办证', '假证', '传销', '资金盘', '虚拟币', '比特币', 'usdt',
   '翻墙', 'vpn', '外挂', '黑客', '医托', '包治', '壮阳', '处方药', '电子烟', '理财', '炒股', '期货'];
 const DEFAULT_QUERY = '本地商家 新店开业 优惠活动';
-const SETTING_KEYS = ['autoads.enabled', 'autoads.dailyCap', 'autoads.perRun', 'autoads.query', 'autoads.blockwords'];
+const SETTING_KEYS = ['autoads.enabled', 'autoads.dailyCap', 'autoads.perRun', 'autoads.query', 'autoads.blockwords', 'autoads.mode', 'autoads.autoCursor'];
+/** 2.1.4（R2-6）：自动生成方向的内置轮换清单——高质量购物分类，英文搜索词风格，与现有手动方向一致。
+ *  auto 模式下每轮按 autoCursor 轮换取 5 个；方向本身不调 AI、不花钱。 */
+export const AUTO_DIRECTION_POOL = Object.freeze([
+  'sneakers shoes new arrivals sale',
+  'smartphone accessories discount',
+  'home appliances deals',
+  'skincare beauty products sale',
+  'sportswear outdoor gear',
+  'coffee tea shop new opening',
+  'furniture home decor store',
+  'kitchen gadgets cookware sale',
+  'pet supplies store',
+  'baby products shop sale',
+  'watches jewelry discount',
+  'luggage travel gear sale',
+  'local restaurant food delivery deals',
+  'books stationery store',
+  'electric bike scooter shop',
+]);
+/** 从游标处轮换取 n 个自动方向（循环取，固定顺序）。 */
+export function autoDirections(cursor = 0, n = 5) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(AUTO_DIRECTION_POOL[(Number(cursor) + i) % AUTO_DIRECTION_POOL.length]);
+  return out;
+}
 
 /** 搜索方向：每行一个（也接受 , ， 、 ; ；）；旧版只用空格连在一起的，每个词算一个方向。
  *  只用空格分隔、超过 3 个词时，每个词算一个方向。
@@ -93,6 +118,21 @@ export function createAutoAds(db, {now = Date.now, env = process.env, audit, mar
   };
   const customWords = () => { try { const a = JSON.parse(setting('autoads.blockwords', '[]')); return Array.isArray(a) ? a.map(String) : []; } catch { return []; } };
   const query = () => setting('autoads.query') || (() => { const d = q.activeDir.get(); return d ? clip(d.name + ' ' + (d.prompt || ''), 60) : DEFAULT_QUERY; })();
+  /** 2.1.4（R2-6）：mode=manual（默认）| auto。auto 时 query 可空。 */
+  const mode = () => setting('autoads.mode') === 'auto' ? 'auto' : 'manual';
+  /** 本轮的搜索方向（优先级）：手动 query（非空）> 激活的广告方向 > 自动生成（仅 auto 模式）> 默认方向。
+   *  返回 {dirs, source, start}：source 标明这批方向从哪来（run 返回里原样带上）；start 是 auto 轮换用的游标起点。 */
+  function resolveDirections() {
+    const manual = splitDirections(setting('autoads.query'));
+    if (manual.length) return {dirs: manual, source: 'manual'};
+    const d = q.activeDir.get();
+    if (d) { const dd = splitDirections(clip(d.name + ' ' + (d.prompt || ''), 60)); if (dd.length) return {dirs: dd, source: 'direction'}; }
+    if (mode() === 'auto') {
+      const start = (Number(setting('autoads.autoCursor', '0')) || 0) % AUTO_DIRECTION_POOL.length;
+      return {dirs: autoDirections(start, 5), source: 'auto', start};
+    }
+    return {dirs: splitDirections(DEFAULT_QUERY), source: 'default'};
+  }
   const todayPublished = () => q.today.get(dayStart(now())).n;
   const todayCounts = () => {
     let scheduled = 0, manual = 0, total = 0;
@@ -116,14 +156,15 @@ export function createAutoAds(db, {now = Date.now, env = process.env, audit, mar
 
   function settings() {
     const n = postsPerRun();
-    return {enabled: switchOn(), perRun: n, dailyCap: n, query: query(), blockwords: customWords()};
+    // auto 模式下 query 显示存的手动 query（可空），不拿 DEFAULT_QUERY 冒充；manual 模式沿用原来的解析后显示。
+    return {enabled: switchOn(), mode: mode(), perRun: n, dailyCap: n, query: mode() === 'auto' ? (setting('autoads.query') || '') : query(), blockwords: customWords()};
   }
   function state() {
     const n = postsPerRun();
     const c = todayCounts();
     return {
       envEnabled: envOn(), switchOn: switchOn(), configured: !!configured(), active: active(),
-      hour: hour(), timezone: 'Asia/Shanghai', lastRunDay: setting('autoads.lastRunDay'),
+      mode: mode(), hour: hour(), timezone: 'Asia/Shanghai', lastRunDay: setting('autoads.lastRunDay'),
       todayPublished: c.todayPublished, scheduledToday: c.scheduledToday, manualToday: c.manualToday,
       dailyCap: n, perRun: n, runMax: runMax(), ttlDays: ttlDays(), running,
       defaultBlockwords: DEFAULT_BLOCKWORDS.length,
@@ -142,7 +183,16 @@ export function createAutoAds(db, {now = Date.now, env = process.env, audit, mar
       setSetting('autoads.perRun', n);
       setSetting('autoads.dailyCap', n);
     }
-    if (body.query != null) setSetting('autoads.query', normQuery(body.query));
+    if (body.query != null) {
+      setSetting('autoads.query', normQuery(body.query));
+      // 空 query = 自动模式：没明确传 mode 时切到 auto，不要与 DEFAULT_QUERY 混淆。
+      if (body.mode == null && String(body.query).trim() === '') setSetting('autoads.mode', 'auto');
+    }
+    if (body.mode != null) {
+      const m = String(body.mode).trim();
+      if (m !== 'manual' && m !== 'auto') throw new ApiError(400, 'BAD_MODE', 'mode 只能是 manual 或 auto');
+      setSetting('autoads.mode', m);
+    }
     if (body.blockwords != null) {
       const arr = (Array.isArray(body.blockwords) ? body.blockwords : String(body.blockwords).split(/[\n,，、]/)).map(w => clip(w, 20)).filter(Boolean);
       setSetting('autoads.blockwords', JSON.stringify([...new Set(arr)].slice(0, 100)));
@@ -222,9 +272,9 @@ export function createAutoAds(db, {now = Date.now, env = process.env, audit, mar
     running = true;
     const runId = 'aar_' + randomBytes(8).toString('hex');
     const ctx = {trigger, runId, actorId, ip};
-    const dirs = splitDirections(query());
+    const {dirs, source: dirSource, start: autoStart} = resolveDirections();
     const cur = (Number(setting('autoads.dirCursor', '0')) || 0) % Math.max(dirs.length, 1);
-    const sum = {runId, trigger, day, query: '', directions: [], found: 0, published: [], rejected: 0, stopped: null, reason: null, perRun: target};
+    const sum = {runId, trigger, day, query: '', directions: [], found: 0, published: [], rejected: 0, stopped: null, reason: null, perRun: target, mode: mode(), directionSource: dirSource};
     log(actorId, 'ai.autoads.run_start', 'run:' + runId, ip, {trigger, query: dirs.join('、'), perRun: target});
     try {
       const results = [], seen = new Set(), errors = [];
@@ -281,20 +331,24 @@ export function createAutoAds(db, {now = Date.now, env = process.env, audit, mar
               break;
             }
             errors.push({query: dir, code, message});
-            sum.directions.push({query: dir, count: 0, error: message});
+            sum.directions.push({query: dir, count: 0, error: message, source: dirSource});
             log(actorId, 'ai.autoads.searched', 'run:' + runId, ip, {query: dir, count: 0, code, error: message});
             if (code === 'SEARCH_LIMIT') { finishShort('search_budget', message); break; }
             continue;
           }
           const fresh = [];
           for (const r of res.results) if (!seen.has(r.url)) { seen.add(r.url); results.push(r); fresh.push(r); }
-          sum.directions.push({query: dir, count: res.results.length, new: fresh.length});
+          sum.directions.push({query: dir, count: res.results.length, new: fresh.length, source: dirSource});
           log(actorId, 'ai.autoads.searched', 'run:' + runId, ip, {query: res.query, count: res.results.length, new: fresh.length, urls: res.results.map(r => r.url).slice(0, 10)});
           await processResults(fresh);
         }
       }
 
-      if (dirs.length) setSetting('autoads.dirCursor', String((cur + dirsTried) % dirs.length));
+      if (dirs.length) {
+        // auto 模式推进 auto 游标（下轮换下一批分类）；手动 / 方向 / 默认推进原来的 dirCursor。
+        if (dirSource === 'auto') setSetting('autoads.autoCursor', String(((autoStart || 0) + dirsTried) % AUTO_DIRECTION_POOL.length));
+        else setSetting('autoads.dirCursor', String((cur + dirsTried) % dirs.length));
+      }
       sum.query = used.join('、');
       sum.found = results.length;
 

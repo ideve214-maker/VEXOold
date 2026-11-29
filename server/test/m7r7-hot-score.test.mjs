@@ -67,7 +67,7 @@ test('热门列表带分数、分类、来源；分数随时间衰减', async ()
   t0 -= 48 * 3600_000;
 });
 
-test('AI 自动补齐：只填空位，按分数排，手动挑的不动；不补非公开/已在热门的', async () => {
+test('AI 自动补齐（2.1.4 刷新模式）：重算前 20 替换整个列表，手动挑的在前 20 才保留；不补非公开的', async () => {
   const a = await acc('hfa'), b = await acc('hfb'), c = await acc('hfc');
   const manual = await post(a, '手动挑的');
   const top = await post(b, '最热的', {category: 'news'});
@@ -85,17 +85,21 @@ test('AI 自动补齐：只填空位，按分数排，手动挑的不动；不�
   assert.equal(res.s, 200, JSON.stringify(res.j));
   assert.equal(res.j.addedCount, 2, JSON.stringify(res.j));
   assert.deepEqual(res.j.added, [top, mid]);
+  assert.deepEqual(res.j.replaced, []);
   const after = res.j.items;
-  assert.equal(after.find(x => x.postId === manual).position, manualPos, '手动挑的位置不动');
+  // 刷新模式：手动挑的还在前 20 所以保留（source 仍是 manual），但位置按分数重排，不再是原来的手动顺序。
+  assert.equal(after.find(x => x.postId === manual).source, 'manual');
+  assert.notEqual(after.find(x => x.postId === manual).position, manualPos, '刷新后位置按分数重排');
   assert.equal(after.find(x => x.postId === top).source, 'auto');
   assert.equal(after.find(x => x.postId === mid).source, 'auto');
   assert.ok(after.findIndex(x => x.postId === top) < after.findIndex(x => x.postId === mid), '分数高的排前面');
   assert.equal(after.some(x => x.postId === priv), false, '非公开的不补');
   assert.equal(after.find(x => x.postId === top).category, 'news');
 
-  // 再补一次：没有候选了，补 0 条，列表不变。
+  // 再补一次：没有变化，补 0 条，换 0 条，列表不变。
   const again = await call('POST', '/api/admin/hot-posts/auto-fill', {}, adminTok);
   assert.equal(again.j.addedCount, 0);
+  assert.deepEqual(again.j.replaced, []);
   assert.deepEqual(again.j.items.map(x => x.postId), after.map(x => x.postId));
 
   // 普通用户不能调自动补齐。

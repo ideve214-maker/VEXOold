@@ -53,11 +53,11 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
 
   /** 按顺序列出可用（有密钥、已启用、没被禁用）的服务商，并标上是否用完。
    *  purpose：只在同一个用途里找——指定了用途的调用先用管这个用途的接口，额度用完也只在同用途里切，
-   *  不会串到别的模块去；没指定用途（或这个用途没人管）时按原来的全局顺序。 */
+   *  不会串到别的模块去；这个用途没人管时只用没指定用途的通用备用（先走“当前使用”）。
+   *  没指定用途（通用调用）时按原来的全局顺序，跨接口容灾不变。 */
   async function chain(purpose = null) {
     const out = [];
-    const all = providers.ordered();
-    const list = purpose ? [...all.filter(p => p.purpose === purpose), ...all.filter(p => p.purpose !== purpose)] : all;
+    const list = purpose ? providers.providersFor(purpose) : providers.ordered();
     for (const p of list) {
       if (!p.usable) continue;
       out.push({p, ex: await quota.exhaustion(p)});
@@ -78,7 +78,8 @@ export function createAiRouter(db, {providers, quota, audit, now = Date.now} = {
     const scope = purpose ? `负责「${purposeLabel(purpose) || purpose}」的 AI 接口` : '所有 AI 接口';
     return new ApiError(503, 'AI_ALL_EXHAUSTED', list.length > 1 || enabled()
       ? `${scope}的额度都用完了，已停止调用（防止欠费）。请充值或在「AI 接口与额度」里添加新的接口`
-      : '当前 AI 接口的额度已用完，已停止调用（防止欠费）。可以打开「额度用完自动切换」或换一个接口');
+      : '当前 AI 接口的额度已用完，已停止调用（防止欠费）。可以打开「额度用完自动切换」或换一个接口',
+      purpose ? {purpose} : {});
   }
   function remember(p) {
     const prev = setting('ai.lastEffective');

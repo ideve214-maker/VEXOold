@@ -54,8 +54,9 @@ test('热门话题：管理员加入、排序、移出；用户端按顺序看�
   assert.equal((await call('POST', '/api/admin/hot-posts', {postId: priv}, adminTok)).j.error.code, 'POST_NOT_PUBLIC');
   assert.equal((await call('POST', '/api/admin/hot-posts', {postId: 'nope'}, adminTok)).s, 404);
 
+  // R2-3：用户端按衰减后分数降序（平分时最新优先），手动 position 只在管理端平分时起作用，不再决定用户端顺序。
   u = await call('GET', '/api/hot-posts', null, b.tok);
-  assert.deepEqual(u.j.posts.map(p => p.id), [p3, p1, p2]);
+  assert.deepEqual(u.j.posts.map(p => p.id), [p3, p2, p1]);
   assert.deepEqual(u.j.posts.map(p => p.hotPosition), [1, 2, 3]);
 
   assert.equal((await call('POST', '/api/admin/hot-posts/order', {postIds: 'x'}, adminTok)).j.error.code, 'BAD_ORDER');
@@ -64,7 +65,7 @@ test('热门话题：管理员加入、排序、移出；用户端按顺序看�
   assert.equal(conflict.j.error.code, 'ORDER_CONFLICT');
   assert.equal(conflict.j.error.items.length, 3);
   assert.equal((await call('POST', '/api/admin/hot-posts/order', {postIds: [p2, p3, p1]}, adminTok)).s, 200);
-  assert.deepEqual((await call('GET', '/api/hot-posts', null, b.tok)).j.posts.map(p => p.id), [p2, p3, p1]);
+  assert.deepEqual((await call('GET', '/api/hot-posts', null, b.tok)).j.posts.map(p => p.id), [p3, p2, p1], '手动重排不改变用户端分数顺序');
 
   assert.equal((await call('POST', '/api/posts/' + p2 + '/delete', {}, a.tok)).s, 200);
   assert.deepEqual((await call('GET', '/api/hot-posts', null, b.tok)).j.posts.map(p => p.id), [p3, p1]);

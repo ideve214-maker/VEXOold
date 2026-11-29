@@ -34,16 +34,16 @@ export const typeInfo = t => TYPE.get(t) || TYPE.get('custom');
 const banned = s => /deepseek/i.test(String(s || ''));
 
 /** 2.1.4：一个接口只负责一个模块——加了多个 GLM 密钥也不再只是“备用”，
-//  而是各管一摊：GLM #1 管 AI 神体、#2 管 AI 发帖、#3 管机器人发帖、#4 管机器人评论 / 回复。
-//  没指定用途的接口是通用备用：某个用途没人管时才轮到它（先走“当前使用”）。 */
+//  而是各管一摊：GLM #1 管 AI 审帖、#2 管 AI 发帖、#3 管机器人发帖、#4 管机器人评论 / 回复。
+//  没指定用途的接口是通用备用：某个用途没人管时才轮到它（先走“当前使用”）。
+//  2.1.4（R2-2）：deity 是孤儿键，从没有任何调用方，删掉；真正的审帖走 review，label 叫“AI 审帖”。
+//  nickname 也删掉：昵称生成是本地词库（ai-personas.mjs 的 NAME_A/NAME_B），不调 LLM，没有调用路径。 */
 export const AI_PROVIDER_PURPOSES = Object.freeze([
-  {id: 'deity', label: 'AI 神体'},
   {id: 'posting', label: 'AI 发帖'},
   {id: 'bot_post', label: 'AI 机器人发帖'},
   {id: 'bot_comment', label: 'AI 机器人评论 / 回复'},
-  {id: 'review', label: 'AI 审查'},
+  {id: 'review', label: 'AI 审帖'},
   {id: 'assistant', label: 'AI 助手'},
-  {id: 'nickname', label: '昵称生成'},
 ]);
 const PURPOSE_IDS = new Set(AI_PROVIDER_PURPOSES.map(p => p.id));
 export const purposeLabel = id => AI_PROVIDER_PURPOSES.find(p => p.id === id)?.label || '';
@@ -100,8 +100,10 @@ function checkBase(raw) {
 
 export function createAiProviders(db, {env = process.env, now = Date.now, dbPath, aiModel = null} = {}) {
   const box = createKeyBox({secret: env.ADMIN_AI_KEY_SECRET, dbPath});
-  // 2.1.4：旧库没有 purpose 列时补上（表是 index.mjs 的迁移建的；这里只做补列，不建表）。
+  // 2.1.4（R2-2/R2-1）：deity / nickname 已从用途列表删除，旧数据里残留的这两个用途在补列后立即清掉。
+  // 不写成 SQL 迁移：060 建表时没有 purpose 列，旧库的列是这里运行时补的，迁移先于本模块执行，UPDATE 会报“没有这个列”导致启动失败。
   try { if (!db.prepare('PRAGMA table_info(ai_providers)').all().some(c => c.name === 'purpose')) db.exec('ALTER TABLE ai_providers ADD COLUMN purpose TEXT'); } catch {}
+  try { db.exec("UPDATE ai_providers SET purpose=NULL WHERE purpose IN ('deity','nickname')"); } catch {}
   const q = {
     all: db.prepare('SELECT * FROM ai_providers ORDER BY created_at, rowid'),
     get: db.prepare('SELECT * FROM ai_providers WHERE id=?'),
@@ -119,8 +121,11 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     const base = normBase(env.AI_API_BASE || ZHIPU_BASE);
     // 2.1.0：服务器默认（智谱）的模型读管理端「AI 模型」设置；没设置时用 .env 原有变量，再没有用 glm-4.7-flash
     const model = aiModel ? aiModel.model(env.ADMIN_AI_MODEL || env.AI_MODEL) : (String(env.ADMIN_AI_MODEL || env.AI_MODEL || '').trim() || DEFAULT_AI_MODEL);
+    // 2.1.4（R2-1a）：env 也可以在管理端指定一个用途（存在 admin_ai_settings 的 ai.envPurpose），不指定就是通用备用。
+    let purpose = null;
+    try { const r = q.getSet.get('ai.envPurpose'); if (r && PURPOSE_IDS.has(String(r.value))) purpose = String(r.value); } catch {}
     return {id: ENV_ID, type: 'zhipu', name: '智谱（服务器默认）', base, model, key, search: true, enabled: true, builtin: true,
-      usable: !!key && !banned(base) && !banned(model), keyBroken: false};
+      purpose, usable: !!key && !banned(base) && !banned(model), keyBroken: false};
   }
   function fromRow(r) {
     const key = r.key_enc ? box.open(r.key_enc) : '';
@@ -164,7 +169,7 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     return e.usable ? e : null;
   }
   /** 按用途找服务商：先找指定了这个用途、可用、按顺序排最前的；这个用途没人管就退回“当前使用”。
-   *  服务器默认（.env 的智谱）没有用途，是通用备用，不会抢指定用途的位置。 */
+   *  服务器默认（.env 的智谱）没有用途时是通用备用，不会抢指定用途的位置。 */
   function resolveProvider(purpose) {
     if (purpose && PURPOSE_IDS.has(purpose)) {
       const hit = ordered().find(p => p.usable && p.purpose === purpose);
@@ -172,12 +177,19 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     }
     return active();
   }
-  /** 某个用途的可用服务商（按顺序）：failover 只在同一个用途里切，额度用完也不会串到别的模块去。 */
+  /** 只找管这个用途的可用服务商（不回落）：给需要“有专人管才用、没人管就走老路”的调用方用（例如 AI 助手）。
+   *  没人管时返回 null，调用方自己决定回落行为。 */
+  function providerFor(purpose) {
+    if (!purpose || !PURPOSE_IDS.has(purpose)) return null;
+    return ordered().find(p => p.usable && p.purpose === purpose) || null;
+  }
+  /** 某个用途的可用服务商（按顺序）：failover 只在同一个用途里切，额度用完也不会串到别的模块去。
+   *  这个用途没人管时只列没指定用途的通用备用（先走“当前使用”），绝不把别的模块的专用接口拉进来。 */
   function providersFor(purpose) {
     const all = ordered().filter(p => p.usable);
     if (!purpose || !PURPOSE_IDS.has(purpose)) return all;
     const mine = all.filter(p => p.purpose === purpose);
-    return mine.length ? mine : all;
+    return mine.length ? mine : all.filter(p => !p.purpose);
   }
   /** 联网搜索用的服务商：当前这家支持就用它，否则用服务器默认智谱，再否则用第一家可用的智谱。 */
   function searchProvider() {
@@ -205,12 +217,39 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
       purpose: p.purpose || null, purposeLabel: purposeLabel(p.purpose),
       balanceApi: !!t.balance, blocked: !!t.blocked, active: false};
   }
+  // 每个模块实际生效的模型（2.1.0 fix10）：有专属接口的模块用专属接口自己的模型，没有专属
+  // 的走通用备用（「当前使用」的接口；是服务器默认 env 时就是全局「AI 模型」设置）。
+  // 全局「AI 模型」卡片真正控制的是：服务器默认（env）接口的模型 = 没有专属接口的模块的
+  // 备用模型 + 用户端 AI 助手/翻译的模型。管理端对话（AI 助手）走「当前使用」的接口模型；
+  // 昵称生成目前没有调用方，标 used:false。deity 不在这里单列：它没有调用方，且 fix4 已从
+  // AI_PROVIDER_PURPOSES 里删除它（本分支基线里还有，枚举时会自动带一个 used:false 的条目）。
+  function effectiveModels() {
+    const act = active();
+    const globalModel = aiModel ? aiModel.get().model : (String(env.AI_MODEL || '').trim() || '');
+    const global = {model: globalModel, source: 'global'};
+    const models = {};
+    for (const pu of AI_PROVIDER_PURPOSES) {
+      const dedicated = ordered().find(p => p.usable && p.purpose === pu.id);
+      if (dedicated) { models[pu.id] = {model: dedicated.model, source: 'provider', providerId: dedicated.id, providerName: dedicated.name, used: true}; continue; }
+      if (pu.id === 'assistant') {
+        // 管理端对话用「当前使用」的接口；用户端助手/翻译始终用全局模型 + 服务器默认密钥。
+        models[pu.id] = act ? {model: act.model, source: act.builtin ? 'global' : 'active', providerId: act.id, providerName: act.name, used: true,
+          note: '管理端对话用「当前使用」的接口；用户端助手/翻译始终用全局模型'} : {...global, used: true};
+        continue;
+      }
+      if (pu.id === 'nickname' || pu.id === 'deity') { models[pu.id] = {...global, providerId: act ? act.id : null, providerName: act ? act.name : null, used: false, note: '目前没有模块调用'}; continue; }
+      // posting / bot_post / bot_comment / review：走通用备用（当前使用的接口）；是 env 时就是全局模型。
+      models[pu.id] = act ? {model: act.model, source: act.builtin ? 'global' : 'active', providerId: act.id, providerName: act.name, used: true} : {...global, used: true};
+    }
+    return {globalModel, models};
+  }
   function overview() {
     const a = active(), aid = activeId();
     const s = searchProvider();
     return {
       providers: ordered().map((p, i) => ({...pub(p), active: !!a && a.id === p.id, selected: p.id === aid, priority: i + 1})),
       order: order(),
+      effectiveModels: effectiveModels(),
       purposes: AI_PROVIDER_PURPOSES,
       activeId: a ? a.id : null, selectedId: aid, fallback: !!a && a.id !== aid,
       searchProviderId: s ? s.id : null,
@@ -221,7 +260,19 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
 
   function save(admin, body = {}, id) {
     const old = id ? q.get.get(String(id)) : null;
-    if (id === ENV_ID) throw new ApiError(400, 'BUILTIN', '服务器默认的智谱在服务器 .env 里配置，不能在这里修改');
+    // 2.1.4（R2-1a）：服务器默认（env）的密钥 / 地址 / 模型都在 .env 里，不能在这里改；
+    // 但用途可以配：只接受 purpose 字段，其它字段一律按 BUILTIN 拒绝。用途存在 admin_ai_settings 的 ai.envPurpose。
+    if (id === ENV_ID) {
+      const keys = Object.keys(body || {}).filter(k => k !== 'purpose');
+      if (keys.length) throw new ApiError(400, 'BUILTIN', '服务器默认的智谱在服务器 .env 里配置，不能在这里修改（只能改用途）');
+      const purpose = body.purpose == null || body.purpose === '' ? null : String(body.purpose).trim();
+      if (purpose && !PURPOSE_IDS.has(purpose)) throw new ApiError(400, 'BAD_PURPOSE', '用途不对：可选 ' + AI_PROVIDER_PURPOSES.map(p => p.label).join(' / '));
+      const before = envProvider().purpose;
+      if (purpose) q.setSet.run('ai.envPurpose', purpose, now()); else q.delSet.run('ai.envPurpose');
+      const e = envProvider();
+      return {id: ENV_ID, created: false, changed: before !== e.purpose ? ['purpose'] : [],
+        detail: {type: e.type, name: e.name, baseUrl: e.base, model: e.model, search: e.search, enabled: e.enabled, purpose: e.purpose, purposeLabel: purposeLabel(e.purpose), keyMasked: e.key ? maskKey(e.key) : ''}};
+    }
     if (id && !old) throw new ApiError(404, 'NOT_FOUND', '没有找到这个服务商');
     const type = old ? old.type : String(body.type || '').trim();
     const t = TYPE.get(type);
@@ -239,9 +290,9 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     const keyHint = rawKey ? maskKey(rawKey) : old.key_hint;
     const search = t.search ? (body.search != null ? (body.search ? 1 : 0) : (old ? old.search : 1)) : 0;
     const enabled = body.enabled != null ? (body.enabled ? 1 : 0) : (old ? old.enabled : 1);
-    // 用途：一个接口只负责一个模块；传空字符串 = 不指定（通用备用）。服务器默认（env）不能在管理端改，没有用途。
+    // 用途：一个接口只负责一个模块；传空字符串 = 不指定（通用备用）。服务器默认（env）不能在管理端改密钥等，没有用途时走 ai.envPurpose。
     const purpose = body.purpose == null || body.purpose === '' ? (old ? (old.purpose || null) : null) : String(body.purpose).trim();
-    if (purpose && !PURPOSE_IDS.has(purpose)) throw new ApiError(400, 'BAD_PURPOSE', '用途不对：可选 AI 神体 / AI 发帖 / AI 机器人发帖 / AI 机器人评论 / AI 审查 / AI 助手 / 昵称生成');
+    if (purpose && !PURPOSE_IDS.has(purpose)) throw new ApiError(400, 'BAD_PURPOSE', '用途不对：可选 ' + AI_PROVIDER_PURPOSES.map(p => p.label).join(' / '));
     const ts = now();
     let pid = old ? old.id : '';
     if (old) q.upd.run(name, base, keyEnc, keyHint, model, search, enabled, ts, purpose, old.id);
@@ -271,5 +322,5 @@ export function createAiProviders(db, {env = process.env, now = Date.now, dbPath
     return {from, to: p.id, name: p.name};
   }
 
-  return {list, find, active, activeId, resolveProvider, providersFor, searchProvider, attribute, pub, overview, save, remove, setActive, envProvider, order, ordered, setOrder};
+  return {list, find, active, activeId, resolveProvider, providerFor, providersFor, searchProvider, attribute, pub, overview, save, remove, setActive, envProvider, order, ordered, setOrder};
 }

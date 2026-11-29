@@ -15,6 +15,18 @@ export const ZHIPU_MODEL_PRESETS = Object.freeze([
   {model: 'glm-4.7-flash', label: 'GLM-4.7-Flash（免费）', free: true, thinking: 'optional'},
   {model: 'glm-4-flash-250414', label: 'GLM-4-Flash-250414（免费）', free: true, thinking: 'none'},
 ]);
+/** 2.1.4 全站唯一模型清单：presets（4 个）与审查页旧 MODELS 的并集去重。
+ *  全站各处（GET /api/admin/ai/model、审查页 status、接口页类型默认）都返回同一份；
+ *  自由填保留（未验证，不进清单）。管理端曾列的 glm-5.3、glm-5.2、glm-4.7、glm-4.7-flashx、glm-4.6v-flash
+ *  不在服务端已验证的 presets 里，不进清单，用户仍可自定义输入。 */
+export const AI_MODEL_CATALOG = Object.freeze([
+  {id: 'glm-5.3-flash', model: 'glm-5.3-flash', label: 'GLM-5.3-Flash', free: false, thinking: 'always', note: '全模块可用；temperature 只能为 1'},
+  {id: 'glm-5.3-flashx', model: 'glm-5.3-flashx', label: 'GLM-5.3-FlashX', free: false, thinking: 'always', note: '全模块可用；temperature 只能为 1'},
+  {id: 'glm-4.7-flash', model: 'glm-4.7-flash', label: 'GLM-4.7-Flash（免费）', free: true, thinking: 'optional', note: '全模块可用'},
+  {id: 'glm-4-flash-250414', model: 'glm-4-flash-250414', label: 'GLM-4-Flash-250414（免费）', free: true, thinking: 'none', note: '全模块可用'},
+  {id: 'glm-4-flash', model: 'glm-4-flash', label: 'GLM-4-Flash（免费）', free: true, thinking: 'none', note: '全模块可用'},
+]);
+export const AI_MODEL_NAMES = Object.freeze(AI_MODEL_CATALOG.map(m => m.model));
 const FLAG = 'ai.model';
 const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/\-[\]]{0,79}$/;
 const SAFE_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
@@ -68,7 +80,7 @@ export function createAiModel(db, {now = Date.now, env = {}} = {}) {
     const s = saved(), e = String((env && env.AI_MODEL) || '').trim();
     const model_ = s ? s.model : (e && !banned(e) ? e : DEFAULT_AI_MODEL);
     return {provider: s ? s.provider : DEFAULT_AI_PROVIDER, model: model_, saved: !!s, source: s ? 'admin' : (model_ === e ? 'env' : 'default'),
-      default: DEFAULT_AI_MODEL, updatedAt: s ? s.updatedAt : null, presets: ZHIPU_MODEL_PRESETS};
+      default: DEFAULT_AI_MODEL, updatedAt: s ? s.updatedAt : null, presets: AI_MODEL_CATALOG};
   }
   /** body: {provider?, model} ；model 传空字符串或 null 表示清除设置，退回默认。 */
   function set(b = {}) {

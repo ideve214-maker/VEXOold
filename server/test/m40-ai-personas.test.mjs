@@ -59,7 +59,7 @@ test('默认设置：关闭、0 个账号、glm-4.7-flash、推流开关默认 t
   assert.throws(() => P.saveSettings({id: 1}, {targetCount: -1}), e => e.code === 'BAD_COUNT');
 });
 
-test('建号：内部标识、简介「官方内部账号」、头像、拒绝好友请求；分批创建', async () => {
+test('建号：内部标识（badge=internal，简介不再写「官方内部账号」）、头像、拒绝好友请求；分批创建', async () => {
   P.saveSettings({id: 1}, {enabled: true, targetCount: 3});
   const r = await P.ensureCount();
   assert.equal(r.created, 3);
@@ -68,7 +68,9 @@ test('建号：内部标识、简介「官方内部账号」、头像、拒绝�
   for (const a of accounts) {
     const u = srv.db.prepare('SELECT * FROM users WHERE id=?').get(a.userId);
     assert.equal(u.badge, PERSONA_BADGE);
-    assert.match(a.bio, /^官方内部账号/);
+    // fix5：身份只靠 badge，不再从简介暴露；简介也不含 AI 字样
+    assert.ok(!a.bio.includes('官方内部账号'), '简介还暴露身份：' + a.bio);
+    assert.ok(!/ai/i.test(a.bio), '简介含 AI：' + a.bio);
     assert.match(a.username, /^vx_in_/);
     assert.ok(a.avatar.mediaId, '有头像'); assert.equal(a.avatar.kind, 'image'); assert.equal(a.avatar.image, a.avatar.path);
     assert.equal(a.avatar.path, avatarPathOf(a.userId));

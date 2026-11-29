@@ -1,7 +1,7 @@
 // 管理端 2.0：编辑资料、粉丝加成、站内通知、标签、注销账号、AI 助理日报。
 // 模型读管理端「AI 模型」设置（2.1.0，默认 glm-4.7-flash）；拒绝 DeepSeek。密钥只从环境变量读取，绝不打印。
 import {createInternalHints} from './internal-account.mjs';
-import {DEFAULT_AI_MODEL, zhipuThinkingExtras, minTokensFor} from './ai-model.mjs';
+import {DEFAULT_AI_MODEL, zhipuThinkingExtras, minTokensFor, temperatureFor} from './ai-model.mjs';
 import {randomBytes} from 'node:crypto';
 import {ApiError} from './errors.mjs';
 import {hashPassword} from './auth.mjs';
@@ -50,7 +50,7 @@ export function localReport(stats) {
     `今日新注册 ${s.newUsers ?? 0} 人，发帖 ${s.newPosts ?? 0} 条，评论 ${s.newComments ?? 0} 条。`,
     `待处理举报 ${s.openReports ?? 0} 条，今日已处理 ${s.decidedReports ?? 0} 条；付款待核对 ${s.pendingPayments ?? 0} 笔，今日确认 ${s.confirmedPayments ?? 0} 笔。`,
     `今日封禁 ${s.bans ?? 0} 人，注销 ${s.deletes ?? 0} 人。新社区 ${s.newCommunities ?? 0}，新技能交换 ${s.newExchange ?? 0}，新共创项目 ${s.newProjects ?? 0}，活动报名 ${s.activitySignups ?? 0} 次。`,
-    s.aiChecks != null ? `AI 审查今日调用 ${s.aiChecks} 次（拦截 ${s.aiBlocks ?? 0}，标记 ${s.aiFlags ?? 0}）。` : '',
+    s.aiChecks != null ? `AI 审帖今日调用 ${s.aiChecks} 次（拦截 ${s.aiBlocks ?? 0}，标记 ${s.aiFlags ?? 0}）。` : '',
     '以上为根据后台统计自动整理的摘要。配置智谱 AI 后可生成更完整的工作建议。',
   ];
   return lines.filter(Boolean).join('\n');
@@ -287,7 +287,7 @@ export function createAdminV2(db, {
         const res = await doFetch(cfg.base + '/chat/completions', {
           method: 'POST', signal: ctl.signal,
           headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key},
-          body: JSON.stringify({model: cfg.model, temperature: 0.3, max_tokens: minTokensFor(cfg.model, 800), ...zhipuThinkingExtras(cfg.model, cfg.base), messages: [{role: 'system', content: sys}, {role: 'user', content: user}]}),
+          body: JSON.stringify({model: cfg.model, temperature: temperatureFor(cfg.model, 0.3), max_tokens: minTokensFor(cfg.model, 800), ...zhipuThinkingExtras(cfg.model, cfg.base), messages: [{role: 'system', content: sys}, {role: 'user', content: user}]}),
         });
         if (!res.ok) {
           let t = ''; try { t = (await res.text()).slice(0, 160); } catch {}
