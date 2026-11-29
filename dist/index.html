@@ -950,6 +950,8 @@ html.kb-open #v .pg>.sc:last-child:not(.game-frame){padding-bottom:calc(var(--kb
 <div id="app"><div id="v"></div><div id="tt" role="status"></div></div>
 <script>
 /* 部署配置：页面里若已设置 window.NOVA_*，以其为准。 */
+window.NOVA_API_BASE = window.NOVA_API_BASE || "https://47.239.0.90";
+window.NOVA_DISABLE_DEMO = window.NOVA_DISABLE_DEMO === undefined ? true : window.NOVA_DISABLE_DEMO;
 window.NOVA_APP_VERSION = window.NOVA_APP_VERSION || "2.0.7";
 </script>
 <script>
@@ -2928,12 +2930,13 @@ async function loadFeed(){
   /* r7 热门话题：先取管理员挑选的帖子（按管理员顺序）；一条都没挑或服务器还没有这个接口时，退回原来按话题标签的结果 */
   S.hotMode=0;S.feedPending=null;
   if(S.feed==='topic'){const h=await api('GET','/api/hot-posts?limit=20');if(h.s===200&&h.j&&Array.isArray(h.j.posts)&&h.j.posts.length){S.posts=h.j.posts.map(adoptPost);S.postsErr='';S.postsCursor=null;S.hotMode=1;return true}}
-  const r=await api('GET','/api/posts?limit=50&feed='+(S.feed==='follow'?'follow':S.feed==='topic'?'topic':'rec'));
+  const feedQ=S.feed==='follow'?'follow':S.feed==='topic'?'topic':S.feed==='time'?'time':'rec';
+  const r=await api('GET','/api/posts?limit=50&feed='+feedQ);
   if(r.s!==200){
     if(S.feedRefreshing&&Array.isArray(S.posts)&&S.posts.length)return false;
     if(typeof cacheReadFeed==='function'){const cached=await cacheReadFeed();if(cached&&cached.length){S.posts=cached;S.postsErr='';return false}}
     S.postsErr=errMsg(r,'动态加载失败');return false}
-  S.posts=(r.j.posts||[]).map(adoptPost);S.postsErr='';S.postsCursor=r.j.nextCursor||null;
+  S.posts=dedupFeedPosts((r.j.posts||[]).map(adoptPost),true);S.postsErr='';S.postsCursor=r.j.nextCursor||null;
   if(Array.isArray(r.j.ads)){S.ads=r.j.ads;S.adEvery=r.j.adEvery||5;S.adLoad=(S.adLoad||0)+1}
   S.boosts=Array.isArray(r.j.boosts)?r.j.boosts.map(adoptPost):[];S.boostSlots=Array.isArray(r.j.boostSlots)?r.j.boostSlots:[2,7];
   if(typeof cacheWriteFeed==='function')cacheWriteFeed(S.posts);
@@ -2996,13 +2999,77 @@ function isFollowed(id){if(id==='me')return false;const ids=followingIds();retur
 async function loadMoreFeed(){
   if(!usingNet()||!S.postsCursor||S.postsLoading)return;
   S.postsLoading=1;
-  const r=await api('GET','/api/posts?limit=20&feed='+(S.feed==='follow'?'follow':'rec')+'&cursor='+encodeURIComponent(S.postsCursor));
+  const feedQ=S.feed==='follow'?'follow':S.feed==='time'?'time':'rec';
+  const r=await api('GET','/api/posts?limit=20&feed='+feedQ+'&cursor='+encodeURIComponent(S.postsCursor));
   S.postsLoading=0;
   if(r.s!==200){T(errMsg(r,'加载失败'));return}
-  const more=(r.j.posts||[]).map(adoptPost);
+  const more=dedupFeedPosts((r.j.posts||[]).map(adoptPost));
   const seen=new Set((S.posts||[]).map(p=>p.id));
   S.posts=(S.posts||[]).concat(more.filter(p=>!seen.has(p.id)));
   S.postsCursor=r.j.nextCursor||null;
+}
+/* 首页去重第二层（服务端已做第一层）：同一条原帖的多次转帖只留最新的一条。
+   reset 时清空已见原帖记录（刷新首页）；翻页时接着记，跨页也不重复出现。 */
+function dedupFeedPosts(list,reset){
+  if(reset)S.seenRepostOf={};
+  const seen=S.seenRepostOf=S.seenRepostOf||{};
+  const out=[];
+  for(const p of (list||[])){
+    const key=p&&p.rp&&p.rp.id&&!p.rp.deleted?String(p.rp.id):null;
+    if(key){if(seen[key])continue;seen[key]=1;}
+    out.push(p);
+  }
+  return out;
+}
+function profileKey(id){return String(id==='me'&&SESSION&&SESSION.user?SESSION.user.id:id)}
+/* 资料页帖子：直接问服务器要该作者的帖子（GET /api/posts?author=，带总数 total），
+   不再只从已加载的首页缓存里筛。否则刚发的帖子还没进首页缓存时，资料页会显示 0 条。 */
+async function loadProfilePosts(id,more){
+  if(typeof usingNet!=='function'||!usingNet()||!SESSION)return false;
+  const key=profileKey(id);
+  S.profilePosts=S.profilePosts||{};
+  const cur=S.profilePosts[key]||(S.profilePosts[key]={posts:[],cursor:null,total:null,loading:0,loaded:0,err:''});
+  if(cur.loading)return false;
+  if(cur.loaded&&!more)return false;
+  if(more&&!cur.cursor)return false;
+  cur.loading=1;
+  const r=await api('GET','/api/posts?author='+encodeURIComponent(key)+'&limit=50'+(more&&cur.cursor?'&cursor='+encodeURIComponent(cur.cursor):''));
+  cur.loading=0;
+  if(r.s!==200){cur.err=errMsg(r,'帖子加载失败');if(typeof render==='function')render();return false}
+  const list=(r.j.posts||[]).map(adoptPost);
+  if(more){const seen=new Set(cur.posts.map(p=>p.id));cur.posts=cur.posts.concat(list.filter(p=>!seen.has(p.id)))}
+  else cur.posts=list;
+  cur.cursor=r.j.nextCursor||null;
+  if(typeof r.j.total==='number')cur.total=r.j.total;
+  cur.err='';cur.loaded=1;
+  if(typeof render==='function')render();
+  return true;
+}
+/* 资料页用的帖子列表：服务器取到后用服务器的（哪怕是 0 条）；还没取到时返回 null，调用方先用首页缓存顶着。 */
+function profilePostsOf(id){
+  const cur=S.profilePosts&&S.profilePosts[profileKey(id)];
+  if(cur&&!cur.loading)return cur.posts;
+  return null;
+}
+function profileTotalOf(id){
+  const cur=S.profilePosts&&S.profilePosts[profileKey(id)];
+  return cur&&typeof cur.total==='number'?cur.total:null;
+}
+/* 单条帖子兜底：详情页要的那条不在本机缓存里时，直接向服务器取一次（GET /api/posts/:id）。
+   同时只发一次请求；取不到时记下来，详情页直接显示「帖子不存在」。 */
+function loadOnePost(id){
+  if(typeof usingNet!=='function'||!usingNet()||!SESSION)return Promise.resolve(null);
+  S._onePostPend=S._onePostPend||{};
+  if(S._onePostPend[id])return S._onePostPend[id];
+  const p=api('GET','/api/posts/'+encodeURIComponent(id)).then(r=>{
+    delete S._onePostPend[id];
+    if(!r||r.s!==200||!r.j||!r.j.post){S._onePostMiss=S._onePostMiss||{};S._onePostMiss[id]=1;return null}
+    const post=adoptPost(r.j.post);
+    S.postCache=S.postCache||{};S.postCache[String(post.id)]=post;
+    return post;
+  });
+  S._onePostPend[id]=p;
+  return p;
 }
 
 /* ===== 20_ui.js ===== */
@@ -4587,7 +4654,7 @@ if(typeof window!=='undefined'){
 function pfCoverOf(me,id){if(me)return meCover();const uv=S.userView&&String(S.userView.id)===String(id)&&S.userView.user;return (uv&&uv.cover)||(typeof userCover==='function'?userCover(id):'')||cove(id)}
 /* ---- tabs ---- */
 const tHome=()=>{const fl=typeof followingIds==='function'&&followingIds()?followingIds():D.f.filter(e=>e[0]=='me').map(e=>e[1]),src=typeof feedSrc==='function'?feedSrc():D.p,loading=usingNet()&&!Array.isArray(S.posts);
-const base=src.filter(p=>S.feed=='rec'||S.feed=='topic'||p.a=='me'||fl.includes(p.a));
+const base=src.filter(p=>S.feed=='rec'||S.feed=='topic'||S.feed=='time'||p.a=='me'||fl.includes(p.a));
 const L=S.feed=='topic'&&!S.hotMode?base.filter(p=>(p.hashtags&&p.hashtags.length)||(p.x&&p.x.includes('#'))):base;
 /* r7：顶部一排只放「发日常」和有日常的人（日常独立于帖子，见 75_r7.js） */
 const stories=()=>typeof storyStrip==='function'?storyStrip():'';
@@ -4596,8 +4663,8 @@ ${modeChip()}
 <div class="sc">
 <div class="hcol"><div class="hcoli">${stories()}
 <div class="comp"><span data-a="user" data-v="me">${av('me',40)}</span><button class="p" data-a="compose">分享一下你的新鲜事</button><button class="ib" data-a="compose" aria-label="添加照片" style="color:var(--ac)">${ic('image')}</button></div></div></div>
-<div class="seg feed-seg hsticky"><button data-a="feed" data-v="rec" class="${S.feed=='follow'||S.feed=='topic'?'':'on'}">为你推荐</button><button data-a="feed" data-v="follow" class="${S.feed=='follow'?'on':''}">正在关注</button><button data-a="feed" data-v="topic" class="${S.feed=='topic'?'on':''}">热门话题</button></div>
-${typeof weatherFeedCard==='function'?weatherFeedCard():''}${loading&&!S.postsErr?'<p class="em">正在读取动态…</p>':S.postsErr?`<p class="em">${esc(S.postsErr)}</p>`:L.length?(typeof withAds==='function'?withAds(L,p=>pc(p)):L.map(p=>pc(p)).join('')):`<p class="em" id="feedempty">${S.feed=='topic'?'还没有热门话题':S.feed=='follow'?'你还没有关注任何人':'推荐里还没有帖子'}</p>`}${usingNet()&&S.postsCursor?`<div style="padding:16px"><button class="pb s" style="width:100%" data-a="morefeed" id="morefeed">加载更多</button></div>`:''}</div>${typeof newPill==='function'?newPill():''}<button class="totop${S._tt?' on':''}" type="button" aria-label="回到顶部" tabindex="${S._tt?0:-1}" aria-hidden="${S._tt?'false':'true'}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button></div>`};
+<div class="seg feed-seg hsticky"><button data-a="feed" data-v="rec" class="${S.feed=='follow'||S.feed=='topic'||S.feed=='time'?'':'on'}">为你推荐</button><button data-a="feed" data-v="time" class="${S.feed=='time'?'on':''}">最新</button><button data-a="feed" data-v="follow" class="${S.feed=='follow'?'on':''}">正在关注</button><button data-a="feed" data-v="topic" class="${S.feed=='topic'?'on':''}">热门话题</button></div>
+${typeof weatherFeedCard==='function'?weatherFeedCard():''}${loading&&!S.postsErr?'<p class="em">正在读取动态…</p>':S.postsErr?`<p class="em">${esc(S.postsErr)}</p>`:L.length?(typeof withAds==='function'?withAds(L,p=>pc(p)):L.map(p=>pc(p)).join('')):`<p class="em" id="feedempty">${S.feed=='topic'?'还没有热门话题':S.feed=='follow'?'你还没有关注任何人':S.feed=='time'?'还没有动态':'推荐里还没有帖子'}</p>`}${usingNet()&&S.postsCursor?`<div style="padding:16px"><button class="pb s" style="width:100%" data-a="morefeed" id="morefeed">加载更多</button></div>`:''}</div>${typeof newPill==='function'?newPill():''}<button class="totop${S._tt?' on':''}" type="button" aria-label="回到顶部" tabindex="${S._tt?0:-1}" aria-hidden="${S._tt?'false':'true'}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button></div>`};
 function cmView(){try{const v=localStorage.getItem('nova_cm_view');return (v==='2'||v==='4'||v==='1')?v:'1'}catch(e){return '1'}}
 function setCmView(v){const n=(v==='2'||v==='4'||v==='1')?v:'1';try{localStorage.setItem('nova_cm_view',n)}catch(e){}return n}
 function cycleCmView(){const o=['1','2','4'],c=cmView();return setCmView(o[(o.indexOf(c)+1)%3])}
@@ -4656,14 +4723,22 @@ const age=b=>{const d=new Date(b),n=new Date();let a=n.getFullYear()-d.getFullYe
 const info=id=>{const f=D.pf[id];if(!f)return[];const me=id=='me',w=k=>me||f[k],t=k=>me&&!f[k]?'（仅自己可见）':'',r=[];if(f.b&&w('bp'))r.push('🎂 出生于 '+f.b.replace(/^(\d+)-(\d+)-(\d+)$/,'$1年$2月$3日')+t('bp'));if(f.b&&w('ap'))r.push('🎈 '+age(f.b)+' 岁'+t('ap'));if(f.g&&w('gp'))r.push('👤 '+f.g+t('gp'));return r};
 const prof=id=>{const u=P(id),me=id=='me',n=k=>{if(typeof usingNet==='function'&&usingNet()){const c=me?S.followCounts:S.userSocial;if(c)return k==0?(c.following||c.followingCount||0):(c.followers||c.followerCount||0)}return D.f.filter(e=>e[k]==id).length},f=typeof isFollowed==='function'?isFollowed(id):fol('me',id),IN=info(id),fl=(typeof usingNet==='function'&&usingNet()?(id=='me'?(S.following||[]):(S.userFollowing||[])):D.f.filter(e=>e[0]==id).map(e=>e[1]));
 const tab=S.mt==='photos'?'photos':'all';
-const posts=(typeof postsOf==='function'?postsOf(id):D.p.filter(p=>p.a==id));
+/* 资料页帖子：联网时直接问服务器要该作者的帖子（GET /api/posts?author=），不再只从已加载的首页缓存里筛；
+   否则刚发的帖子还没进首页缓存时，资料页会显示 0 条。 */
+const net=typeof usingNet==='function'&&usingNet();
+if(net&&typeof loadProfilePosts==='function')loadProfilePosts(id);
+const srvPosts=(typeof profilePostsOf==='function'?profilePostsOf(id):null);
+const posts=srvPosts||(typeof postsOf==='function'?postsOf(id):D.p.filter(p=>p.a==id));
+const postTotal=(typeof profileTotalOf==='function'?profileTotalOf(id):null);
+const postCount=postTotal!=null?postTotal:posts.length;
+const ppCur=net&&S.profilePosts?S.profilePosts[typeof profileKey==='function'?profileKey(id):String(id)]:null;
 const photos=posts.filter(p=>p.media&&p.media.length);
 const dec=me&&typeof vipDecoOn==='function'&&vipDecoOn();
 const acts=me?`<div class="fr"><button class="pb" data-a="panel">面板</button><button class="pb s" data-a="compose">创建</button></div>`:`<div class="fr"><button class="pb${f?' s':''}" data-a="fol" data-v="${id}">${f?'已关注':'关注'}</button>${typeof friendBtns==='function'?friendBtns(id):''}${id=='notice'?'':`<button class="pb s" data-a="dm" data-v="${id}">消息</button>`}${typeof safetyBtns==='function'?safetyBtns(id):''}</div>`;
 const ov=`<div class="card" style="padding:12px 16px"><div class="fr" style="justify-content:space-between;padding:0"><b style="font-size:17px">总览</b>${me?'<button class="lk" data-a="edit" style="color:var(--ac)">查看全部</button>':''}</div>${IN.length?IN.map(x=>`<div class="ln2">${x}</div>`).join(''):'<small>还没有公开的资料</small>'}</div>`;
 const photoGrid=photos.length?`<div class="fmedia n2 prof-ph" style="margin:8px 0">${photos.flatMap(p=>(p.media||[]).map(m=>{const x=typeof mItem==='function'?mItem(m):(typeof m==='string'?{url:m}:m);const src=x.url?` src="${esc(x.url)}"`:x.id?` data-mid="${esc(x.id)}"`:'';if(!src)return '';return (typeof mKind==='function'&&mKind(x)==='video')?`<span class="mv" data-a="post" data-v="${p.id}"><video${src} muted playsinline preload="metadata"></video></span>`:`<img${src} alt="" data-a="post" data-v="${p.id}">`})).join('')}</div>`:'<p class="em">还没有照片或视频</p>';
-const body=tab==='photos'?photoGrid:`${ov}${fl.length?`<div class="card"><div class="fr" style="justify-content:space-between;padding:12px 16px 0"><b style="font-size:17px">好友 / 关注</b><button class="lk" data-a="fl" data-v="following|${id}" style="color:var(--ac)">查看全部</button></div><div class="ppl" style="border:0">${fl.map(i=>`<button data-a="user" data-v="${i}">${av(i,52)}<span>${esc(P(i).n)}</span></button>`).join('')}</div></div>`:''}${me?`<div class="comp"><span>${av('me',40)}</span><button class="p" data-a="compose">分享一下你的新鲜事</button></div>`:''}${posts.map(p=>pc(p)).join('')||'<p class="em">这里还没有内容</p>'}`;
-return `<div class="cvr tall${dec?' dec':''}"${dec?' data-dec="gold"':''} style="${lookCss(pfCoverOf(me,id),cove(id))}"${lookMbg(pfCoverOf(me,id))}>${me?'<button class="cam" data-a="cover">更换背景</button>':''}</div><div class="pf ovl${dec?' dec':''}"${dec?' data-dec="gold"':''}><div class="avw ovl${dec?' dec':''}"${dec?' data-dec="gold"':''}>${av(id,80)}${me?'<button class="cam avcam" data-a="cover" aria-label="更换头像" title="更换头像">'+(typeof icLine==='function'?icLine('camera'):'更换头像')+'</button>':''}</div>${dec?'<span class="pdec" data-dec="gold" role="img" aria-label="VEXO VIP 资料装饰"></span>':''}<h2 class="nmb nbc">${nmB(u)}</h2><div class="handle">@${u.h}</div>${typeof internalTag==='function'?internalTag(id):''}${u.b?`<p class="bio">${esc(u.b)}</p>`:''}<div class="sts r7"><span><b>${fmtCount(posts.length)}</b>帖子</span><button data-a="fl" data-v="followers|${id}"><b>${fmtCount(n(1))}</b>粉丝</button><button data-a="fl" data-v="following|${id}"><b>${fmtCount(n(0))}</b>关注</button></div>${acts}</div><div class="seg"><button data-a="mt" data-v="all" class="${tab=='all'||tab=='about'?'on':''}">全部</button><button data-a="mt" data-v="photos" class="${tab=='photos'?'on':''}">照片</button></div>${body}`};
+const body=tab==='photos'?photoGrid:`${ov}${fl.length?`<div class="card"><div class="fr" style="justify-content:space-between;padding:12px 16px 0"><b style="font-size:17px">好友 / 关注</b><button class="lk" data-a="fl" data-v="following|${id}" style="color:var(--ac)">查看全部</button></div><div class="ppl" style="border:0">${fl.map(i=>`<button data-a="user" data-v="${i}">${av(i,52)}<span>${esc(P(i).n)}</span></button>`).join('')}</div></div>`:''}${me?`<div class="comp"><span>${av('me',40)}</span><button class="p" data-a="compose">分享一下你的新鲜事</button></div>`:''}${ppCur&&ppCur.loading&&!posts.length?'<p class="em">正在读取…</p>':(posts.map(p=>pc(p)).join('')||'<p class="em">这里还没有内容</p>')}${ppCur&&ppCur.cursor?`<div style="padding:16px"><button class="pb s" style="width:100%" data-a="moreprof" data-v="${id}">加载更多</button></div>`:''}`;
+return `<div class="cvr tall${dec?' dec':''}"${dec?' data-dec="gold"':''} style="${lookCss(pfCoverOf(me,id),cove(id))}"${lookMbg(pfCoverOf(me,id))}>${me?'<button class="cam" data-a="cover">更换背景</button>':''}</div><div class="pf ovl${dec?' dec':''}"${dec?' data-dec="gold"':''}><div class="avw ovl${dec?' dec':''}"${dec?' data-dec="gold"':''}>${av(id,80)}${me?'<button class="cam avcam" data-a="cover" aria-label="更换头像" title="更换头像">'+(typeof icLine==='function'?icLine('camera'):'更换头像')+'</button>':''}</div>${dec?'<span class="pdec" data-dec="gold" role="img" aria-label="VEXO VIP 资料装饰"></span>':''}<h2 class="nmb nbc">${nmB(u)}</h2><div class="handle">@${u.h}</div>${typeof internalTag==='function'?internalTag(id):''}${u.b?`<p class="bio">${esc(u.b)}</p>`:''}<div class="sts r7"><span><b>${fmtCount(postCount)}</b>帖子</span><button data-a="fl" data-v="followers|${id}"><b>${fmtCount(n(1))}</b>粉丝</button><button data-a="fl" data-v="following|${id}"><b>${fmtCount(n(0))}</b>关注</button></div>${acts}</div><div class="seg"><button data-a="mt" data-v="all" class="${tab=='all'||tab=='about'?'on':''}">全部</button><button data-a="mt" data-v="photos" class="${tab=='photos'?'on':''}">照片</button></div>${body}`};
 const tMe=()=>`<div class="pg"><div class="top"><h1>@${P('me').h}</h1><button class="ib" data-a="go" data-v="set" aria-label="设置" style="font-size:14px;width:auto;padding:0 12px;border-radius:22px">设置</button></div><div class="sc">${prof('me')}</div></div>`;
 
 /* ===== 31_games.js ===== */
@@ -5733,7 +5808,7 @@ const cmts=id=>{
 function cmRootOf(cid){const all=(S.comments&&S.commentPost)?S.comments:D.c;let c=all.find(x=>x.id==cid),n=0;while(c&&c.pa&&n++<50){const up=all.find(x=>x.id==c.pa);if(!up)break;c=up}return c?c.id:cid}
 const ci=(c,depth)=>{const s=depth>=1,collapse=(c.depth!=null?c.depth:depth)>=2,rt=c.replyTo,who=rt&&(rt.author&&(rt.author.displayName||rt.author.username)||'');const hint=collapse&&who?`<span class="hint">回复 @${esc(who)}</span> `:((c.depth>=1||s)&&who&&depth>=2?`<span class="hint">回复 @${esc(who)}</span> `:'');const tm=typeof fmtTime==='function'&&c.at?fmtTime(c.at):(c.t||'');const ctx=!c.deleted&&typeof txSplit==='function'?txSplit(c.x):{t:c.x||'',imgs:[]};const cimg=(ctx.imgs.length&&typeof mediaHTML==='function'?mediaHTML(ctx.imgs,0,''):'')+(ctx.links&&ctx.links.length&&typeof lkCards==='function'?lkCards(ctx.links,c,true):'');const ctr=!c.deleted&&(ctx.t||'').trim()&&typeof trCan==='function'&&trCan();return `<div class="cm${s?' sub':''}" data-cid="${c.id}" data-depth="${c.depth||depth||0}">${c.ext||(c.a&&String(c.a).startsWith('ext:'))?`<span data-a="extauthor" data-v="${c.a}">${av(c.a,s?28:34)}</span>`:av(c.a,s?28:34)}<div class="gr"><div class="cb"><b class="nmb"${c.ext||(c.a&&String(c.a).startsWith('ext:'))?` data-a="extauthor" data-v="${c.a}"`:''}>${nmB(P(c.a))}</b> ${hint}${c.deleted?'<i style="color:var(--t3)">'+(esc(c.x)||'（已删除）')+'</i>':(typeof atrBody==='function'?atrBody('c:'+c.id,ctx.t,c):esc(ctx.t))}</div>${cimg?`<div class="cimg">${cimg}</div>`:''}${!c.deleted&&typeof trBox==='function'?trBox('c:'+c.id):''}${c.deleted&&!(c.replyCount)?`<small style="display:block;padding-left:4px">${tm}</small>`:`<small style="display:block;padding-left:4px">${tm}${c.deleted?'':` · <button class="lk${c.ml?' on':''}" data-a="cl" data-v="${c.id}">赞${c.l?' '+c.l:''}</button> · <button class="lk" data-a="rp" data-v="${c.id}">回复</button>${ctr?` · <button class="lk" data-a="trc" data-v="${c.id}">${trLabel('c:'+c.id)}</button>`:''}`}${c.a=='me'&&!c.deleted?` · <button class="lk dg" data-a="delc" data-v="${c.id}">删除</button>`:''}</small>`}</div></div>`};
 const inbar=(k,ph,btn,v,extra='')=>{if(Array.isArray(extra))return cbBar(k,ph,btn,v,extra);return `<div class="inrow">${extra}<textarea class="inta" rows="1" data-grow="5" enterkeyhint="enter" data-d="${k}" data-max="${k=='chin'?textLimit('chat'):k=='cmin'?textLimit('channel'):k=='cin'?280:textLimit('post')}" placeholder="${ph}" autocomplete="off"></textarea><button class="pb" data-a="${btn}" data-v="${v}" data-for="${k}" disabled>发送</button></div>`};
-const pPost=id=>{const p=(typeof feedSrc==='function'?feedSrc():D.p).find(x=>x.id==id)||D.p.find(x=>x.id==id)||(S.postCache&&S.postCache[String(id)]);if(!p)return sub('帖子')+'<p class="em">帖子不存在</p>';const all=typeof commentsOf==='function'?commentsOf(id):D.c;const rc=S.reply&&all.find(c=>c.id==S.reply);
+const pPost=id=>{const p=(typeof feedSrc==='function'?feedSrc():D.p).find(x=>x.id==id)||D.p.find(x=>x.id==id)||(S.postCache&&S.postCache[String(id)]);if(!p){/* 不在首页缓存里也别直接判死刑：向服务器取一次单条（GET /api/posts/:id），取到了就重绘 */if(S._onePostMiss&&S._onePostMiss[id])return sub('帖子')+'<p class="em">帖子不存在</p>';if(typeof usingNet==='function'&&usingNet()&&typeof loadOnePost==='function')loadOnePost(id).then(np=>{if(np&&typeof render==='function')render()});return sub('帖子')+'<p class="em">正在加载…</p>'}const all=typeof commentsOf==='function'?commentsOf(id):D.c;const rc=S.reply&&all.find(c=>c.id==S.reply);
 return `<div class="pg">${sub('帖子')}<div class="sc">${pc(p,1)}<div class="shd">评论</div>${cmts(id)}</div>${rc?`<div class="rt">回复 ${esc(P(rc.a).n)}<button class="lk" data-a="rpx">取消</button></div>`:''}${inbar('cin',rc?'写一条回复':'写一条评论','cs',id,typeof trInBtn==='function'?trInBtn(id):'')}</div>`};
 const pUser=id=>{
   const hid=S.userView&&String(S.userView.id)===String(id)&&S.userView.hidden;
@@ -6318,8 +6393,8 @@ const gm=(id,x)=>{(D.m[id]=D.m[id]||[]).push(['me','s','刚刚','',x,newId()])};
 const cvDrop=id=>{D.cv=D.cv.filter(c=>c.id!=id);delete D.m[id];if(Array.isArray(S.conversations))S.conversations=S.conversations.filter(c=>c.id!=id);if(S.messages)delete S.messages[id];if(S.drafts)delete S.drafts[id];if(typeof clearChatDraft==='function')try{clearChatDraft(id)}catch(e){}S.st=S.st.filter(p=>p!='chat:'+id&&p!='gi:'+id&&p!='pjws:'+id)};
 const gx=id=>{cvDrop(id);S.sh=null;T('已退出群聊')};
 const cvf=v=>(typeof cvSrc==='function'?cvSrc():D.cv).find(c=>c.id==v);
-const A={tab:v=>{const again=v=='home'&&S.tab=='home'&&!(S.st&&S.st.length)&&!S.sh;S.tab=v;S.st=[];S.sh=null;S.reply=null;const after=()=>{if(typeof render==='function')render()};if(v=='home'&&again)S.ptr=1;if(v=='home'&&typeof usingNet==='function'&&usingNet()&&typeof refreshFeedSafe==='function')refreshFeedSafe();if(v=='cm'&&typeof usingNet==='function'&&usingNet()&&typeof loadCommunities==='function')loadCommunities().then(after);if(v=='co'&&typeof coLoad==='function')coLoad().then(after);if(v=='me'&&typeof usingNet==='function'&&usingNet()&&typeof loadFollows==='function')loadFollows().then(after);if(v=='chat'&&typeof usingNet==='function'&&usingNet()){const jobs=[];if(typeof loadConversations==='function')jobs.push(loadConversations());if(typeof loadFriends==='function')jobs.push(loadFriends());if(typeof loadMsgRequests==='function')jobs.push(loadMsgRequests());Promise.all(jobs).then(after)}},go:v=>{S.st.push(v);S.sh=null},back:()=>{S.st.pop();S.reply=null},x:()=>{S.sh=null},morefeed:()=>typeof loadMoreFeed==='function'&&loadMoreFeed(),newposts:()=>{if(typeof applyFeedPending==='function')applyFeedPending();S.ptr=1},feed:v=>{S.feed=v;if(typeof usingNet==='function'&&usingNet()&&typeof loadFeed==='function')return loadFeed()},
-user:v=>{if(v&&(String(v).startsWith('ext:')||(typeof findExtPost==='function'&&findExtPost(v))))return A.extauthor(v);if(v=='me'){S.tab='me';S.st=[];S.sh=null}else{A.go('user:'+v);if(typeof loadUserCard==='function')return loadUserCard(v).then(()=>{if(typeof render==='function')render()})}},extauthor:v=>{const id=String(v||'');const u=typeof P==='function'?P(id):null;const name=u&&u.n?u.n:id.replace(/^ext:[^:]+:/,'');const post=(S.posts||[]).concat(Object.values(S.postCache||{})).find(p=>String(p.a)===id||(p.source&&('ext:'+p.source+':')===id.slice(0,id.lastIndexOf(':')+1)));const lab=(post&&post.sourceLabel)||(typeof extSrcLabel==='function'&&/^ext:[^:]+:/.test(id)?extSrcLabel({source:id.split(':')[1]}):(id.startsWith('ext:hn:')?'来自 HN':id.startsWith('ext:v2ex:')?'来自 V2EX':'外部作者'));const url=post&&post.sourceUrl;T(name+' · '+lab);if(url){S._extUrl=url} },extlink:v=>{const url=String(v||S._extUrl||'');if(!url)return;try{if(typeof window!=='undefined'&&window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.Browser)return window.Capacitor.Plugins.Browser.open({url});}catch(e){}if(typeof window!=='undefined')window.open(url,'_blank','noopener');},post:v=>{A.go('post:'+v);if(typeof usingNet==='function'&&usingNet())return loadComments(v)},
+const A={tab:v=>{const again=v=='home'&&S.tab=='home'&&!(S.st&&S.st.length)&&!S.sh;S.tab=v;S.st=[];S.sh=null;S.reply=null;const after=()=>{if(typeof render==='function')render()};if(v=='home'&&again)S.ptr=1;if(v=='home'&&typeof usingNet==='function'&&usingNet()&&typeof refreshFeedSafe==='function')refreshFeedSafe();if(v=='cm'&&typeof usingNet==='function'&&usingNet()&&typeof loadCommunities==='function')loadCommunities().then(after);if(v=='co'&&typeof coLoad==='function')coLoad().then(after);if(v=='me'&&typeof usingNet==='function'&&usingNet()&&typeof loadFollows==='function')loadFollows().then(after);if(v=='chat'&&typeof usingNet==='function'&&usingNet()){const jobs=[];if(typeof loadConversations==='function')jobs.push(loadConversations());if(typeof loadFriends==='function')jobs.push(loadFriends());if(typeof loadMsgRequests==='function')jobs.push(loadMsgRequests());Promise.all(jobs).then(after)}},go:v=>{S.st.push(v);S.sh=null},back:()=>{S.st.pop();S.reply=null},x:()=>{S.sh=null},morefeed:()=>typeof loadMoreFeed==='function'&&loadMoreFeed(),moreprof:v=>typeof loadProfilePosts==='function'&&loadProfilePosts(v,true),newposts:()=>{if(typeof applyFeedPending==='function')applyFeedPending();S.ptr=1},feed:v=>{S.feed=v;if(typeof usingNet==='function'&&usingNet()&&typeof loadFeed==='function')return loadFeed()},
+user:v=>{if(v&&(String(v).startsWith('ext:')||(typeof findExtPost==='function'&&findExtPost(v))))return A.extauthor(v);if(v=='me'){S.tab='me';S.st=[];S.sh=null}else{A.go('user:'+v);const jobs=[];if(typeof loadUserCard==='function')jobs.push(loadUserCard(v));if(typeof loadProfilePosts==='function')jobs.push(loadProfilePosts(v));if(jobs.length)return Promise.all(jobs).then(()=>{if(typeof render==='function')render()})}},extauthor:v=>{const id=String(v||'');const u=typeof P==='function'?P(id):null;const name=u&&u.n?u.n:id.replace(/^ext:[^:]+:/,'');const post=(S.posts||[]).concat(Object.values(S.postCache||{})).find(p=>String(p.a)===id||(p.source&&('ext:'+p.source+':')===id.slice(0,id.lastIndexOf(':')+1)));const lab=(post&&post.sourceLabel)||(typeof extSrcLabel==='function'&&/^ext:[^:]+:/.test(id)?extSrcLabel({source:id.split(':')[1]}):(id.startsWith('ext:hn:')?'来自 HN':id.startsWith('ext:v2ex:')?'来自 V2EX':'外部作者'));const url=post&&post.sourceUrl;T(name+' · '+lab);if(url){S._extUrl=url} },extlink:v=>{const url=String(v||S._extUrl||'');if(!url)return;try{if(typeof window!=='undefined'&&window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.Browser)return window.Capacitor.Plugins.Browser.open({url});}catch(e){}if(typeof window!=='undefined')window.open(url,'_blank','noopener');},post:v=>{A.go('post:'+v);if(typeof usingNet==='function'&&usingNet())return loadComments(v)},
 rx:v=>{S.sh={t:'rx',id:v}},rxp:v=>{const[i,j]=v.split('|'),k=+j,apply=(p,r,m)=>{if(!p)return;p.r=r||p.r;p.m=m};const loc=(typeof feedSrc==='function'?feedSrc():D.p).find(x=>x.id==i)||D.p.find(x=>x.id==i);if(MODE==='account'&&NET&&SESSION)return api('POST','/api/posts/'+i+'/react',{index:k}).then(r=>{if(r.s!==200){T(errMsg(r,'表态失败'));return}apply(loc,r.j.reactions,r.j.myReaction);S.sh=null});if(!loc)return;if(loc.m==k){loc.r[k]--;loc.m=-1}else{if(loc.m>=0)loc.r[loc.m]--;loc.r[k]++;loc.m=k}S.sh=null},
 more:v=>{S.sh={t:'more',id:v}},copy:v=>{const p=(typeof feedSrc==='function'?feedSrc():D.p).find(x=>x.id==v)||D.p.find(x=>x.id==v);try{navigator.clipboard.writeText(p?p.x:'').catch(()=>{})}catch(e){}S.sh=null;T('已复制')},report:()=>{S.sh=null;T('已记录（仅演示，不会发送给任何人）')},edp:v=>{S.sh={t:'edp',id:v}},
 delp:v=>{const go=()=>{if(typeof repostForget==='function')repostForget(v);D.p=D.p.filter(p=>p.id!=v);D.c=D.c.filter(c=>c.p!=v);if(S.posts)S.posts=S.posts.filter(p=>p.id!=v);S.sh=null;if(S.st[S.st.length-1]=='post:'+v)S.st.pop();T('已删除')};if(MODE==='account'&&NET&&SESSION)return api('POST','/api/posts/'+v+'/delete',{}).then(r=>{if(r.s!==200){T(errMsg(r,'无法删除'));return}go()});go()},savep:v=>{const x=(S.d.ep||'').trim(),mx=textLimit('post');if(!ok(x,mx))return T('动态最多 '+mx+' 字');const apply=p=>{const L=typeof feedSrc==='function'?feedSrc():D.p;const it=L.find(i=>i.id==v);if(it){it.x=x;it.edited=1}const loc=D.p.find(i=>i.id==v);if(loc)loc.x=x;S.sh=null;T('已保存')};if(MODE==='account'&&NET&&SESSION)return api('POST','/api/posts/'+v+'/edit',{text:x}).then(r=>{if(r.s!==200){T(errMsg(r,'保存失败'));return}apply(r.j.post)});apply()},

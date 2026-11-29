@@ -1,0 +1,28 @@
+# VEXO 用户端 — Windows 安装版
+appId: app.nova.client
+productName: VEXO
+copyright: Copyright © 2026 VEXO
+directories:
+  output: dist-electron
+  buildResources: build
+files:
+  - dist/**/*
+  - electron/main.cjs
+  - electron/preload.cjs
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-setup-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: VEXO
+  installerIcon: build/image.ico
+  uninstallerIcon: build/image.ico
+  installerHeaderIcon: build/image.ico
