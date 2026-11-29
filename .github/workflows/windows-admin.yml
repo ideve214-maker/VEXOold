@@ -1,0 +1,45 @@
+name: Windows 桌面版（管理端）
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 20261121-0215-admin-2.0.9-ai-personas
+    paths:
+      - admin/src/**
+      - admin/scripts/**
+      - admin/vite.spa.config.ts
+      - admin/electron/**
+      - admin/electron-builder.yml
+      - admin/build/**
+      - admin/package.json
+      - admin/package-lock.json
+      - .github/workflows/windows-admin.yml
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - name: 安装管理端依赖
+        run: npm ci
+      - name: 构建管理端静态包（后端 https://47.239.0.90，不带手机热更新）
+        env:
+          VITE_NOVA_API_BASE: https://47.239.0.90
+          VITE_NOVA_API_SCHEME: https
+          NOVA_REQUIRE_UPDATE_URL: "0"
+        run: npm run build:spa
+      - name: 打包 Windows 安装程序
+        run: npx electron-builder --win --x64 --publish never
+      - name: 上传安装程序
+        uses: actions/upload-artifact@v4
+        with:
+          name: VEXO-admin-windows-x64
+          path: admin/dist-electron/*.exe
+          if-no-files-found: error
