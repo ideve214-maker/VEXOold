@@ -28,6 +28,7 @@ import * as remote from "./remote";
 import { resolveAvatar } from "./avatar";
 import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_TITLE_MAX, countChars } from "./backend";
 import { SESSION_KEY, STORE_KEY, clearAuthStorage, migrateAdminStorage } from "./storage-keys";
+import { decideBootSession } from "./session-validation";
 
 import { usersListQuery, type UserKind } from "./users-filter";
 export type { ConnectionStatus } from "./backend";
@@ -219,6 +220,45 @@ function clearLocalAuth() {
     } catch {
       /* private mode */
     }
+  }
+}
+
+let meRecheckTimer = 0;
+
+/** 启动时重验一次会话的延迟（毫秒）。只安排一次，不是轮询。 */
+const ME_RECHECK_MS = 15000;
+
+/**
+ * 用保存的令牌确认一次会话。401/403 才说明会话真的死了，这时清令牌、退回登录页。
+ * 超时、5xx 等暂时的失败不断开登录：令牌和登录态都保留，15 秒后重验一次；
+ * 再失败也不踢人，等下次接口调用返回 401 时再由统一的 401 处理退出。
+ */
+async function revalidateStoredSession(allowRetry = true): Promise<void> {
+  if (typeof window === "undefined") return;
+  if (meRecheckTimer) {
+    window.clearTimeout(meRecheckTimer);
+    meRecheckTimer = 0;
+  }
+  const token = (loadConfig().token || "").trim();
+  if (!token) return;
+  const me = await remote.remoteMe();
+  if (me.ok) {
+    useAdmin.setState({ authed: true, adminProfile: me.data, adminName: me.data.username, booted: true });
+    return;
+  }
+  if (decideBootSession(me) === "logout") {
+    clearLocalAuth();
+    useAdmin.setState({ authed: false, adminProfile: null, nav: { name: "home" }, history: [] });
+    writeHash({ name: "home" });
+    return;
+  }
+  if (allowRetry) {
+    const timer = window.setTimeout(() => {
+      void revalidateStoredSession(false);
+    }, ME_RECHECK_MS);
+    meRecheckTimer = timer;
+    const unref = (timer as unknown as { unref?: () => void }).unref;
+    if (typeof unref === "function") unref.call(timer);
   }
 }
 
@@ -1625,14 +1665,7 @@ export function hydrateAdmin() {
         }
       }
       if (token && sessionOk) {
-        const me = await remote.remoteMe();
-        if (me.ok) {
-          useAdmin.setState({ authed: true, adminProfile: me.data, adminName: me.data.username, booted: true });
-        } else {
-          clearLocalAuth();
-          useAdmin.setState({ authed: false, adminProfile: null, nav: { name: "home" }, history: [] });
-          writeHash({ name: "home" });
-        }
+        await revalidateStoredSession();
       } else if (useAdmin.getState().authed && !token) {
         useAdmin.setState({ authed: false, adminProfile: null, nav: { name: "home" }, history: [] });
         writeHash({ name: "home" });

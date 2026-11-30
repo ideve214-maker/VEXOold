@@ -13,7 +13,10 @@ import { readPostMeta, type PostCategory, type PostMeta } from "./post-category.
 
 import { CONFIG_KEY } from "./storage-keys.ts";
 export { CONFIG_KEY };
-export const DEFAULT_TIMEOUT_MS = 4000;
+// fix12：服务端事件循环偶尔被重查询堵住几秒（见服务端 fix12），4 秒超时不够用，
+// 管理端自检还没跑完就断开，显示“网络异常 / 部分功能暂不可用”。放宽到 12 秒，
+// 让自检有时间跑完；服务端修好后响应一般在 1 秒以内，这个值只是上限。
+export const DEFAULT_TIMEOUT_MS = 12000;
 
 /** 当前已知 + 规划中的管理端路径。新后端只要路径相近，就可以直接接上。 */
 export const DEFAULT_ENDPOINT_MAP = {
@@ -829,7 +832,7 @@ export async function probeConnection(baseUrl?: string, timeoutMs?: number, quic
   for (const name of extra) {
     if (name === "health" || name === "version" || name === "vipCatalog") continue;
     if (remain() < 600) break;
-    const res = await apiRequest(name, { baseUrl: base, timeoutMs: Math.min(1500, remain()) });
+    const res = await apiRequest(name, { baseUrl: base, timeoutMs: Math.min(3000, remain()) });
     if (res.status === 401 || res.status === 403) {
       status.authRequired[name] = res.path;
     } else if (res.ok && res.status && res.status !== 404) {
