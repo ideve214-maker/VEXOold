@@ -70,16 +70,17 @@ export function parseCrowdsecDecisions(json) {
   const arr = Array.isArray(json) ? json : (json && Array.isArray(json.decisions) ? json.decisions : []);
   return arr.map((d) => {
     if (!d || typeof d !== 'object') return null;
-    const ip = stripScopePrefix(d.value ?? d.ip ?? d.Value);
+    const src = (d.source && typeof d.source === 'object') ? d.source : null;
+    const ip = stripScopePrefix(src?.value ?? src?.ip ?? d.value ?? d.ip ?? d.Value);
     if (!ip) return null;
     return {
       id: asNum(d.id ?? d.ID, 0),
       ip,
-      scope: asStr(d.scope ?? d.Scope).toLowerCase() || 'ip',
+      scope: asStr(d.scope ?? d.Scope ?? src?.scope).toLowerCase() || 'ip',
       reason: asStr(d.scenario ?? d.reason ?? d.Scenario ?? d.Reason),
       action: asStr(d.type ?? d.action ?? d.Type ?? d.Action).toLowerCase() || 'ban',
-      source: asStr(d.source ?? d.origin ?? d.Source ?? d.Origin),
-      country: asStr(d.country ?? d.Country),
+      source: asStr(typeof d.source === 'string' ? d.source : d.origin ?? d.Source ?? d.Origin),
+      country: asStr(src?.cn ?? d.country ?? d.Country),
       events: asNum(d.events ?? d.events_count ?? d.Events),
       expiration: asStr(d.duration ?? d.until ?? d.expiration ?? d.Duration ?? d.Until ?? d.Expiration),
       createdAt: asStr(d.created_at ?? d.createdAt ?? d.Created_at),
@@ -87,12 +88,15 @@ export function parseCrowdsecDecisions(json) {
   }).filter(Boolean);
 }
 
-/** cscli alerts list -o json：一行一个告警事件。字段兼容新旧版本。 */
+/** cscli alerts list -o json：一行一个告警事件。字段兼容新旧版本。
+ * 实测（2026-11-30）：IP 不在顶层，而在 source 里
+ * （source: {ip, value, cn, as_number, as_name, scope}）。 */
 export function parseCrowdsecAlerts(json) {
   const arr = Array.isArray(json) ? json : (json && Array.isArray(json.alerts) ? json.alerts : []);
   return arr.map((a) => {
     if (!a || typeof a !== 'object') return null;
-    const ip = stripScopePrefix(a.value ?? a.ip ?? a.Value);
+    const src = (a.source && typeof a.source === 'object') ? a.source : null;
+    const ip = stripScopePrefix(src?.value ?? src?.ip ?? a.value ?? a.ip ?? a.Value);
     if (!ip) return null;
     const rawDecisions = Array.isArray(a.decisions) ? a.decisions : [];
     const decisions = rawDecisions.map((x) => {
@@ -103,12 +107,15 @@ export function parseCrowdsecAlerts(json) {
       }
       return '';
     }).filter(Boolean);
+    const asNumStr = src?.as_number != null ? String(src.as_number) : '';
+    const asName = asStr(src?.as_name);
+    const asField = asStr(a.as ?? a.AS ?? (asNumStr ? asNumStr + (asName ? ' ' + asName : '') : ''));
     return {
       id: asNum(a.id ?? a.ID, 0),
       ip,
       reason: asStr(a.scenario ?? a.reason ?? a.Scenario ?? a.Reason),
-      country: asStr(a.country ?? a.Country),
-      as: asStr(a.as ?? a.AS),
+      country: asStr(src?.cn ?? a.country ?? a.Country),
+      as: asField,
       decisions,
       events: asNum(a.events_count ?? a.events ?? a.Events),
       createdAt: asStr(a.created_at ?? a.createdAt ?? a.Created_at),

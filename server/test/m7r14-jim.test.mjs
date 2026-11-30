@@ -4,11 +4,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
 import {createApp} from '../index.mjs';
 import {
   createJuggleimAdapter, encodeContent, decodeContent, signRequest,
-  normalizeMode, recallAllowed, derivedJimMsgId, REQUIRED_SERVER_SETTINGS,
+  normalizeMode, recallAllowed, derivedJimMsgId, firstDataRow, REQUIRED_SERVER_SETTINGS,
 } from '../juggleim.mjs';
 import {runMigration} from '../scripts/migrate-chat-to-jim.mjs';
 
@@ -57,12 +61,13 @@ function makeJimStub({fail = false, hang = false} = {}) {
       const id = 'jim' + (++seq);
       const msg = {msg_id: id, sender_id: String(body.sender_id), target_id: String(body.target_id), channel: u.includes('/group/') ? 2 : 1, msg_time: (clock += 1000), msg_content: body.msg_content};
       sent.push(msg);
-      return json({code: 0, msg: 'success', data: {msg_id: id, msg_time: msg.msg_time, msg_seq: seq}});
+      // 真实接口的 data 是数组（每接收方一条），不是对象（2026-11-30 实测）。
+      return json({code: 0, msg: 'success', data: [{target_id: String(body.target_id), msg_id: id}]});
     }
     if (u.includes('/messages/system/send')) {
       const id = 'jim' + (++seq);
       sent.push({msg_id: id, sender_id: String(body.sender_id), target_id: String(body.target_id), channel: 1, msg_time: (clock += 1000), msg_content: body.msg_content});
-      return json({code: 0, msg: 'success', data: {msg_id: id, msg_time: clock, msg_seq: seq}});
+      return json({code: 0, msg: 'success', data: [{target_id: String(body.target_id), msg_id: id}]});
     }
     if (u.includes('/groups/add')) return json({code: 0, msg: 'success', data: {group_id: body.group_id}});
     if (u.includes('/groups/members/add')) return json({code: 0, msg: 'success', data: {}});
@@ -502,7 +507,7 @@ test('token 路由与状态路由：未配置 503；状态不含密钥', async (
     assert.equal(tok.s, 200, JSON.stringify(tok.j));
     assert.equal(tok.j.appKey, 'nova');
     assert.equal(tok.j.token, 'tok-' + a.id);
-    assert.equal(tok.j.wsUrl, 'wss://47.239.0.90/im');
+    assert.equal(tok.j.wsUrl, 'wss://47.239.0.90'); // 裸 host：SDK 自己拼 /im
     const adm = await adminToken(base);
     const st = await call(base, 'GET', '/api/admin/jim/status', null, adm);
     assert.equal(st.s, 200, JSON.stringify(st.j));
@@ -560,5 +565,75 @@ test('迁移脚本：migrate 导入 + 对账写映射；reconcile 幂等；rollb
     const rep3 = await runMigration({db: srv.db, adapter: srv.juggleim, mode: 'rollback'});
     assert.equal(rep3.reimported, 0);
     assert.equal(rep3.errors.length, 0, JSON.stringify(rep3));
+  } finally { srv.close(); }
+});
+
+test('发消息响应：data 是数组时取第一条的 msg_id（真实接口形状，2026-11-30 实测）', () => {
+  assert.equal(firstDataRow([{target_id: 'u2', msg_id: 'jim1'}]).msg_id, 'jim1');
+  assert.equal(firstDataRow({msg_id: 'jim2'}).msg_id, 'jim2');
+  assert.deepEqual(firstDataRow(null), {});
+  assert.deepEqual(firstDataRow([]), {});
+});
+
+test('回归：迁移脚本可直接执行（node:sqlite 导入须在服务器 Node 版本上可用）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jim-migrate-'));
+  try {
+    const dbPath = join(dir, 't.db');
+    const script = fileURLToPath(new URL('../scripts/migrate-chat-to-jim.mjs', import.meta.url));
+    const out = execFileSync(process.execPath, [script, 'migrate', '--dry-run', '--db', dbPath], {
+      encoding: 'utf8',
+      env: {...process.env, JIM_APP_SECRET: SECRET, NOVA_JUGGLEIM: 'pilot'},
+      timeout: 30000,
+    });
+    const rep = JSON.parse(out);
+    assert.equal(rep.mode, 'migrate');
+    assert.equal(rep.dryRun, true);
+    assert.equal(rep.conversations, 0);
+    assert.equal(rep.errors.length, 0);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('历史查询：真实 im-server 只返回 sender==target 的单向消息，单聊须双向合并', async () => {
+  // 按 2026-11-30 真机实测：from=2/target=4 只回 sender=4 的消息，
+  // from=4/target=2 只回 sender=2 的消息；群聊不受影响。
+  const store = [
+    {msg_id: 'jim-a1', sender_id: '2', target_id: '4', channel: 1, msg_time: 1000, msg_content: 'a'},
+    {msg_id: 'jim-b1', sender_id: '4', target_id: '2', channel: 1, msg_time: 2000, msg_content: 'b'},
+    {msg_id: 'jim-g1', sender_id: '2', target_id: 'g1', channel: 2, msg_time: 3000, msg_content: 'g'},
+  ];
+  const calls = [];
+  const json = (o, status = 200) => ({ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(o)});
+  const fetchImpl = async (url, opts = {}) => {
+    const u = String(url);
+    calls.push(u);
+    if (u.endsWith('/')) return {ok: true, status: 200, text: async () => 'ok-ok'};
+    if (u.includes('/hismsgs/query')) {
+      const q = new URL(u).searchParams;
+      const from = q.get('from_id'), target = q.get('target_id'), ch = Number(q.get('channel_type')) || 1;
+      // 真实行为：单聊只返回 sender_id == target_id 的消息；群聊返回该群的全部消息
+      const rows = store.filter((m) => m.channel === ch && (ch === 2
+        ? m.target_id === target
+        : m.sender_id === target && m.target_id === from));
+      return json({code: 0, msg: 'success', data: [{msgs: rows, is_finished: true}]});
+    }
+    return json({code: 0, msg: 'success', data: {}});
+  };
+  const srv = withEnv({NOVA_JUGGLEIM: 'pilot', JIM_APP_KEY: 'nova', JIM_APP_SECRET: SECRET}, () =>
+    createApp({...ADMIN, juggleimFetch: fetchImpl}));
+  const base = await listen(srv);
+  try {
+    const dm = await srv.juggleim.queryHistory({fromId: '2', targetId: '4', channelType: 1, start: 0, count: 50, order: 0});
+    assert.equal(dm.ok, true, JSON.stringify(dm));
+    assert.deepEqual(dm.msgs.map((m) => m.msg_id).sort(), ['jim-a1', 'jim-b1']);
+    // order=0 降序：最新在前
+    assert.equal(dm.msgs[0].msg_id, 'jim-b1');
+    const dmAsc = await srv.juggleim.queryHistory({fromId: '2', targetId: '4', channelType: 1, start: 0, count: 50, order: 1});
+    assert.equal(dmAsc.msgs[0].msg_id, 'jim-a1');
+    // 群聊只查一次
+    const before = calls.filter((u) => u.includes('/hismsgs/query')).length;
+    const g = await srv.juggleim.queryHistory({fromId: '2', targetId: 'g1', channelType: 2, start: 0, count: 50, order: 0});
+    assert.equal(g.ok, true);
+    assert.deepEqual(g.msgs.map((m) => m.msg_id), ['jim-g1']);
+    assert.equal(calls.filter((u) => u.includes('/hismsgs/query')).length, before + 1);
   } finally { srv.close(); }
 });

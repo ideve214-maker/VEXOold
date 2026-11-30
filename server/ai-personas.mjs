@@ -31,6 +31,10 @@ export const PERSONA_BADGE = 'internal';
 export const PERSONA_MODEL = 'glm-4.7-flash';
 export const SETTINGS_KEY = 'personas.settings';
 export const CREATE_BATCH = 20;
+// fix12：候选帖抽样上限。browseCand / actCand 先随机抽这么多个候选 id，再只对
+// 它们做 NOT EXISTS 查重（旧写法对 48 小时内全部候选帖逐条查重再全量排序，
+// 冷缓存时单次调用约 0.6s，快速通道每 5 秒 50 个账号轮着调，直接堵死事件循环）。
+export const CAND_SAMPLE = 200;
 export const AVATAR_ROUTE_RE = /^\/api\/admin\/ai\/personas\/accounts\/(\d+)\/avatar$/;
 export const avatarPathOf = userId => `/api/admin/ai/personas/accounts/${userId}/avatar`;
 const KINDS = ['browse', 'like', 'favorite', 'repost', 'vote', 'join_activity', 'comment', 'reply', 'post', 'join_group', 'group_post', 'follow'];
@@ -138,9 +142,13 @@ export function createAiPersonas(db, deps = {}) {
     userCounts: db.prepare("SELECT kind, COUNT(*) n FROM ai_persona_actions WHERE user_id=? AND ok=1 GROUP BY kind"),
     profileOf: db.prepare('SELECT p.display_name, p.bio, p.avatar_image, u.username FROM users u LEFT JOIN profiles p ON p.user_id=u.id WHERE u.id=?'),
     // 浏览候选：48 小时内、公开、未删未隐藏、不是自己发的、自己还没看过；真人发的优先。
+    // fix12：先随机抽 CAND_SAMPLE 个候选 id，再只对它们做 NOT EXISTS 查重（见 CAND_SAMPLE）。
+    // 抽不到（已看完）本轮返回空，下轮重新抽；真人优先的排序保持不变。
     browseCand: db.prepare(`SELECT p.* FROM posts p
-      WHERE p.deleted_at IS NULL AND COALESCE(p.admin_hidden,0)=0 AND COALESCE(p.audience,'public')='public'
-        AND p.created_at>=? AND p.author_id<>?
+      WHERE p.id IN (SELECT id FROM posts
+        WHERE deleted_at IS NULL AND COALESCE(admin_hidden,0)=0 AND COALESCE(audience,'public')='public'
+          AND created_at>=? AND author_id<>?
+        ORDER BY RANDOM() LIMIT ${CAND_SAMPLE})
         AND NOT EXISTS (SELECT 1 FROM post_views v WHERE v.post_id=p.id AND v.user_id=?)
       ORDER BY (p.author_id IN (SELECT user_id FROM ai_personas)) ASC, RANDOM() LIMIT 1`),
     aiCommentsOn: db.prepare('SELECT COUNT(*) n FROM post_comments c WHERE c.post_id=? AND c.deleted_at IS NULL AND c.author_id IN (SELECT user_id FROM ai_personas)'),
@@ -164,10 +172,13 @@ export function createAiPersonas(db, deps = {}) {
       ORDER BY RANDOM() LIMIT 1`),
     textChannel: db.prepare("SELECT * FROM community_channels WHERE community_id=? AND kind='text' AND deleted_at IS NULL ORDER BY is_default DESC, RANDOM() LIMIT 1"),
     channelRecent: db.prepare('SELECT author_id, text FROM community_messages WHERE channel_id=? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 10'),
-    // 管理端指定动作（如「手动点赞」）时：看过的帖子也可以，只排除已经做过这个动作的
+    // 管理端指定动作（如「手动点赞」）时：看过的帖子也可以，只排除已经做过这个动作的。
+    // fix12：和 browseCand 一样先抽样再查重（见 CAND_SAMPLE），免得对全部候选帖逐条查重堵住事件循环。
     actCand: db.prepare(`SELECT p.* FROM posts p
-      WHERE p.deleted_at IS NULL AND COALESCE(p.admin_hidden,0)=0 AND COALESCE(p.audience,'public')='public'
-        AND p.created_at>=? AND p.author_id<>?
+      WHERE p.id IN (SELECT id FROM posts
+        WHERE deleted_at IS NULL AND COALESCE(admin_hidden,0)=0 AND COALESCE(audience,'public')='public'
+          AND created_at>=? AND author_id<>?
+        ORDER BY RANDOM() LIMIT ${CAND_SAMPLE})
         AND NOT EXISTS (SELECT 1 FROM ai_persona_actions a WHERE a.user_id=? AND a.kind=? AND a.target='post:'||p.id AND a.ok=1)
       ORDER BY (p.author_id IN (SELECT user_id FROM ai_personas)) ASC, RANDOM() LIMIT 1`),
     myPosts: db.prepare('SELECT id FROM posts WHERE author_id=? AND deleted_at IS NULL'),
@@ -1008,8 +1019,10 @@ export function createAiPersonas(db, deps = {}) {
     }
     return {...out, aiCalls, aiTokens, aiFailures};
   }
-  function status() {
-    const s = settings(), c = counts(), t = today();
+  // fix12：today() 是对当天 11 万行日志的 GROUP BY，overview() 原来调两次
+  //（status() 里一次、overview() 自己一次）。改成算一次传进去。
+  function status(preToday) {
+    const s = settings(), c = counts(), t = preToday || today();
     return {envEnabled: env.AI_PERSONAS === '1', running: !!timer, lastTickAt, model: s.model || null, modelSource: s.model ? 'personas' : 'admin',
       accounts: {...c, creating: s.enabled ? Math.max(0, s.targetCount - c.active - c.paused) : 0}, aiReady: !!(deps.llm || (deps.adminAi && deps.adminAi.llm)),
       lastError: lastError || lastCreateError, adapter: {usingDift: adapter.usingDift},
@@ -1022,7 +1035,7 @@ export function createAiPersonas(db, deps = {}) {
         fast: {running: !!fastTimer, intervalSeconds: s.fastIntervalSeconds, batch: s.fastBatch, workers: FAST_WORKERS, lastFastAt, continuous: true, repostsToday: t.repost},
       }};
   }
-  function overview() { return {settings: settings(), status: status(), today: today(), sources: feeds.stats()}; }
+  function overview() { const t = today(); return {settings: settings(), status: status(t), today: t, sources: feeds.stats()}; }
   function actionLog(query = {}) {
     const limit = Math.min(Math.max(Number(query.limit) || 100, 1), 500);
     const kind = KINDS.includes(query.kind) ? query.kind : null;

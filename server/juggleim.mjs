@@ -8,7 +8,7 @@
 //   JIM_API_BASE（默认 http://127.0.0.1:9001）
 //   JIM_APP_KEY（默认 nova）
 //   JIM_APP_SECRET（必填；未配置时适配器 inert，聊天全部走老路）
-//   JIM_WS_URL（默认 wss://47.239.0.90/im；只发给客户端，不参与签名）
+//   JIM_WS_URL（默认 wss://47.239.0.90；只发给客户端，不参与签名）
 //   JIM_TIMEOUT_MS（默认 5000）
 // - 只做 HTTP 调用，永远不抛错、不阻塞业务。JuggleIM 不可用（未配置/超时/
 //   断网/返回非 2xx）时只记数，SQLite 老路不受影响。
@@ -26,7 +26,7 @@ import {createHash, randomBytes} from 'node:crypto';
 
 const DEFAULT_API_BASE = 'http://127.0.0.1:9001';
 const DEFAULT_APP_KEY = 'nova';
-const DEFAULT_WS_URL = 'wss://47.239.0.90/im';
+const DEFAULT_WS_URL = 'wss://47.239.0.90'; // 裸 host：SDK 会自己在后面拼 /im 和 /health，带 /im 后缀会连到 /im/im
 const DEFAULT_TIMEOUT_MS = 5000;
 const TEXT_TYPE = 'jg:text';
 const RECALL_MS = 2 * 60 * 1000; // 撤回时间窗：2 分钟，和 chats.mjs 的 RECALL_MS 一致
@@ -78,6 +78,13 @@ export function decodeContent(raw) {
     }
   } catch {}
   return {content: s, extra: null};
+}
+
+// 发消息接口的 data 是数组（每接收方一条：[{target_id, msg_id}]），不是对象；
+// 其他接口的 data 是对象。统一取第一条（对象时原样返回）。
+export function firstDataRow(data) {
+  if (Array.isArray(data)) return data[0] || {};
+  return data || {};
 }
 
 // 撤回时间窗判断（和 chats.mjs 的 recall() 同一条规则）。
@@ -275,7 +282,7 @@ export function createJuggleimAdapter({env = process.env, fetchImpl = globalThis
       body: {sender_id: String(senderId), target_id: String(targetId), msg_type: msgType, msg_content: String(msgContent ?? ''), refer_msg: referMsg || undefined, mention_info: mentionInfo || undefined, msg_id: msgId || undefined},
     });
     if (!r.ok) return noteSend({ok: false, error: r.error, status: r.status});
-    const d = r.data || {};
+    const d = firstDataRow(r.data);
     return noteSend({ok: true, msgId: d.msg_id || null, msgTime: d.msg_time || null, msgSeq: d.msg_seq || null});
   }
 
@@ -285,7 +292,7 @@ export function createJuggleimAdapter({env = process.env, fetchImpl = globalThis
       body: {sender_id: String(senderId), target_id: String(groupId), msg_type: msgType, msg_content: String(msgContent ?? ''), refer_msg: referMsg || undefined, mention_info: mentionInfo || undefined, msg_id: msgId || undefined},
     });
     if (!r.ok) return noteSend({ok: false, error: r.error, status: r.status});
-    const d = r.data || {};
+    const d = firstDataRow(r.data);
     return noteSend({ok: true, msgId: d.msg_id || null, msgTime: d.msg_time || null, msgSeq: d.msg_seq || null});
   }
 
@@ -295,7 +302,7 @@ export function createJuggleimAdapter({env = process.env, fetchImpl = globalThis
       body: {sender_id: String(senderId), target_id: String(targetId), msg_type: msgType, msg_content: String(msgContent ?? ''), msg_id: msgId || undefined},
     });
     if (!r.ok) return noteSend({ok: false, error: r.error, status: r.status});
-    const d = r.data || {};
+    const d = firstDataRow(r.data);
     return noteSend({ok: true, msgId: d.msg_id || null, msgTime: d.msg_time || null, msgSeq: d.msg_seq || null});
   }
 
@@ -338,7 +345,10 @@ export function createJuggleimAdapter({env = process.env, fetchImpl = globalThis
   }
 
   // ---- 历史查询 / 导入 ----
-  async function queryHistory({fromId, targetId, channelType, start = 0, count = 20, order = 0} = {}) {
+  // im-server 的 hismsgs/query 只返回 sender_id == target_id 的消息（单向）。
+  // 单聊必须查两个方向再合并，否则只能看到对方的消息、看不到自己发的。
+  // 群聊（channel_type=2）target 是群 id，不存在方向问题，只查一次。
+  async function queryHistoryOne({fromId, targetId, channelType, start = 0, count = 20, order = 0} = {}) {
     const q = new URLSearchParams({
       channel_type: String(Number(channelType) || 1),
       from_id: String(fromId),
@@ -349,8 +359,30 @@ export function createJuggleimAdapter({env = process.env, fetchImpl = globalThis
     });
     const r = await call('/apigateway/hismsgs/query?' + q.toString());
     if (!r.ok) return {ok: false, error: r.error, status: r.status, msgs: [], isFinished: true};
-    const d = r.data || {};
+    const d = firstDataRow(r.data);
     return {ok: true, msgs: Array.isArray(d.msgs) ? d.msgs : [], isFinished: !!d.is_finished};
+  }
+
+  async function queryHistory({fromId, targetId, channelType, start = 0, count = 20, order = 0} = {}) {
+    const ct = Number(channelType) || 1;
+    if (ct !== 1) return queryHistoryOne({fromId, targetId, channelType: ct, start, count, order});
+    const [a, b] = await Promise.all([
+      queryHistoryOne({fromId, targetId, channelType: ct, start, count, order}),
+      queryHistoryOne({fromId: targetId, targetId: fromId, channelType: ct, start, count, order}),
+    ]);
+    if (!a.ok) return a;
+    if (!b.ok) return b;
+    const seen = new Set();
+    const merged = [];
+    for (const m of [...(a.msgs || []), ...(b.msgs || [])]) {
+      const id = String(m && m.msg_id || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      merged.push(m);
+    }
+    // order=1：时间升序（最旧在前）；order=0：时间降序（最新在前）。
+    merged.sort((x, y) => (Number(x.msg_time || 0) - Number(y.msg_time || 0)) * (order ? 1 : -1));
+    return {ok: true, msgs: merged, isFinished: !!(a.isFinished && b.isFinished)};
   }
 
   async function importHisMsg({senderId, targetId, receiverId, channelType, msgTime, msgType = TEXT_TYPE, msgContent, msgId = null} = {}) {

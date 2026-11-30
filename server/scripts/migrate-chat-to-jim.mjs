@@ -26,7 +26,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync, existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
-import Database from 'node:sqlite';
+import {DatabaseSync as Database} from 'node:sqlite';
 import {createJuggleimAdapter, encodeContent, decodeContent, derivedJimMsgId} from '../juggleim.mjs';
 import {parseCiphertext} from '../e2ee.mjs';
 
@@ -188,7 +188,12 @@ export async function runMigration({db, adapter, mode = 'migrate', dryRun = fals
     for (const m of msgs) {
       const jimId = matched.get(m.id);
       if (!jimId) { report.unmapped += 1; continue; }
-      if (!dryRun && adapter.setMsgMap) adapter.setMsgMap(m.id, jimId, cv.id);
+      // setMsgMap 失败时不能算已映射（SQLite 忙时写会丢）：记下来，别静默吞掉。
+      if (!dryRun && adapter.setMsgMap && !adapter.setMsgMap(m.id, jimId, cv.id)) {
+        report.unmapped += 1;
+        report.errors.push({conv: cv.id, msg: m.id, error: 'setMsgMap failed'});
+        continue;
+      }
       report.mapped += 1;
     }
   }
@@ -212,6 +217,8 @@ async function main() {
   }
   const path = dbPath || process.env.NOVA_DB || './nova.db';
   const db = new Database(path);
+  // nova 正在跑、会并发写库：写映射行撞上锁时等一等再试，别直接丢。
+  try { db.exec('PRAGMA busy_timeout = 10000'); } catch {}
   const adapter = createJuggleimAdapter({env: process.env, db});
   if (!adapter.configured) {
     console.error('JuggleIM 未配置：请设置 JIM_APP_SECRET（以及 JIM_API_BASE / JIM_APP_KEY）。');

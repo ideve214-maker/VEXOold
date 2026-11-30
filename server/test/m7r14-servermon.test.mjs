@@ -65,6 +65,21 @@ test('解析告警：decision 对象与字符串都收敛成字符串列表', ()
   assert.equal(rows[0].as, '8075 MICROSOFT-CORP-MSN-AS-BLOCK');
 });
 
+test('解析告警：真实 cscli 形状——IP/国家/ASN 都嵌在 source 里', () => {
+  // 2026-11-30 真机 cscli alerts list -o json 实测：顶层没有 value/ip，
+  // IP 在 source.value/source.ip，国家在 source.cn，ASN 在 source.as_number/as_name。
+  const rows = parseCrowdsecAlerts([
+    {id: 1, capacity: 0, created_at: '2026-11-29T11:13:20Z', decisions: null, events_count: 1, scenario: 'crowdsecurity/http-technology-probing', source: {as_name: 'MICROSOFT-CORP-MSN-AS-BLOCK', as_number: '8075', cn: 'US', ip: '172.180.64.72', range: '172.128.0.0/10', scope: 'Ip', value: '172.180.64.72'}},
+    {id: 2, created_at: '2026-11-29T11:14:00Z', scenario: 'x', source: {}},
+  ]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].ip, '172.180.64.72');
+  assert.equal(rows[0].reason, 'crowdsecurity/http-technology-probing');
+  assert.equal(rows[0].country, 'US');
+  assert.equal(rows[0].as, '8075 MICROSOFT-CORP-MSN-AS-BLOCK');
+  assert.equal(rows[0].events, 1);
+});
+
 // ---------- 路由：鉴权与只读 ----------
 
 test('未登录返回 401；POST 同路径不是 200', async () => {
