@@ -5,10 +5,11 @@ import {ApiError} from './errors.mjs';
 
 const nid = () => 'nt_' + randomBytes(12).toString('base64url');
 
-export function createNotifications(db, {now, profile, vip, onEvent} = {}) {
+export function createNotifications(db, {now, profile, vip, onEvent, notifkit = null, notifkitEnabled = null} = {}) {
   const ins = db.prepare(`INSERT INTO notifications(id,user_id,kind,title,body,ref_type,ref_id,actor_id,created_at,dedupe_key,data)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
   const byId = db.prepare('SELECT * FROM notifications WHERE id=?');
+  const emailBy = db.prepare('SELECT email FROM users WHERE id=?');
   // before：分页游标（上一页最后一条的 createdAt），用于“加载更多”。
   const listSql = db.prepare(`SELECT * FROM notifications WHERE user_id=? AND (?=0 OR read_at IS NULL) AND (? IS NULL OR created_at < ?)
     ORDER BY created_at DESC, id DESC LIMIT ?`);
@@ -52,6 +53,18 @@ export function createNotifications(db, {now, profile, vip, onEvent} = {}) {
     }
     const row = byId.get(id);
     if (typeof onEvent === 'function') onEvent([uid], 'notification', {notification: pub(row)});
+    // 发出：收件箱写好之后再走 notifkit（异步、不等待、不阻塞）。
+    // notifkit 不可用/总开关关闭时只跳过，收件箱不受影响。
+    if (notifkit && typeof notifkit.send === 'function') {
+      try {
+        const on = typeof notifkitEnabled === 'function' ? notifkitEnabled() : true;
+        if (on) {
+          const em = emailBy.get(uid);
+          const p = notifkit.send({userId: uid, email: em ? em.email : null, kind, title: title || '', body: body || '', refType: refType || null, refId: refId || null, dedupeKey: dedupeKey || null, notificationId: id});
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch { /* 外部通知的任何异常都不能影响收件箱 */ }
+    }
     return {notification: pub(row)};
   }
 

@@ -1,12 +1,13 @@
 // r9 全站开关。管理端写入，用户端 GET /api/app/status 读取。
 import {ApiError} from './errors.mjs';
 
-const BOOL_KEYS = ['maintenance', 'registrationOpen', 'reviewRequired', 'loginProtect'];
+const BOOL_KEYS = ['maintenance', 'registrationOpen', 'reviewRequired', 'loginProtect', 'notifkit'];
 const DEFAULTS = {
   maintenance: false,
   registrationOpen: true,
   reviewRequired: false,
   loginProtect: true,
+  notifkit: true,
   maintenanceMessage: '系统维护中，请稍后再试',
 };
 
@@ -32,6 +33,7 @@ export function createFlags(db, {now = Date.now} = {}) {
       registrationOpen: asBool(map.registrationOpen, DEFAULTS.registrationOpen),
       reviewRequired: asBool(map.reviewRequired, DEFAULTS.reviewRequired),
       loginProtect: asBool(map.loginProtect, DEFAULTS.loginProtect),
+      notifkit: asBool(map.notifkit, DEFAULTS.notifkit),
       maintenanceMessage: map.maintenanceMessage != null && String(map.maintenanceMessage).trim()
         ? String(map.maintenanceMessage).slice(0, 200)
         : DEFAULTS.maintenanceMessage,

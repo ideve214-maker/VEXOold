@@ -3,6 +3,7 @@ import {isInternalAccount, INTERNAL_ACCOUNT_MSG} from './internal-account.mjs';
 import {randomBytes} from 'node:crypto';
 import {ApiError} from './errors.mjs';
 import {parseCiphertext} from './e2ee.mjs';
+import {encodeContent, decodeContent, derivedJimMsgId} from './juggleim.mjs';
 
 const nid = p => p + '_' + randomBytes(12).toString('base64url');
 const len = s => [...String(s)].length;
@@ -15,7 +16,34 @@ const NAME_MAX = 20;
 const RECALL_MS = 2 * 60 * 1000; // 撤回时间窗：2 分钟
 const PUBLIC_PIN_MAX = 5;
 
-export function createChats(db, {profile, vip, now, friends, onEvent, media, stickers, blockwords} = {}) {
+export function createChats(db, {profile, vip, now, friends, onEvent, media, stickers, blockwords, juggleim} = {}) {
+  // JuggleIM 适配器（可选；没传时全部判断为 false，聊天走 SQLite 老路）。
+  const jim = juggleim || null;
+  const jimSend = (id) => !!(jim && typeof jim.shouldSendToJim === 'function' && jim.shouldSendToJim(id));
+  const jimRead = (id) => !!(jim && typeof jim.shouldReadFromJim === 'function' && jim.shouldReadFromJim(id));
+  // JuggleIM 会话标识：单聊用 dm:<lo>:<hi>（双方用户 id），群聊直接用 NOVA
+  // 会话 id 当 JuggleIM 的 group_id（19 字符，在限制内）。
+  const jimConverIdOf = (row) => row.kind === 'group' ? String(row.id) : `dm:${row.dm_lo}:${row.dm_hi}`;
+  // mode=on 时新建会话自动建映射行（单聊只需记行；群聊还要先在 JuggleIM
+  // 建群，异步做，失败只记数）。pilot 模式下新会话不自动接入，等管理员
+  // 在管理端逐个启用。
+  function ensureJimMap(row) {
+    if (!jim || !jim.configured || jim.mode !== 'on' || typeof jim.setConvMap !== 'function') return null;
+    try {
+      const existed = jim.getConvMap ? jim.getConvMap(row.id) : null;
+      if (existed) return existed;
+      if (row.kind === 'group') {
+        if (typeof jim.createGroup === 'function') {
+          jim.createGroup({groupId: row.id, groupName: row.name || '', memberIds: mems.all(row.id).map(m => Number(m.user_id))})
+            .then(r => { if (r && r.ok) jim.setConvMap({novaConvId: row.id, jimConverId: row.id, jimGroupId: row.id, kind: 'group', e2ee: 0}); })
+            .catch(() => {});
+        }
+        return null;
+      }
+      jim.setConvMap({novaConvId: row.id, jimConverId: jimConverIdOf(row), jimGroupId: null, kind: 'dm', e2ee: 0});
+      return jim.getConvMap ? jim.getConvMap(row.id) : null;
+    } catch { return null; }
+  }
   const userBy = db.prepare('SELECT * FROM users WHERE id=?');
   const insCv = db.prepare(`INSERT INTO conversations(id,kind,name,owner_id,created_at,dm_lo,dm_hi) VALUES(?,?,?,?,?,?,?)`);
   const byId = db.prepare('SELECT * FROM conversations WHERE id=?');
@@ -175,6 +203,11 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
       out.publicPins = pinsPub.all(row.id).map(p => p.message_id);
       out.personalPins = pinsMe.all(row.id, Number(me.id)).map(p => p.message_id);
     }
+    // 客户端据此判断这个会话是否已接入 JuggleIM（收消息走 SDK 还是 SSE）。
+    if (jim && typeof jim.getConvMap === 'function') {
+      const jm = jim.getConvMap(row.id);
+      out.jim = jm ? {converId: jm.jim_conver_id, groupId: jm.jim_group_id || null, kind: jm.kind, e2ee: Number(jm.e2ee) === 1, enabled: Number(jm.enabled) === 1} : null;
+    }
     return out;
   }
 
@@ -229,6 +262,7 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
     }
     const mineM = mem.get(row.id, Number(user.id));
     if (mineM && mineM.left_at) clearLeft.run(t, row.id, Number(user.id));
+    ensureJimMap(byId.get(row.id));
     return {conversation: pub(byId.get(row.id), user), created: !mineM || !!mineM.left_at};
   }
 
@@ -248,7 +282,9 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
     insCv.run(id, 'group', name, Number(user.id), t, null, null);
     insMem.run(id, Number(user.id), 'owner', t);
     for (const oid of ids) insMem.run(id, oid, 'member', t);
-    return {conversation: pub(byId.get(id), user)};
+    const conv = pub(byId.get(id), user);
+    ensureJimMap(byId.get(id));
+    return {conversation: conv};
   }
 
   // 2.0 共创项目群：由项目模块调用，不走群角色权限（项目负责人审批即入群）
@@ -325,6 +361,11 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
     if (existed) clearLeft.run(t, id, oid);
     else insMem.run(id, oid, 'member', t);
     setRole.run('member', id, oid);
+    // 已接入 JuggleIM 的群聊：同步加人。
+    if (jimSend(id) && jim && typeof jim.addGroupMembers === 'function') {
+      const jm = jim.getConvMap ? jim.getConvMap(id) : null;
+      if (jm && jm.jim_group_id) jim.addGroupMembers({groupId: jm.jim_group_id, memberIds: [oid]}).catch(() => {});
+    }
     const out = {member: {...authorOf(oid), role: '成员', roleKey: 'member'}};
     emit([oid, ...mems.all(id).map(x => x.user_id)], 'conversation.member', {conversationId: id, ...out});
     return out;
@@ -522,6 +563,11 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
       forwardFrom: forwardFromOf(row, me),
       reactions: reactionsOf(row, me),
     };
+    // 客户端用 jimMsgId 给 SDK 收到的消息去重（同一条消息 SSE 和 SDK 各到一次）。
+    if (jim && typeof jim.getMsgMap === 'function') {
+      const mm = jim.getMsgMap(row.id);
+      if (mm) out.jimMsgId = mm.jim_msg_id;
+    }
     if (!enc && !row.deleted_at && blockwords && blockwords.personalFilter && me) {
       const f = blockwords.personalFilter(out.text, me, row.author_id);
       if (f) { out.text = f.text; out.filtered = true; out.filteredBy = f.filteredBy; }
@@ -633,8 +679,10 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
     if (stickerObj && hasSticker) {
       db.prepare('UPDATE messages SET sticker=? WHERE id=?').run(JSON.stringify(stickerObj), mid);
     }
+    let storedCt = null;
     if (ctObj && setE2ee) {
       const stored = JSON.stringify(ctObj);
+      storedCt = stored;
       const senderDev = body.senderDeviceId ? String(body.senderDeviceId).slice(0, 64) : null;
       const recip = ctObj.envelopes.length === 1 ? ctObj.envelopes[0].deviceId : 'multi';
       const sess = (body.sessionId || (ctObj.envelopes[0] && ctObj.envelopes[0].sessionId) || '').slice(0, 80) || null;
@@ -647,7 +695,37 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
       if (!orig || orig.conversation_id !== id) throw new ApiError(400, 'BAD_REPLY', '只能引用同一会话里的消息');
       setReply.run(orig.id, mid);
     }
+    // JuggleIM 映射预记：派生 id 先写进 jim_msg_map，pubMsg 才能带上
+    // jimMsgId；扇出成功后若 JuggleIM 返回了另一个 id 再更新，失败则删行。
+    let jimMsgId = null;
+    if (jimSend(id) && jim && typeof jim.setMsgMap === 'function') {
+      jimMsgId = derivedJimMsgId(mid);
+      jim.setMsgMap(mid, jimMsgId, id);
+    }
     const msg = pubMsg(msgById.get(mid), user);
+    // JuggleIM 扇出（fire-and-forget，不阻塞、不抛错）：SQLite 已先写好，
+    // JuggleIM 失败只记数，不影响本次发送的返回。密文原串进 content，
+    // 不解析、不改写；明文的媒体/贴纸/引用/clientId 放 extra 里。
+    // jimMsgId 在 pubMsg 之前就预记了（派生 id），响应和 SSE 事件里
+    // 就有它，客户端靠它给 SDK 收到的同一条消息去重。
+    if (jimSend(id) && jim && typeof jim.sendMessage === 'function') {
+      const peer = row.kind === 'group' ? null : mems.all(id).find(m => Number(m.user_id) !== Number(user.id));
+      const jm = jim.getConvMap ? jim.getConvMap(id) : null;
+      const extra = {};
+      if (mediaId) extra.mediaId = mediaId;
+      if (stickerObj) extra.sticker = stickerObj;
+      if (replyToId) extra.replyToId = String(replyToId);
+      if (clientId) extra.clientId = clientId;
+      if (wantAtAll) extra.atAll = true;
+      const content = wantEnc ? encodeContent(storedCt || '') : encodeContent(text, Object.keys(extra).length ? extra : null);
+      jim.sendMessage({
+        novaConvId: id, novaMsgId: mid, kind: row.kind,
+        senderId: String(user.id),
+        targetId: row.kind === 'group' ? null : (peer ? String(peer.user_id) : null),
+        groupId: row.kind === 'group' ? (jm && jm.jim_group_id ? jm.jim_group_id : id) : null,
+        msgContent: content, msgId: jimMsgId,
+      }).catch(() => {});
+    }
     const others = mems.all(id).map(m => m.user_id);
     emit(others, 'conversation.message', {conversationId: id, message: msg});
     return {message: msg};
@@ -687,6 +765,116 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
       hasMore: more,
     };
   }
+  // ---- JuggleIM 读切（mode=on 时 GET /api/conversations/:id/messages 走这里） ----
+  // 写永远先落 SQLite（回执、反应、置顶、引用都还在 SQLite 上）；读切只是
+  // 换数据源。start/order 的语义按 im-server 的 hismsgs/query 实现为准，
+  // 部署期用真实服务核对一次（见 JUGGLEIM-DEPLOY.md）。
+  function shouldReadFromJim(id) { return jimRead(id); }
+  async function listMessagesJim(user, id, q = {}) {
+    if (!jim || typeof jim.queryHistory !== 'function') throw new ApiError(503, 'NO_JIM', 'JuggleIM 未启用');
+    const row = requireConv(id);
+    requireMem(row, user);
+    const jm = jim.getConvMap ? jim.getConvMap(id) : null;
+    if (!jm || Number(jm.enabled) !== 1) throw new ApiError(503, 'NO_JIM_MAP', '这个会话还没有接入 JuggleIM');
+    const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 100);
+    const cur = parseCursor(q.cursor);
+    const channelType = row.kind === 'group' ? 2 : 1;
+    let targetId;
+    if (row.kind === 'group') targetId = jm.jim_group_id || row.id;
+    else {
+      const peer = mems.all(id).find(m => Number(m.user_id) !== Number(user.id));
+      if (!peer) throw new ApiError(404, 'NOT_FOUND', '找不到对方');
+      targetId = String(peer.user_id);
+    }
+    const r = await jim.queryHistory({fromId: String(user.id), targetId, channelType, start: cur ? Number(cur.at) || 0 : 0, count: limit + 1, order: 0});
+    if (!r.ok) throw new ApiError(502, 'JIM_QUERY_FAILED', 'JuggleIM 查询失败：' + (r.error || 'unknown'));
+    const rows = r.msgs || [];
+    const more = rows.length > limit;
+    const page = more ? rows.slice(0, limit) : rows;
+    // 和 SQLite 的 listMessages 一致：页内按时间升序（最旧在前）。
+    const messages = page.map(m => jimPubMsg(m, row, user)).filter(Boolean).reverse();
+    const next = more ? page[page.length - 1] : null;
+    return {
+      messages,
+      nextCursor: next ? Number(next.msg_time || 0) + ':' + String(next.msg_id || '') : null,
+      hasMore: more,
+      source: 'juggleim',
+    };
+  }
+  // 把 JuggleIM 的一条历史消息转成 pubMsg 的形状。已在 SQLite 里有的
+  // （双写期）直接用 SQLite 的行，保证回执/反应/引用一致；没有的按内
+  // 容现拼。密文靠 parseCiphertext 识别，不靠会话级 e2ee 标志。
+  function jimPubMsg(jm, convRow, user) {
+    if (!jm || !jm.msg_id) return null;
+    const mapped = jim.getMsgMapByJim ? jim.getMsgMapByJim(String(jm.msg_id)) : null;
+    if (mapped && msgById) {
+      const row = msgById.get(mapped.nova_msg_id);
+      if (row && !row.deleted_at) {
+        const out = pubMsg(row, user);
+        if (out) out.jimMsgId = String(jm.msg_id);
+        return out;
+      }
+    }
+    const dec = decodeContent(jm.msg_content || '');
+    let enc = false;
+    if (dec.content) { try { parseCiphertext(dec.content); enc = true; } catch {} }
+    const extra = dec.extra && typeof dec.extra === 'object' ? dec.extra : {};
+    const out = {
+      id: mapped ? mapped.nova_msg_id : ('jim:' + String(jm.msg_id)),
+      jimMsgId: String(jm.msg_id),
+      conversationId: convRow.id,
+      author: authorOf(Number(jm.sender_id)),
+      kind: 'text',
+      text: enc ? '' : dec.content,
+      encrypted: enc,
+      ciphertext: enc ? dec.content : undefined,
+      e2eeType: enc ? 'olm' : undefined,
+      deleted: !!jm.is_recalled,
+      createdAt: Number(jm.msg_time) || 0,
+      createdAtUtc: new Date(Number(jm.msg_time) || 0).toISOString(),
+      mine: Number(jm.sender_id) === Number(user.id),
+      clientId: extra.clientId || undefined,
+      atAll: !!extra.atAll,
+      mediaId: extra.mediaId || undefined,
+      sticker: extra.sticker || undefined,
+      status: '已发送',
+      readBy: [],
+      replyTo: null,
+      forwarded: false,
+      reactions: [],
+    };
+    if (extra.replyToId && msgById) {
+      const orig = msgById.get(String(extra.replyToId));
+      if (orig) out.replyTo = quoteOf({reply_to_id: orig.id});
+    }
+    return out;
+  }
+  // 管理端启用/停用（管理员操作，不校验会话成员身份）。启用群聊时先在
+  // JuggleIM 建群（失败返回 502，不记映射行）；单聊只需记映射行。
+  async function enableJim(id) {
+    if (!jim || typeof jim.setConvMap !== 'function') throw new ApiError(503, 'NO_JIM', 'JuggleIM 未启用');
+    const row = byId.get(String(id));
+    if (!row || row.deleted_at) throw new ApiError(404, 'NOT_FOUND', '找不到这个会话');
+    let e2ee = 0;
+    if (hasE2ee) {
+      try { e2ee = db.prepare('SELECT 1 AS n FROM messages WHERE conversation_id=? AND encrypted=1 LIMIT 1').get(row.id) ? 1 : 0; } catch {}
+    }
+    if (row.kind === 'group') {
+      const r = await jim.createGroup({groupId: row.id, groupName: row.name || '', memberIds: mems.all(row.id).map(m => Number(m.user_id))});
+      if (!r.ok) throw new ApiError(502, 'JIM_CREATE_FAILED', 'JuggleIM 建群失败：' + (r.error || 'unknown'));
+    }
+    jim.setConvMap({novaConvId: row.id, jimConverId: jimConverIdOf(row), jimGroupId: row.kind === 'group' ? row.id : null, kind: row.kind, e2ee, enabled: 1});
+    const jm = jim.getConvMap(row.id);
+    return {enabled: true, jim: jm ? {converId: jm.jim_conver_id, groupId: jm.jim_group_id || null, kind: jm.kind, e2ee: Number(jm.e2ee) === 1, enabled: true} : null};
+  }
+  function disableJim(id) {
+    if (!jim || typeof jim.setConvEnabled !== 'function') throw new ApiError(503, 'NO_JIM', 'JuggleIM 未启用');
+    const row = byId.get(String(id));
+    if (!row || row.deleted_at) throw new ApiError(404, 'NOT_FOUND', '找不到这个会话');
+    const ok = jim.setConvEnabled(row.id, false);
+    return {enabled: false, mapped: !!ok};
+  }
+
   function lastOf(id) {
     if (!lastMsg) return null;
     const r = lastMsg.get(id);
@@ -737,6 +925,15 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
     emit(mems.all(id).map(m => m.user_id), 'conversation.read', {
       conversationId: id, userId: Number(user.id), lastReadMessageId: target.id,
     });
+    // JuggleIM 已读同步（fire-and-forget）：只同步已映射的消息。
+    if (jimSend(id) && jim && typeof jim.markRead === 'function' && typeof jim.getMsgMap === 'function') {
+      const mm = jim.getMsgMap(target.id);
+      if (mm) {
+        const jm = jim.getConvMap ? jim.getConvMap(id) : null;
+        const peer = row.kind === 'group' ? null : mems.all(id).find(m => Number(m.user_id) !== Number(user.id));
+        jim.markRead({userId: String(user.id), targetId: row.kind === 'group' ? (jm && jm.jim_group_id ? jm.jim_group_id : id) : (peer ? String(peer.user_id) : null), channelType: row.kind === 'group' ? 2 : 1, msgIds: [mm.jim_msg_id]}).catch(() => {});
+      }
+    }
     return {read: true, lastReadMessageId: target.id, unread: unreadOf(id, user.id, fresh)};
   }
   function setMute(user, id, body) {
@@ -774,6 +971,15 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
     if (Number(row.author_id) !== Number(user.id)) throw new ApiError(403, 'FORBIDDEN', '只能撤回自己的消息');
     if (now() - row.created_at > RECALL_MS) throw new ApiError(400, 'RECALL_EXPIRED', '已超过 2 分钟，不能撤回');
     delMsg.run(now(), row.id, row.conversation_id);
+    // JuggleIM 撤回同步（fire-and-forget）：只撤回已映射的消息。
+    if (jimSend(cv.id) && jim && typeof jim.recall === 'function' && typeof jim.getMsgMap === 'function') {
+      const mm = jim.getMsgMap(row.id);
+      if (mm) {
+        const jm = jim.getConvMap ? jim.getConvMap(cv.id) : null;
+        const peer = cv.kind === 'group' ? null : mems.all(cv.id).find(m => Number(m.user_id) !== Number(user.id));
+        jim.recall({fromId: String(user.id), targetId: cv.kind === 'group' ? (jm && jm.jim_group_id ? jm.jim_group_id : cv.id) : (peer ? String(peer.user_id) : null), channelType: cv.kind === 'group' ? 2 : 1, msgId: mm.jim_msg_id, msgTime: row.created_at}).catch(() => {});
+      }
+    }
     const fresh = msgById.get(row.id);
     emit(mems.all(cv.id).map(m => m.user_id), 'conversation.recall', {conversationId: cv.id, message: pubMsg(fresh, user)});
     return {message: pubMsg(fresh, user)};
@@ -965,6 +1171,8 @@ export function createChats(db, {profile, vip, now, friends, onEvent, media, sti
     create, list, get, addMember, setMemberRole, kick, leave, rename, deleteForMe, systemDissolve, setAvatar, setNickname, dissolve,
     send, listMessages, pubMsg, quoteOf, forward, react, messageOf, getMessageDraft, listMessageDrafts, putMessageDraft, clearMessageDraft, markRead, setMute, setConvPin, unreadOf, receiptOf,
     recall, pinMessage, unpinMessage, RECALL_MS,
+    // JuggleIM：读切、启用/停用、新会话自动建映射
+    listMessagesJim, shouldReadFromJim, enableJim, disableJim, ensureJimMap,
     attachMessages,
     requireConv, requireMem, memberIds, activeMem, authorOf, checkDmGate, pub, openDm,
     grantDm, systemGroup, systemAdd, systemRemove, systemSetRole, setRoleHook,

@@ -33,6 +33,9 @@ import {createEvents} from './events.mjs';
 import {createMedia} from './media.mjs';
 import {createNsfwScan} from './nsfw-scan.mjs';
 import {createNotifications} from './notifications.mjs';
+import {createNotifkitAdapter} from './notifkit.mjs';
+import {createJuggleimAdapter} from './juggleim.mjs';
+import {createServerStatus} from './server-status.mjs';
 import {createSearch} from './search.mjs';
 import {createAdmins} from './admin.mjs';
 import {createReports} from './reports.mjs';
@@ -118,6 +121,9 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   aiEnv = process.env, aiFetch, adminAiOpts = {},
   tldrFetch,
   weatherFetch, weatherEnv, weatherIpLookup,
+  notifkitFetch,
+  juggleimFetch,
+  serverStatusExec,
   importFetch, importAuto, importDelayMs, importLimit, importCommentLimit, importIntervalMs,
   importTimeoutMs, importRepliesTimeoutMs, importRetries, importRetryDelayMs, publicOrigin,
   feedEnv,
@@ -203,7 +209,10 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   const postStats = createPostStats(db, {now, posts, comments});
   const aiMod = createAiModeration(db, {now, env: aiEnv || process.env, fetchImpl: aiFetch, aiModel, providers: aiProviders});
   const presence = createPresence(db, {now, friends, events, chats: null});
-  const chats = createChats(db, {profile, vip, now, friends, media, stickers, onEvent, blockwords});
+  // JuggleIM：只读环境变量配置（NOVA_JUGGLEIM / JIM_*）；未配置时适配器
+  // inert，聊天全部走 SQLite 老路。映射表在迁移 073。
+  const juggleim = createJuggleimAdapter({env: process.env, fetchImpl: juggleimFetch || globalThis.fetch, db});
+  const chats = createChats(db, {profile, vip, now, friends, media, stickers, onEvent, blockwords, juggleim});
   presence.attach({chats, events, friends});
   const msgReq = createMessageRequests(db, {now, profile, friends, chats, follows, notifications: null});
   // notifications 在后面赋值，accept/send 里对 notifications 做了空判断；启动后再挂。
@@ -213,7 +222,10 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   posts.attach({personalFilter: (text, me, authorId) => blockwords.personalFilter(text, me, authorId)});
   comments.attach({personalFilter: (text, me, authorId) => blockwords.personalFilter(text, me, authorId)});
   hashtags.attach({blockwords});
-  notifications = createNotifications(db, {now, profile, vip, onEvent: (ids, type, payload) => events.publish(ids, type, payload)});
+  // notifkit：只读环境变量配置（NOTIFKIT_URL / NOTIFKIT_API_KEY 等）；未配置时
+  // 适配器 inert，push() 只写收件箱。开关在 app_flags（notifkit），默认开。
+  const notifkit = createNotifkitAdapter({env: process.env, fetchImpl: notifkitFetch || globalThis.fetch});
+  notifications = createNotifications(db, {now, profile, vip, onEvent: (ids, type, payload) => events.publish(ids, type, payload), notifkit, notifkitEnabled: () => flags.read().notifkit});
   friends.attach({notifications, onEvent: (ids, type, payload) => events.publish(ids, type, payload)});
   profile.attach({friends});
   const search = createSearch(db, {profile, vip, now});
@@ -384,6 +396,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     return loadLegal(kind, process.env);
   }
   const verInfo = appVersion();
+  // 服务器实时状态（只读）：固定命令，无客户端输入；未注入 exec 时用真命令。
+  const serverStatus = createServerStatus({version: verInfo.version, commit: verInfo.commit, execFn: serverStatusExec});
   const tldr = createTldr({fetchFn: tldrFetch || globalThis.fetch, now});
   const weather = createWeather({fetchFn: weatherFetch || globalThis.fetch, env: weatherEnv || process.env, now, ipLookup: weatherIpLookup});
   // 2.1.0：外部帖先过 AI 审查再入库（ai-review.mjs，复用 aiMod 的智谱配置和限速）
@@ -973,9 +987,19 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       audit(user.id, 'chat.message', 'conversation:' + req.params.id, ip(req), {messageId: r.message && r.message.id});
       return r;
     },
-    'GET /api/conversations/:id/messages'(req) {
+    async 'GET /api/conversations/:id/messages'(req) {
       const {user} = auth(req);
+      // mode=on 且会话已映射：历史从 JuggleIM 读；其余走 SQLite 老路。
+      if (chats.shouldReadFromJim(req.params.id)) return chats.listMessagesJim(user, req.params.id, req.query || {});
       return chats.listMessages(user, req.params.id, req.query || {});
+    },
+    // JuggleIM 接入口令：客户端 SDK 连 WebSocket 用。未配置时 503。
+    async 'GET /api/im/token'(req) {
+      const {user} = auth(req);
+      const u = db.prepare('SELECT id, username FROM users WHERE id=?').get(Number(user.id));
+      const r = await juggleim.getToken({userId: String(user.id), nickname: (u && u.username) || '', portrait: ''});
+      if (!r.ok) throw bad('JIM_TOKEN_FAILED', 'JuggleIM 未配置或不可用', 503);
+      return {appKey: r.appKey, userId: r.userId, token: r.token, wsUrl: r.wsUrl};
     },
 
     'GET /api/events'(req, res) {
@@ -1892,6 +1916,38 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       audit(admin.id, 'admin.flags', 'flags', ip(req), saved);
       return {flags: saved};
     },
+    // notifkit 投递状态（只读）：适配器计数 + 探查 notifkit 服务的
+    // health/metrics/logs。未配置或探查失败时仍返回 200，字段里写明原因。
+    async 'GET /api/admin/notifkit/status'(req) {
+      adminAuth(req);
+      return notifkit.snapshot(flags.read().notifkit);
+    },
+    // JuggleIM 状态（只读）：适配器计数 + 探查 im-server + 已映射会话。
+    async 'GET /api/admin/jim/status'(req) {
+      adminAuth(req);
+      const snap = await juggleim.snapshot();
+      return {...snap, requiredServerSettings: juggleim.requiredServerSettings()};
+    },
+    // JuggleIM 启用/停用某个会话（pilot 模式下逐个接入）。启用群聊时先在
+    // JuggleIM 建群，失败返回 502。
+    async 'POST /api/admin/jim/conversations/:id/enable'(req) {
+      const {admin} = adminAuth(req);
+      const r = await chats.enableJim(req.params.id);
+      audit(admin.id, 'admin.jim.enable', 'conversation:' + req.params.id, ip(req), r.jim);
+      return r;
+    },
+    'POST /api/admin/jim/conversations/:id/disable'(req) {
+      const {admin} = adminAuth(req);
+      const r = chats.disableJim(req.params.id);
+      audit(admin.id, 'admin.jim.disable', 'conversation:' + req.params.id, ip(req), r);
+      return r;
+    },
+    // 服务器实时状态（只读）：内存/CPU/磁盘、crowdsec 封禁与告警、systemd
+    // 服务状态、nova 日志尾部。只执行固定命令，不读客户端输入。
+    async 'GET /api/admin/server-status'(req) {
+      adminAuth(req);
+      return serverStatus.snapshot();
+    },
     'GET /api/health'() {
       try {
         const row = db.prepare('SELECT 1 AS n').get();
@@ -2306,7 +2362,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       }
     });
   });
-  server.db = db; server.vip = vip; server.saved = saved; server.profile = profile; server.posts = posts; server.comments = comments; server.follows = follows; server.communities = communities; server.chats = chats; server.friends = friends; server.events = events; server.media = media; server.notifications = notifications; server.search = search; server.admins = admins; server.reports = reports; server.museReports = museReports; server.e2ee = e2ee; server.adminSeed = adminSeed; server.pay = pay; server.adminOps = adminOps; server.adminV2 = adminV2; server.featured = featured; server.polls = polls; server.activities = activities; server.exchange = exchange; server.projects = projects; server.hashtags = hashtags; server.schedule = schedule; server.blockwords = blockwords; server.flags = flags; server.marketing = marketing; server.postStats = postStats; server.boost = boost; server.aiMod = aiMod; server.aiAssist = aiAssist; server.presence = presence; server.exporter = exporter; server.account = account; server.secEvents = secEvents; server.alerts = alerts; server.rate = rate; server.tldr = tldr; server.weather = weather; server.importFeed = importFeed; server.aiReview = aiReview; server.feed = feed; server.userActions = userActions; server.aiPersonas = aiPersonas; server.backupOpen = (dest) => backupOpen(db, dest); server.adminAi = adminAi;
+  server.db = db; server.vip = vip; server.saved = saved; server.profile = profile; server.posts = posts; server.comments = comments; server.follows = follows; server.communities = communities; server.chats = chats; server.friends = friends; server.events = events; server.media = media; server.notifications = notifications; server.notifkit = notifkit; server.juggleim = juggleim; server.search = search; server.admins = admins; server.reports = reports; server.museReports = museReports; server.e2ee = e2ee; server.adminSeed = adminSeed; server.pay = pay; server.adminOps = adminOps; server.adminV2 = adminV2; server.featured = featured; server.polls = polls; server.activities = activities; server.exchange = exchange; server.projects = projects; server.hashtags = hashtags; server.schedule = schedule; server.blockwords = blockwords; server.flags = flags; server.marketing = marketing; server.postStats = postStats; server.boost = boost; server.aiMod = aiMod; server.aiAssist = aiAssist; server.presence = presence; server.exporter = exporter; server.account = account; server.secEvents = secEvents; server.alerts = alerts; server.rate = rate; server.tldr = tldr; server.weather = weather; server.importFeed = importFeed; server.aiReview = aiReview; server.feed = feed; server.userActions = userActions; server.aiPersonas = aiPersonas; server.backupOpen = (dest) => backupOpen(db, dest); server.adminAi = adminAi;
 
   const autoSched = scheduleAuto != null ? !!scheduleAuto : (dbPath !== ':memory:');
   if (autoSched) schedule.start();
