@@ -77,6 +77,7 @@ export function build({apiBase = '', disableDemo = false, secureTransport = fals
     '<script src="assets/vendor/virtual.js"></script>',
     '<script src="assets/vendor/sentry.js"></script>',
     '<script src="assets/vendor/nova-native.js"></script>',
+    '<script src="assets/vendor/juggleim.js"></script>',
   ].join('\n');
   const out = head.replace(/\n?$/, '\n') + vendor + '\n<div id="app"><div id="v"></div><div id="tt" role="status"></div></div>\n' + configScript + '<script>\n' + js + '\n</script></body></html>\n';
   const destRoot = destDir ? (destDir.endsWith('/') || destDir.endsWith('\\') ? destDir : destDir + '/') : new URL('../dist/', import.meta.url);

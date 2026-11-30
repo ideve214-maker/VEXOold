@@ -97,6 +97,7 @@ async function authgo(){if(S.auth.busy)return;const reg=S.auth.pane==='reg';S.au
 function authdemo(){if(demoDisabled()){T('当前版本未开放演示');return}if(S.auth.busy)return;localStorage.setItem('nova_mode','demo');MODE='demo';D=load();S.st=[];S.tab='home';S.sh=null;/* 演示提示条与该 toast 已按产品要求关闭 */}
 function logout(){
   if(typeof stopEvents==='function')stopEvents();
+  if(typeof jimStop==='function')jimStop();
   const tok=SESSION&&SESSION.token;
   const uid=SESSION&&SESSION.user&&SESSION.user.id;
   VIP.me=null;

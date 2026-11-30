@@ -35,6 +35,10 @@ const entries = {
     import { CapacitorUpdater } from '@capgo/capacitor-updater';
     globalThis.NovaNative = { Capacitor, Keyboard, KeyboardResize, StatusBar, Style, Haptics, ImpactStyle, CapacitorUpdater };
   `,
+  'juggleim.js': `
+    import IMCore from 'jugglechat-websdk';
+    globalThis.JuggleIM = IMCore;
+  `,
 };
 
 for (const [file, contents] of Object.entries(entries)) {

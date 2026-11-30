@@ -14,7 +14,7 @@ function adoptCv(c){
   return {
     id:c.id,g,n:title,mem:g?memAll:others.map(m=>String(m.id)),memberCount:memCount,members:c.members||[],u:c.unread||0,mute:c.muted?1:0,pin:c.pinned?1:0,lastRead:c.lastReadMessageId||null,
     own:owner?(Number(owner.id)===Number(me)?'me':String(owner.id)):'',
-    adm,r:c.myRole||(my&&my.role)||'',myNickname:c.myNickname||(my&&my.nickname)||'',src:'net',kind:c.kind,last:c.lastMessage||null,e2ee:c.kind==='dm',peerId:others[0]&&others[0].id,publicPins:c.publicPins||[],personalPins:c.personalPins||[],gp:g?(c.avatar||''):'',projectId:g?(c.projectId||''):''
+    adm,r:c.myRole||(my&&my.role)||'',myNickname:c.myNickname||(my&&my.nickname)||'',src:'net',kind:c.kind,last:c.lastMessage||null,e2ee:c.kind==='dm',peerId:others[0]&&others[0].id,publicPins:c.publicPins||[],personalPins:c.personalPins||[],gp:g?(c.avatar||''):'',projectId:g?(c.projectId||''):'',jim:c.jim||null
   };
 }
 function netCv(){return typeof usingNet==='function'&&usingNet()&&Array.isArray(S.conversations)}
@@ -64,6 +64,9 @@ function adoptMsg(m){
     if(m.reactions)row.reactions=m.reactions;
     if(m.saved)row.saved=true;
     row.encrypted=!!m.encrypted;row.decryptError=m.decryptError;
+    // JuggleIM 去重键：同一条消息 SSE 和 SDK 各到一次时靠它合并。
+    row.jimMsgId=m.jimMsgId||undefined;
+    row.clientId=m.clientId||undefined;
     if(m.createdAt!=null)row.at=m.createdAt;
     return row}
   if(m.deleted)return finish([me?'me':String(m.author.id),'t',typeof ago==='function'?ago(m.createdAt):'',me?(m.status||'已发送'):'','（已撤回）',m.id,m.media]);
@@ -102,7 +105,9 @@ async function loadMessages(id,cursor){
   else{
     const old=S.messages[id]||[];
     const seen=new Set(old.map(m=>m[5]));
-    S.messages[id]=[...page.filter(m=>!seen.has(m[5])),...old];
+    const seenJim=new Set(old.map(m=>m.jimMsgId).filter(Boolean));
+    const seenCli=new Set(old.map(m=>m.clientId).filter(Boolean));
+    S.messages[id]=[...page.filter(m=>!seen.has(m[5])&&!(m.jimMsgId&&seenJim.has(m.jimMsgId))&&!(m.clientId&&seenCli.has(m.clientId))),...old];
   }
   S.msgCursor[id]=r.j.nextCursor||null;
   if(!cursor&&typeof cacheWriteMsgs==='function')cacheWriteMsgs(id, S.messages[id]);
@@ -169,7 +174,7 @@ function applyEvent(ev,data){
   if(ev==='conversation.dissolved'&&data&&data.conversationId){const cid=data.conversationId;const open=(S.st||[]).some(p=>p==='chat:'+cid||p==='gi:'+cid);if(typeof cvDrop==='function')cvDrop(cid);else if(Array.isArray(S.conversations))S.conversations=S.conversations.filter(c=>c.id!=cid);if(open&&Number(data.by)!==Number(SESSION&&SESSION.user&&SESSION.user.id))T('群聊已解散');if(typeof render==='function')render();return}
   if(ev==='conversation.typing'&&data){if(typeof noteTyping==='function')noteTyping(data);return}
   if(ev==='conversation.reaction'&&data){const cid=data.conversationId,arr=S.messages&&S.messages[cid];if(arr){const i=arr.findIndex(x=>x[5]==data.messageId);if(i>=0)arr[i].reactions=data.reactions||[]}if(typeof render==='function')render();return}
-  if(ev==='conversation.recall'&&data&&data.message){const cid=data.conversationId||data.message.conversationId;const arr=S.messages&&S.messages[cid];if(arr){const i=arr.findIndex(x=>x[5]==data.message.id);if(i>=0){arr[i][4]='（已撤回）';arr[i].deleted=1}}if(typeof render==='function')render();return}
+  if(ev==='conversation.recall'&&data&&data.message){const cid=data.conversationId||data.message.conversationId;const arr=S.messages&&S.messages[cid];if(arr){const i=arr.findIndex(x=>x[5]==data.message.id||(data.message.jimMsgId&&x.jimMsgId&&x.jimMsgId===data.message.jimMsgId));if(i>=0){arr[i][4]='（已撤回）';arr[i].deleted=1}}if(typeof render==='function')render();return}
 if(ev==='conversation.message'&&data&&data.message){
     const cid=data.conversationId||data.message.conversationId;
     const go=async()=>{
@@ -178,10 +183,18 @@ if(ev==='conversation.message'&&data&&data.message){
       const m=adoptMsg(dec);
       S.messages=S.messages||{};
       S.messages[cid]=S.messages[cid]||[];
-      if(!S.messages[cid].some(x=>x[5]===m[5]))S.messages[cid].push(m);
+      // 去重：同一条消息 SSE 和 SDK 各到一次。按 nova id、jimMsgId、
+      // clientId 任一相同即同一条；SDK 的临时行（id 为 jim:…）被 SSE 的
+      // 全量消息替换（后者带完整 media/回执）。
+      const arr=S.messages[cid];
+      const dup=arr.findIndex(x=>x[5]===m[5]||(m.jimMsgId&&x.jimMsgId&&x.jimMsgId===m.jimMsgId)||(m.clientId&&x.clientId&&x.clientId===m.clientId));
+      let changed=false,added=false;
+      if(dup<0){arr.push(m);changed=true;added=true}
+      else if(String(arr[dup][5]).startsWith('jim:')&&!String(m[5]).startsWith('jim:')){arr[dup]=m;changed=true}
+      if(!changed)return;
       if(Array.isArray(S.conversations)){
         const i=S.conversations.findIndex(c=>c.id==cid);
-        if(i>=0){const c=S.conversations.splice(i,1)[0];c.last=dec;if(S.st[S.st.length-1]!=='chat:'+cid)c.u=(c.u||0)+1;S.conversations.unshift(c)}
+        if(i>=0){const c=S.conversations.splice(i,1)[0];c.last=dec;if(added&&S.st[S.st.length-1]!=='chat:'+cid)c.u=(c.u||0)+1;S.conversations.unshift(c)}
         else if(typeof loadConversations==='function')loadConversations();
       }
       if(typeof render==='function')render();
@@ -205,7 +218,9 @@ async function catchUpMessages(id){
     page.push(adoptMsg(dec));
   }
   const seen=new Set((S.messages[id]||[]).map(m=>m[5]));
-  S.messages[id]=(S.messages[id]||[]).concat(page.filter(m=>!seen.has(m[5])));
+  const seenJim=new Set((S.messages[id]||[]).map(m=>m.jimMsgId).filter(Boolean));
+  const seenCli=new Set((S.messages[id]||[]).map(m=>m.clientId).filter(Boolean));
+  S.messages[id]=(S.messages[id]||[]).concat(page.filter(m=>!seen.has(m[5])&&!(m.jimMsgId&&seenJim.has(m.jimMsgId))&&!(m.clientId&&seenCli.has(m.clientId))));
 }
 /* SSE：心跳由服务端 : ping 维持；断线后用 Last-Event-ID 补拉，当前打开的会话再用 after 补消息。令牌走 Authorization，地址走 apiUrl。连接过多（429）拉长重试。 */
 async function startEvents(){
@@ -246,6 +261,8 @@ async function startEvents(){
     }
   };
   loop();
+  // JuggleIM SDK 收消息（已接入的会话）：未配置时直接返回，走 SSE 老路。
+  if(typeof jimStart==='function')jimStart();
 }
 
 async function doForward(dest,srcId,srcCid){
