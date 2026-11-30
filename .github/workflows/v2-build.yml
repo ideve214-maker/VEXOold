@@ -42,17 +42,17 @@ permissions:
 
 env:
   # ---- source pins (full SHAs; never branch names) -------------------------
-  USER_SHA: ab74408303ec915497c5e7332aea9e99845025d3   # v7-m7.r8-vexo (Bob), reviewed; built in run 43563070464
-  ADMIN_SHA: 8f927e430d3afde6892a6619a646d9660820ca96  # admin-vexo-1.1.0 (Agent): VEXO_Admin.html, sha256 checksum required
+  USER_SHA: 49d7f0cfaee820cac053506fdc96a04aad59ff08   # 20261121-0251-client-2.0.7-ai-badge HEAD (user 2.1.2, JuggleIM SDK)
+  ADMIN_SHA: f8affdf8d0ee24da1ae4e80d4f0b878511dd289d  # 20261121-0215-admin-2.0.9-ai-personas HEAD (admin 2.1.4, vite fix)
   # ---- versions --------------------------------------------------------------
   # Android versionCode = BASE + github.run_number of THIS workflow.
   # run_number restarts if the workflow is renamed/replaced, so it can be
   # overridden: workflow_dispatch input `version_code`, else repo variable
   # VEXO_VERSION_CODE (also applies to push builds). Override is used verbatim.
-  USER_VERSION_NAME: '1.0.0'
+  USER_VERSION_NAME: '2.1.2'
   USER_VERSION_CODE_BASE: '100'
   USER_DISPLAY_NAME: 'VEXO'
-  ADMIN_VERSION_NAME: '1.1.0'
+  ADMIN_VERSION_NAME: '2.1.4'
   ADMIN_VERSION_CODE_BASE: '110'
   ADMIN_DISPLAY_NAME: 'VEXO 管理端'
   # ---- endpoints (user values are public; admin URL is secret-only) ----------
@@ -76,7 +76,7 @@ jobs:
       - id: p
         env:
           GH_TOKEN: ${{ github.token }}
-          ADMIN_BRANCH: admin-vexo-1.1.0
+          ADMIN_BRANCH: 20261121-0215-admin-2.0.9-ai-personas
           IN_USER: ${{ inputs.user_sha }}
           IN_ADMIN: ${{ inputs.admin_sha }}
           IN_APPS: ${{ inputs.apps }}
@@ -232,6 +232,10 @@ jobs:
           # VEXO_VERSION_CODE / APP_VERSION_CODE from env it writes its own constant.
           if ! grep -Eq 'process\.env\.(VEXO_VERSION_CODE|APP_VERSION_CODE)' src/scripts/stamp-native.mjs; then
             C=$(sed -n 's/^export const VERSION_CODE = \([0-9]*\);.*/\1/p' src/scripts/stamp-native.mjs)
+            if [ -z "$C" ]; then
+              # stamp-native.mjs now computes VERSION_CODE from package.json (major*10000+minor*100+patch)
+              C=$(node -e "const v=require('./src/package.json').version.split('.').map(Number); console.log(v[0]*10000+v[1]*100+v[2])")
+            fi
             echo "::warning::user stamp-native.mjs ignores the CI versionCode; expecting its constant $C"
             echo "APP_VERSION_CODE=$C" >> "$GITHUB_ENV"
           fi
