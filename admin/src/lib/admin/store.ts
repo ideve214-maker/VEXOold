@@ -84,6 +84,7 @@ export type PageName =
   | "aireport"
   | "aiquota"
   | "v2"
+  | "servermon"
   | "musereports";
 
 export type Nav = { name: PageName; userId?: string; channelId?: string };
@@ -194,6 +195,7 @@ export type Flags = {
   registrationOpen: boolean;
   maintenance: boolean;
   reviewRequired: boolean;
+  notifkit: boolean;
 };
 
 export const ENTITLEMENTS = [
@@ -420,6 +422,7 @@ const emptyPersisted = (): Persisted => ({
     registrationOpen: true,
     maintenance: false,
     reviewRequired: true,
+    notifkit: true,
   },
   entitlements: entitlementMap(),
   failedLogins: 0,
@@ -1388,6 +1391,7 @@ export const useAdmin = create<AdminState>((set, get) => ({
       registrationOpen: "开放注册",
       maintenance: "维护模式",
       reviewRequired: "内容先审后发",
+      notifkit: "外部通知",
     };
     set((s) =>
       withAudit(s, { kind: "admin", action: next ? `开启${labels[key]}` : `关闭${labels[key]}`, target: "系统配置" }, {

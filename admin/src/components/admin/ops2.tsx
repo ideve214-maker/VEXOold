@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { useAdmin } from "@/lib/admin/store";
 import { sanitizeText } from "@/lib/admin/sanitize";
+import { remoteNotifkitStatus } from "@/lib/admin/remote";
+import type { NotifkitStatus } from "@/lib/admin/notifkit-status";
 import {
   addUserTag, aiReport, aiReportGenerate, bulkDeleteTag, call, deleteUser, editProfile, listTags, notifyMany, notifyUser,
   removeUserTag, setBadge, setFollowerBonus, v2Act, v2List, type TagCount, type V2Kind,
@@ -177,9 +179,48 @@ export function NotifyScreen() {
         <PrimaryButton disabled={busy || body.trim().length < 2} onClick={() => setAsk(true)}>{userIds.length ? `发给 ${userIds.length} 位用户` : "发给全体用户"}</PrimaryButton>
       </div>
       <p className="px-5 pt-2 text-[12px] leading-5 text-muted">通知会出现在用户的消息列表里。公告弹窗请到「公告通知」。</p>
+      <NotifkitStatusCard />
       <ConfirmSheet open={ask} title="确认发送" confirmText="发送" busy={busy} message={userIds.length ? `发给 ${userIds.length} 位指定用户。` : "发给全体正常用户，发出后不能撤回。"} onClose={() => setAsk(false)}
         onConfirm={() => { setBusy(true); void notifyMany(title, body, userIds).then((r) => { setBusy(false); setAsk(false); if (r.ok) { flash(`已发送 ${r.data.sent} 人`); setBody(""); } else flash(r.error); }); }} />
     </Screen>
+  );
+}
+
+/** 外部通知投递状态（只读）：notifkit 是否配置、已发/失败数、最近投递日志。 */
+function NotifkitStatusCard() {
+  const [st, setSt] = useState<NotifkitStatus | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    setBusy(true);
+    const r = await remoteNotifkitStatus();
+    setBusy(false);
+    if (r.ok) { setSt(r.data); setErr(""); } else setErr(r.error);
+  };
+  useEffect(() => { void load(); }, []);
+  const state = !st ? "读取中" : !st.configured ? "未配置" : !st.enabled ? "已关闭" : st.reachable === false ? "不可达" : "正常";
+  return (
+    <div className={cn(box, "mx-4 mt-3 px-3.5 py-3")}>
+      <div className="flex items-center justify-between">
+        <div className="text-[14px] font-semibold">外部通知投递</div>
+        <button className={btn} disabled={busy} onClick={() => void load()}>刷新</button>
+      </div>
+      {err ? <p className="pt-2 text-[13px] text-danger">{err}</p> : null}
+      {st ? (
+        <div className="pt-2 text-[13px] leading-6 text-muted">
+          <p>状态：{state}{st.configured && st.url ? ` · ${st.url}` : ""}</p>
+          <p>已发 {st.sent} · 失败 {st.failed}{st.lastError ? ` · 最近失败：${st.lastError}` : ""}</p>
+          {st.queueDepths.length ? <p>队列：{st.queueDepths.map((q) => `${q.label} ${q.depth}`).join(" · ")}</p> : null}
+          {st.logs.length ? (
+            <div className="pt-1">
+              {st.logs.slice(0, 5).map((row, i) => (
+                <p key={row.taskId || i} className="truncate">{row.at ? `${row.at.slice(0, 19).replace("T", " ")} ` : ""}{row.channel || "push"} · {row.status || "—"}{row.templateId ? ` · ${row.templateId}` : ""}</p>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : !err ? <p className="pt-2 text-[13px] text-muted">读取中…</p> : null}
+    </div>
   );
 }
 

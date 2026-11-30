@@ -23,6 +23,8 @@ import { AiPersonasScreen } from "./ai-personas";
 import { MuseReportsScreen } from "./muse-reports";
 import { AiProvidersScreen } from "./ai-quota";
 import { AiReportScreen, NotifyScreen, TagsScreen, V2Screen } from "./ops2";
+import { ServerMonitorScreen } from "./server-monitor";
+import { AutoUpdateWatcher } from "./update-check";
 import { Sparkles } from "lucide-react";
 import { ChannelMessagesScreen, CommunitiesScreen, CommunityDetailScreen } from "./communities";
 import {
@@ -149,6 +151,7 @@ export function AdminApp() {
       {name === "blockwords" && <BlockwordsScreen />}
       {name === "marketing" && <MarketingScreen />}
       {name === "musereports" && <MuseReportsScreen />}
+      {name === "servermon" && <ServerMonitorScreen />}
       {name === "poststats" && <PostStatsScreen />}
       {name === "boost" && <BoostScreen />}
       {name === "personas" && <AiPersonasScreen />}
@@ -177,6 +180,7 @@ export function AdminApp() {
 
   return (
     <Frame>
+      <AutoUpdateWatcher />
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <div className="absolute inset-0 flex flex-col overflow-hidden">{pages}</div>
         {showTabs && (

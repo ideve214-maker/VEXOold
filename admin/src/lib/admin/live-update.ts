@@ -59,6 +59,8 @@ export type UpdaterLike = {
   getLatest(): Promise<UpdateCheck>;
   download(options: { url: string; version: string; checksum?: string; sessionKey?: string }): Promise<{ id: string }>;
   next(options: { id: string }): Promise<unknown>;
+  /** 立即重载应用以使用刚排队的包；非原生环境没有这个方法。 */
+  reload?(): Promise<void>;
   current?(): Promise<{ bundle?: { version?: string }; native?: string }>;
 };
 
@@ -278,4 +280,87 @@ export async function applyCheckedUpdate(
     const msg = err instanceof Error && err.message.trim() ? err.message.trim() : "下载更新失败，请稍后重试";
     return { ok: false, message: msg };
   }
+}
+
+/**
+ * 下载并排队新包后立即重载应用（不用等下次打开）。
+ * 原生环境用 updater.reload()；没有 reload 方法时（网页端）只排队，
+ * 返回 reloaded:false，调用方仍显示“下次打开 App 后生效”。
+ * reload() 失败也不回滚：包已排队，下次打开同样生效。
+ */
+export async function applyCheckedUpdateAndRestart(
+  updater: UpdaterLike,
+  options: NonNullable<ReturnType<typeof toDownloadOptions>>,
+): Promise<{ ok: true; id: string; reloaded: boolean } | { ok: false; message: string }> {
+  try {
+    const bundle = await updater.download(options);
+    if (!bundle?.id) return { ok: false, message: "下载更新失败，请稍后重试" };
+    await updater.next({ id: bundle.id });
+    if (typeof updater.reload === "function") {
+      try {
+        await updater.reload();
+      } catch {
+        return { ok: true, id: bundle.id, reloaded: false };
+      }
+      return { ok: true, id: bundle.id, reloaded: true };
+    }
+    return { ok: true, id: bundle.id, reloaded: false };
+  } catch (err) {
+    const msg = err instanceof Error && err.message.trim() ? err.message.trim() : "下载更新失败，请稍后重试";
+    return { ok: false, message: msg };
+  }
+}
+
+/** 后台自动检查用：有新版本返回 feedback，否则返回 null（不打扰用户）。 */
+export async function checkUpdateOnceForAutoPrompt(
+  updater: UpdaterLike,
+  deps: { getUrl?: () => string; builtinVersion?: string } = {},
+): Promise<Extract<LiveUpdateFeedback, { status: "available" }> | null> {
+  const url = (deps.getUrl ?? getUpdateUrl)();
+  if (!url) return null;
+  const fb = await checkLiveUpdate(updater, deps);
+  return fb.status === "available" ? fb : null;
+}
+
+/** 启动后首次后台检查的延迟；之后每 30 分钟查一次。 */
+export const AUTO_UPDATE_FIRST_CHECK_MS = 10 * 1000;
+export const AUTO_UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+
+/**
+ * 后台自动检查更新：启动后不久查一次，之后每 30 分钟查一次。
+ * 只在原生 App 里跑（网页端没有更新插件）；有新版本就调 onAvailable，
+ * 其余情况静默。返回停止函数，调用方在卸载时调用。
+ */
+export function startAutoUpdateCheck(
+  updater: UpdaterLike,
+  opts: {
+    onAvailable: (fb: Extract<LiveUpdateFeedback, { status: "available" }>) => void;
+    firstDelayMs?: number;
+    intervalMs?: number;
+    getUrl?: () => string;
+    builtinVersion?: string;
+    isNativePlatform?: () => boolean;
+  },
+): () => void {
+  const isNative = opts.isNativePlatform ?? (() => Capacitor.isNativePlatform());
+  if (!isNative()) return () => {};
+  const firstDelay = opts.firstDelayMs ?? AUTO_UPDATE_FIRST_CHECK_MS;
+  const interval = opts.intervalMs ?? AUTO_UPDATE_CHECK_INTERVAL_MS;
+  let stopped = false;
+  const check = async () => {
+    if (stopped) return;
+    try {
+      const fb = await checkUpdateOnceForAutoPrompt(updater, opts);
+      if (!stopped && fb) opts.onAvailable(fb);
+    } catch {
+      /* 后台检查失败不打扰 */
+    }
+  };
+  const first = setTimeout(() => void check(), firstDelay);
+  const timer = setInterval(() => void check(), interval);
+  return () => {
+    stopped = true;
+    clearTimeout(first);
+    clearInterval(timer);
+  };
 }

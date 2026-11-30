@@ -35,6 +35,7 @@ export const PAGE_NAMES = [
   "aireport",
   "aiquota",
   "v2",
+  "servermon",
   "musereports",
 ] as const;
 

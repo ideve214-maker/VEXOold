@@ -3,6 +3,9 @@
  * 路径仍走 backend.ts 的对照表与别名，便于以后换版本。
  */
 import { clearAuthStorage } from "./storage-keys";
+import { readNotifkitStatus, type NotifkitStatus } from "./notifkit-status";
+import { readJimStatus, type JimStatus } from "./jim-status";
+import { readServerStatus, type ServerStatus } from "./server-status";
 import { categoryFailure, normalizeCategory, type PostCategory } from "./post-category";
 import {
   apiBinary,
@@ -464,6 +467,7 @@ export type RemoteFlags = {
   registrationOpen: boolean;
   maintenance: boolean;
   reviewRequired: boolean;
+  notifkit: boolean;
 };
 
 function mapRemoteFlags(json: unknown): RemoteFlags | null {
@@ -484,6 +488,7 @@ function mapRemoteFlags(json: unknown): RemoteFlags | null {
     registrationOpen: bit("registrationOpen", true),
     maintenance: bit("maintenance", false),
     reviewRequired: bit("reviewRequired", false),
+    notifkit: bit("notifkit", true),
   };
 }
 
@@ -501,6 +506,45 @@ export async function remoteSetFlags(patch: Partial<RemoteFlags>): Promise<Remot
   const flags = mapRemoteFlags(res.json);
   if (!flags) return fail(res, "系统开关没有保存到服务器");
   return ok(res, flags);
+}
+
+export async function remoteNotifkitStatus(): Promise<Remote<NotifkitStatus>> {
+  const res = await apiRequest("adminNotifkitStatus", { timeoutMs: 10000 });
+  if (!res.ok) return fail(res, "无法读取投递状态");
+  const status = readNotifkitStatus(res.json);
+  if (!status) return fail(res, "无法读取投递状态");
+  return ok(res, status);
+}
+
+// JuggleIM 状态：服务端 GET /api/admin/jim/status 的返回归一化。
+export async function remoteJimStatus(): Promise<Remote<JimStatus>> {
+  const res = await apiRequest("adminJimStatus", { timeoutMs: 10000 });
+  if (!res.ok) return fail(res, "无法读取 JuggleIM 状态");
+  const status = readJimStatus(res.json);
+  if (!status) return fail(res, "无法读取 JuggleIM 状态");
+  return ok(res, status);
+}
+
+// JuggleIM 启用/停用某个会话（pilot 模式下逐个接入）。返回服务端原样。
+export async function remoteJimEnable(id: string): Promise<Remote<{ enabled: boolean; jim: unknown }>> {
+  const res = await apiRequest("adminJimEnable", { method: "POST", params: { id }, timeoutMs: 10000 });
+  if (!res.ok) return fail(res, "启用失败");
+  return ok(res, res.json as { enabled: boolean; jim: unknown });
+}
+
+export async function remoteJimDisable(id: string): Promise<Remote<{ enabled: boolean; mapped: boolean }>> {
+  const res = await apiRequest("adminJimDisable", { method: "POST", params: { id }, timeoutMs: 10000 });
+  if (!res.ok) return fail(res, "停用失败");
+  return ok(res, res.json as { enabled: boolean; mapped: boolean });
+}
+
+// 服务器状态：服务端 GET /api/admin/server-status 的返回归一化。
+export async function remoteServerStatus(): Promise<Remote<ServerStatus>> {
+  const res = await apiRequest("adminServerStatus", { timeoutMs: 10000 });
+  if (!res.ok) return fail(res, "无法读取服务器状态");
+  const status = readServerStatus(res.json);
+  if (!status) return fail(res, "无法读取服务器状态");
+  return ok(res, status);
 }
 
 export async function remoteSecurityEvents(query?: Record<string, string | number | undefined>): Promise<Remote<MappedSecurityEvent[]>> {

@@ -15,6 +15,8 @@ import { ConfirmSheet, DataHint, DemoBanner, EmptyState, Field, inputClass, NotO
 import { ServerPanel } from "./server-panel";
 import { UpdateCheckRow } from "./update-check";
 import { getBugsinkDsn, isBugsinkEnabled, setBugsinkConfig } from "@/lib/admin/bugsink";
+import { remoteJimDisable, remoteJimEnable, remoteJimStatus } from "@/lib/admin/remote";
+import type { JimStatus } from "@/lib/admin/jim-status";
 
 export function StatsScreen() {
   const back = useAdmin((s) => s.back);
@@ -84,6 +86,7 @@ const flagRows: { key: keyof Flags; label: string; desc: string }[] = [
   { key: "registrationOpen", label: "开放注册", desc: "关闭后新用户不能注册" },
   { key: "reviewRequired", label: "内容先审后发", desc: "开关会记到服务器，审核队列还没启用" },
   { key: "maintenance", label: "维护模式", desc: "用户端显示维护说明，并限制发帖等操作" },
+  { key: "notifkit", label: "外部通知", desc: "关闭后只写站内收件箱，不发外部渠道" },
 ];
 
 
@@ -184,11 +187,123 @@ export function SettingsScreen() {
         ))}
       </div>
       <BugsinkSettings />
+      <JimStatusCard />
       <Sheet open={server} title="高级设置" onClose={() => setServer(false)}>
         <p className="mb-3 text-xs text-muted">密钥不会显示在这里。服务器地址已预填，一般不用改。</p>
         <ServerPanel onDone={() => setServer(false)} />
       </Sheet>
     </Screen>
+  );
+}
+
+function JimStatusCard() {
+  const flash = useAdmin((s) => s.flash);
+  const [st, setSt] = useState<JimStatus | null>(null);
+  const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [convId, setConvId] = useState("");
+  const [actId, setActId] = useState("");
+
+  const load = async () => {
+    const r = await remoteJimStatus();
+    setLoading(false);
+    if (r.ok) {
+      setSt(r.data);
+      setErr("");
+    } else {
+      setErr(r.error);
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const act = async (id: string, enable: boolean) => {
+    if (!id.trim()) return;
+    setActId(id);
+    const r = enable ? await remoteJimEnable(id.trim()) : await remoteJimDisable(id.trim());
+    setActId("");
+    if (r.ok) {
+      flash(enable ? "已启用" : "已停用");
+      setConvId("");
+      void load();
+    } else {
+      flash(r.error);
+    }
+  };
+
+  const modeLabel = !st ? "读取中" : !st.configured ? "未配置" : st.mode === "on" ? "已切读" : st.mode === "pilot" ? "试点" : "已关闭";
+  return (
+    <div className="mx-4 mt-3 overflow-hidden rounded-card bg-surface px-4 py-3 shadow-card">
+      <div className="flex items-center justify-between">
+        <div className="font-semibold">JuggleIM 聊天引擎</div>
+        <button type="button" disabled={loading} onClick={() => { setLoading(true); void load(); }} className="text-[13px] font-semibold text-primary disabled:opacity-50">刷新</button>
+      </div>
+      {err ? (
+        <p className="mt-1 text-sm text-muted">{err}</p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm text-muted">
+            状态：{modeLabel}
+            {st?.reachable === false ? " · 不可达" : ""}
+            {st?.healthError ? ` · ${st.healthError}` : ""}
+          </p>
+          <p className="mt-1 text-sm tabular-nums text-muted">
+            已发 {st?.sent ?? 0} · 失败 {st?.failed ?? 0} · 已导入 {st?.imported ?? 0} · 已撤回 {st?.recalled ?? 0} · 已读同步 {st?.markedRead ?? 0}
+          </p>
+          <p className="mt-1 text-sm tabular-nums text-muted">
+            已映射 {st?.mappedConversations ?? 0} 个会话 · {st?.mappedMessages ?? 0} 条消息
+          </p>
+          {st?.lastError && <p className="mt-1 text-sm text-muted">最近失败：{st.lastError}</p>}
+          {(st?.conversations.length ?? 0) > 0 && (
+            <div className="mt-2 divide-y divide-line border-t border-line">
+              {st!.conversations.slice(0, 8).map((c) => (
+                <div key={c.novaConvId} className="flex items-center gap-2 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{c.novaConvId}</div>
+                    <div className="text-xs text-muted">
+                      {c.kind === "group" ? "群聊" : "单聊"}
+                      {c.e2ee ? " · 加密" : ""}
+                      {` · ${c.enabled ? "已启用" : "已停用"}`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={actId === c.novaConvId}
+                    onClick={() => void act(c.novaConvId, !c.enabled)}
+                    className="h-8 shrink-0 rounded-full bg-subtle px-3 text-[13px] font-semibold disabled:opacity-50"
+                  >
+                    {c.enabled ? "停用" : "启用"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 flex gap-2">
+            <input
+              className={inputClass}
+              value={convId}
+              onChange={(e) => setConvId(e.target.value)}
+              placeholder="会话 ID"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+            <button type="button" disabled={!convId.trim() || !!actId} onClick={() => void act(convId, true)} className="h-9 shrink-0 rounded-full bg-subtle px-3 text-[13px] font-semibold disabled:opacity-50">启用</button>
+          </div>
+          {(st?.requiredServerSettings.length ?? 0) > 0 && (
+            <div className="mt-2 border-t border-line pt-2">
+              <div className="text-sm font-medium">部署核对</div>
+              {st!.requiredServerSettings.map((s) => (
+                <p key={s.key} className="mt-0.5 text-xs text-muted">
+                  {s.key}：{s.want === false ? "关" : s.want === true ? "开" : String(s.want)}{s.why ? `（${s.why}）` : ""}
+                </p>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

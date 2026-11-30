@@ -29,6 +29,7 @@ import {
   FileText,
   Sparkles,
   Gauge,
+  Server,
   MessageCircleQuestion,
 } from "lucide-react";
 import { useAdmin, type NoticeItem, type PageName } from "@/lib/admin/store";
@@ -66,6 +67,7 @@ const modules: { name: PageName; label: string; desc: string; icon: typeof Users
   { name: "aireport", label: "AI 日报", desc: "每天的运营汇总", icon: FileText },
   { name: "aiquota", label: "AI 接口", desc: "剩余额度、切换 AI 服务商", icon: Gauge },
   { name: "musereports", label: "向慕斯报问题", desc: "报问题、看慕斯回复", icon: MessageCircleQuestion },
+  { name: "servermon", label: "服务器状态", desc: "内存、防火墙、服务", icon: Server },
   { name: "audit", label: "操作日志", desc: "操作可追溯", icon: ScrollText },
   { name: "settings", label: "系统设置", desc: "开关与服务器", icon: Settings },
 ];
@@ -76,7 +78,7 @@ const groups: { title: string; names: PageName[] }[] = [
   { title: "内容与社区", names: ["content", "communities", "hot", "v2", "announce"] },
   { title: "审核与安全", names: ["reports", "appeals", "payments", "blockwords", "events", "security"] },
   { title: "运营营销", names: ["marketing", "poststats", "boost", "personas", "ads"] },
-  { title: "系统", names: ["stats", "aireport", "aiquota", "audit", "settings", "musereports"] },
+  { title: "系统", names: ["stats", "aireport", "aiquota", "audit", "settings", "musereports", "servermon"] },
 ];
 
 const moduleByName = new Map(modules.map((item) => [item.name, item]));

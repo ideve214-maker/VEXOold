@@ -2,13 +2,16 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   applyCheckedUpdate,
+  applyCheckedUpdateAndRestart,
   checkLiveUpdate,
+  checkUpdateOnceForAutoPrompt,
   feedbackForLatest,
   formatAvailableMessage,
   formatUpToDateMessage,
   isUpToDateManifest,
   MISSING_UPDATE_URL_MESSAGE,
   runLiveUpdate,
+  startAutoUpdateCheck,
   toDownloadOptions,
   type UpdateCheck,
   type UpdaterLike,
@@ -280,5 +283,201 @@ describe("manual check feedback", () => {
     assert.deepEqual(applied, { ok: true, id: "bundle-9" });
     assert.equal(calls.download.length, 1);
     assert.deepEqual(calls.next, [{ id: "bundle-9" }]);
+  });
+});
+
+describe("applyCheckedUpdateAndRestart", () => {
+  const options = { url: "https://updates.example/a.zip", version: "2.0.7", checksum: VALID };
+
+  it("下载、排队后调用 reload，返回 reloaded:true", async () => {
+    const order: string[] = [];
+    const updater: UpdaterLike = {
+      async getLatest() {
+        return { version: "2.0.7", url: options.url, checksum: VALID };
+      },
+      async download() {
+        order.push("download");
+        return { id: "bundle-10" };
+      },
+      async next() {
+        order.push("next");
+        return {};
+      },
+      async reload() {
+        order.push("reload");
+      },
+    };
+    const done = await applyCheckedUpdateAndRestart(updater, options);
+    assert.deepEqual(done, { ok: true, id: "bundle-10", reloaded: true });
+    assert.deepEqual(order, ["download", "next", "reload"]);
+  });
+
+  it("没有 reload 方法时只排队，返回 reloaded:false", async () => {
+    const updater: UpdaterLike = {
+      async getLatest() {
+        return { version: "2.0.7", url: options.url, checksum: VALID };
+      },
+      async download() {
+        return { id: "bundle-11" };
+      },
+      async next() {
+        return {};
+      },
+    };
+    const done = await applyCheckedUpdateAndRestart(updater, options);
+    assert.deepEqual(done, { ok: true, id: "bundle-11", reloaded: false });
+  });
+
+  it("reload 失败也不回滚，返回 reloaded:false", async () => {
+    const updater: UpdaterLike = {
+      async getLatest() {
+        return { version: "2.0.7", url: options.url, checksum: VALID };
+      },
+      async download() {
+        return { id: "bundle-12" };
+      },
+      async next() {
+        return {};
+      },
+      async reload() {
+        throw new Error("reload failed");
+      },
+    };
+    const done = await applyCheckedUpdateAndRestart(updater, options);
+    assert.deepEqual(done, { ok: true, id: "bundle-12", reloaded: false });
+  });
+
+  it("下载失败返回 ok:false", async () => {
+    const updater: UpdaterLike = {
+      async getLatest() {
+        return { version: "2.0.7", url: options.url, checksum: VALID };
+      },
+      async download() {
+        throw new Error("network down");
+      },
+      async next() {
+        return {};
+      },
+    };
+    const done = await applyCheckedUpdateAndRestart(updater, options);
+    assert.deepEqual(done, { ok: false, message: "network down" });
+  });
+});
+
+describe("checkUpdateOnceForAutoPrompt", () => {
+  const deps = { getUrl: () => "https://updates.example/manifest.json", builtinVersion: "2.0.6" };
+  const newer = { version: "2.0.7", url: "https://updates.example/a.zip", checksum: VALID };
+
+  function updaterFor(latest: UpdateCheck, calls?: { getLatest: number }): UpdaterLike {
+    return {
+      async getLatest() {
+        if (calls) calls.getLatest += 1;
+        return latest;
+      },
+      async download() {
+        return { id: "x" };
+      },
+      async next() {
+        return {};
+      },
+    };
+  }
+
+  it("有新版本返回 feedback，否则返回 null", async () => {
+    const fb = await checkUpdateOnceForAutoPrompt(updaterFor(newer), deps);
+    assert.ok(fb);
+    assert.equal(fb.status, "available");
+    assert.equal(fb.version, "2.0.7");
+    assert.equal(await checkUpdateOnceForAutoPrompt(updaterFor({ error: "no_new_version_available", kind: "up_to_date", version: "2.0.6" }), deps), null);
+    assert.equal(await checkUpdateOnceForAutoPrompt(updaterFor({ error: "boom" }), deps), null);
+  });
+
+  it("未配置更新地址时不调 getLatest，返回 null", async () => {
+    const calls = { getLatest: 0 };
+    const fb = await checkUpdateOnceForAutoPrompt(updaterFor(newer, calls), { getUrl: () => "" });
+    assert.equal(fb, null);
+    assert.equal(calls.getLatest, 0);
+  });
+});
+
+describe("startAutoUpdateCheck", () => {
+  const deps = { getUrl: () => "https://updates.example/manifest.json", builtinVersion: "2.0.6" };
+  const newer = { version: "2.0.7", url: "https://updates.example/a.zip", checksum: VALID };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  function updaterFor(latest: UpdateCheck): UpdaterLike {
+    return {
+      async getLatest() {
+        return latest;
+      },
+      async download() {
+        return { id: "x" };
+      },
+      async next() {
+        return {};
+      },
+    };
+  }
+
+  it("非原生环境不检查、不回调", async () => {
+    let called = 0;
+    const stop = startAutoUpdateCheck(updaterFor(newer), {
+      ...deps,
+      isNativePlatform: () => false,
+      firstDelayMs: 5,
+      intervalMs: 10,
+      onAvailable: () => {
+        called += 1;
+      },
+    });
+    await sleep(40);
+    stop();
+    assert.equal(called, 0);
+  });
+
+  it("原生环境：有新版本时回调一次；已是最新时不回调", async () => {
+    const seen: string[] = [];
+    const stop = startAutoUpdateCheck(updaterFor(newer), {
+      ...deps,
+      isNativePlatform: () => true,
+      firstDelayMs: 5,
+      intervalMs: 60000,
+      onAvailable: (fb) => {
+        seen.push(fb.version);
+      },
+    });
+    await sleep(60);
+    stop();
+    assert.deepEqual(seen, ["2.0.7"]);
+
+    let called = 0;
+    const stop2 = startAutoUpdateCheck(updaterFor({ error: "no_new_version_available", kind: "up_to_date", version: "2.0.6" }), {
+      ...deps,
+      isNativePlatform: () => true,
+      firstDelayMs: 5,
+      intervalMs: 60000,
+      onAvailable: () => {
+        called += 1;
+      },
+    });
+    await sleep(60);
+    stop2();
+    assert.equal(called, 0);
+  });
+
+  it("stop() 后不再检查", async () => {
+    let called = 0;
+    const stop = startAutoUpdateCheck(updaterFor(newer), {
+      ...deps,
+      isNativePlatform: () => true,
+      firstDelayMs: 30,
+      intervalMs: 10,
+      onAvailable: () => {
+        called += 1;
+      },
+    });
+    stop();
+    await sleep(80);
+    assert.equal(called, 0);
   });
 });
