@@ -55,9 +55,10 @@ env:
   ADMIN_VERSION_NAME: '2.1.6'
   ADMIN_VERSION_CODE_BASE: '110'
   ADMIN_DISPLAY_NAME: 'VEXO 管理端'
-  # ---- endpoints (user values are public; admin URL is secret-only) ----------
+  # ---- endpoints (both update URLs are public literals) ----------------------
   USER_API_BASE: https://47.239.0.90
   USER_UPDATE_URL: https://47.239.0.90/updates/user/manifest.json
+  ADMIN_UPDATE_URL: https://47.239.0.90/updates/admin-d3f5730e8c269dd1fe436cb19d247804/manifest.json
 
 jobs:
   plan:
@@ -141,7 +142,7 @@ jobs:
   build:
     name: ${{ matrix.app }} ${{ matrix.platform }}
     needs: plan
-    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-15-intel' || 'ubuntu-latest' }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -153,7 +154,6 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       SRC_SHA: ${{ matrix.app == 'user' && needs.plan.outputs.user_sha || needs.plan.outputs.admin_sha }}
       SRC_SHA7: ${{ matrix.app == 'user' && needs.plan.outputs.user_sha7 || needs.plan.outputs.admin_sha7 }}
-      NOVA_ADMIN_UPDATE_URL: ${{ matrix.app == 'admin' && secrets.NOVA_ADMIN_UPDATE_URL || '' }}
     steps:
       - name: Resolve names and versions
         run: |
@@ -164,10 +164,10 @@ jobs:
           else
             NAME_PREFIX=VEXO-Admin; VN="$ADMIN_VERSION_NAME"; VC="${{ needs.plan.outputs.admin_code }}"
             DISP="$ADMIN_DISPLAY_NAME"; PROJ="$GITHUB_WORKSPACE/src/admin"
-            if [ -z "${NOVA_ADMIN_UPDATE_URL}" ]; then
-              echo "::error::repo secret NOVA_ADMIN_UPDATE_URL is not set (there is no fallback)"; exit 1
+            if [ -z "${ADMIN_UPDATE_URL}" ]; then
+              echo "::error::ADMIN_UPDATE_URL is not set"; exit 1
             fi
-            URL="$NOVA_ADMIN_UPDATE_URL"
+            URL="$ADMIN_UPDATE_URL"
           fi
           if [ "$PLATFORM" = android ]; then EXT=apk; KIND=debug; else EXT=ipa; KIND=unsigned; fi
           FILE="${NAME_PREFIX}-${VN}-${VC}-${SRC_SHA7}-${KIND}.${EXT}"
@@ -264,7 +264,7 @@ jobs:
           NOVA_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.NOVA_DEBUG_KEYSTORE_PASSWORD }}
           NOVA_DEBUG_KEY_ALIAS: ${{ secrets.NOVA_DEBUG_KEY_ALIAS }}
           NOVA_DEBUG_KEY_PASSWORD: ${{ secrets.NOVA_DEBUG_KEY_PASSWORD }}
-          VITE_NOVA_UPDATE_URL: ${{ secrets.NOVA_ADMIN_UPDATE_URL }}
+          VITE_NOVA_UPDATE_URL: ${{ env.ADMIN_UPDATE_URL }}
         run: |
           set -euo pipefail
           mkdir -p out
