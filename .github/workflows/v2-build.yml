@@ -141,7 +141,7 @@ jobs:
   build:
     name: ${{ matrix.app }} ${{ matrix.platform }}
     needs: plan
-    runs-on: ${{ matrix.platform == 'ios' && 'macos-15' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.platform == 'ios' && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
