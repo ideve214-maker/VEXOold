@@ -68,13 +68,12 @@ export const GAME_CONFIG = {
   itemMaxLevel: 3,
   itemBonusPerLevel: 0.2 / 3,
   // 派工（契约 V1.4 §C，已批）：每店最多 3 个工位，第 1 工位开局、第 2 工位身份 10 级、第 3 工位身份 20 级；
-  // 只能派到同专精领域店铺，跨领域接口直接拒绝；对口（与伙伴对口店相同）全额加成，不对口（同领域不同店）一半。
+  // 只能派到同专精领域店铺，跨领域接口直接拒绝；派工加成 = 委派（全店）+ 打理（本店），见专精两技能（伙伴 V2 §二）。
   staffSlots: 3,
   slotUnlockLevels: [1, 10, 20],
-  // 派驻等级：派到店里每天 +1 级，上限 50 级（每实例状态）；销售能力 = 1,000 + 等级 × 300，只展示不另算加成
+  // 派驻等级：派到店里每天 +1 级，上限 50 级（每实例状态）；能力值 = (派驻等级 + 星级) × 1,000 + 人才等级 × 10
+  // + 晋升次数 × 500 + 服装 + 缘分（人才升级 V1 §五 + 伙伴 V2 §六；服装/缘分系统未落地，暂 0）
   dispatchLevelMax: 50,
-  salesAbilityBase: 1000,
-  salesAbilityPerLevel: 300,
   // 人才 7 档（契约 V1.4 §C，已批；档位获得时定死永不变）：资质 / 工资系数 / 升星碎片 /星 / 抽权重
   talentTiers: {
     1: {name: '黑铁', aptitude: 70, wageCoef: 1.0, starupShards: 10, drawWeight: 7},
@@ -85,10 +84,44 @@ export const GAME_CONFIG = {
     6: {name: '钻石', aptitude: 145, wageCoef: 2.6, starupShards: 60, drawWeight: 2},
     7: {name: '皇冠', aptitude: 165, wageCoef: 3.0, starupShards: 100, drawWeight: 1},
   },
-  // 专精加成 = 资质 × 星级 × 0.02%（对口全额；不对口 ×0.01%），加法进 +300% 池；
-  // 每日收益加成上限 = 资质 × 星级 × 店铺等级 × 1,000 钞票（逐人封顶；实现时按费率折算进 eps：上限 ÷ 86400 秒）
-  staffBonusRate: 0.0002,
-  staffBonusMismatchRate: 0.0001,
+  // 艺人 11 档（契约 §C2，艺人星级 V3，已批；档位决定拍戏收入档位序号 1–11 与店铺加成；
+  // 晋升条件 4 项同时满足才升（魅力 + 作品 + 星光碎片 + 钞票），一步一级不可跳级，手动点“晋升”才升；
+  // 档位与星级可不同步：星级只看魅力自动升，档位要 4 条件全满足）
+  // filmBonusPct 保留在配置里、不乘进拍戏收入（主聊 2026-12-02 04:40 定：拍戏收入档位效果只用序号，再乘就是算两遍）；
+  // shopBonusPct 进 epsOf 的 +300% 池。
+  artistTiers: {
+    1: {name: '新人', color: '蓝', charm: 0, works: null, starlight: 0, cash: 0, filmBonusPct: 0, shopBonusPct: 0},
+    2: {name: '新锐', color: '蓝紫', charm: 300, works: {count: 3, minStars: 2}, starlight: 100, cash: 50000, filmBonusPct: 10, shopBonusPct: 2},
+    3: {name: '明星', color: '紫', charm: 800, works: {count: 3, minStars: 3}, starlight: 200, cash: 100000, filmBonusPct: 20, shopBonusPct: 4},
+    4: {name: '当红', color: '紫橙', charm: 1800, works: {count: 3, minStars: 4}, starlight: 400, cash: 300000, filmBonusPct: 35, shopBonusPct: 6},
+    5: {name: '巨星', color: '橙', charm: 3500, works: {count: 3, minStars: 5}, starlight: 600, cash: 800000, filmBonusPct: 50, shopBonusPct: 8},
+    6: {name: '超巨星', color: '橙红', charm: 6000, works: {count: 60, minStars: 5}, starlight: 900, cash: 2000000, filmBonusPct: 70, shopBonusPct: 10},
+    7: {name: '传奇', color: '红', charm: 10000, works: {count: 5, minStars: 6}, starlight: 1200, cash: 5000000, filmBonusPct: 100, shopBonusPct: 12},
+    8: {name: '殿堂', color: '金', charm: 10000, works: {count: 3, minStars: 8}, starlight: 1500, cash: 5000000, filmBonusPct: 150, shopBonusPct: 15},
+    9: {name: '国家级', color: '金红', charm: 50000, works: {count: 10, minStars: 8}, starlight: 2000, cash: 10000000, filmBonusPct: 200, shopBonusPct: 18},
+    10: {name: '世界级', color: '金紫', charm: 100000, works: {count: 10, minStars: 9}, starlight: 3000, cash: 20000000, filmBonusPct: 250, shopBonusPct: 20},
+    11: {name: '宇宙级', color: '彩金', charm: 400000, works: {count: 10, minStars: 10}, starlight: 5000, cash: 50000000, filmBonusPct: 300, shopBonusPct: 25},
+  },
+  // 艺人星级表（契约 §C2，V3 §一：星级只看魅力自动升，无上限；1 星 100 → 15 星 3,000,000）
+  artistStars: [100, 300, 600, 1000, 1500, 2500, 5000, 10000, 50000, 100000, 400000, 800000, 1500000, 2000000, 3000000],
+  // 拍戏（契约 §J 影视城骨架 + 拍戏 V1.2 收入公式 + 艺人 V3 表）：剧本倍率、票房系数、配角/才艺加成率、拍戏魅力得数。
+  // 注意：拍戏收入档位效果只用序号（V1.2），artistTiers.filmBonusPct 不乘进拍戏收入（主聊 2026-12-02 04:40 定：
+  // 档位序号已是档位效果，再乘 filmBonusPct 就是算两遍）；shopBonusPct 仍进 epsOf 的 +300% 池。
+  film: {
+    scripts: {small: {name: '小成本', mult: 1.0}, medium: {name: '中成本', mult: 1.5}, big: {name: '大制作', mult: 2.0}},
+    boxOfficeMult: 10, // 票房系数（V1.2 §一）
+    supportingRate: 0.1, // 每名配角 +10%（V1.2 §一）
+    talentRate: 0.05, // 才艺每级 +5%（V1.2 §一）；才艺系统未落地，当前 talent_level 恒 0、因子恒 1.0
+    charmGainBase: 10, // 拍戏魅力得数（准数，主聊 2026-12-02 04:40 批）：基础 +10
+    charmGainPerStar: 10, // 每星 +10；0 星艺人拍 1 部 +10 魅力，不会卡死在 0 魅力
+  },
+  // 专精两技能（伙伴 V2 §二）：委派 = 资质 × 星级 × 0.02% × 委派等级（派驻后全店都吃）；
+  // 打理 = 资质 × 星级 × 0.01% × 打理等级（只加派驻的那家店）；加法进 +300% 池；
+  // 每日收益加成上限 = 资质 × 星级 × 店铺等级 × 1,000 钞票（逐人每店封顶；实现时按费率折算进 eps：上限 ÷ 86400 秒）
+  staffDelegateRate: 0.0002,
+  staffManageRate: 0.0001,
+  // 技能单独升级（伙伴 V2 §二，已批）：每条技能 1–10 级，初始 1 级；升级花资质经验，每升 1 级 = 10 × 当前技能等级
+  skillUpgrade: {material: 'aptitude_exp', costPerLevel: 10, maxLevel: 10},
   // 伙伴升星：星级 1-5；升星消耗 = 档位升星碎片 × 当前星（黑铁升满 5 星共 100、皇冠共 1,000）
   starMax: 5,
   // 工资：工资/天 = 派遣店当日收入 × 1% × 星级 × 工资系数
@@ -99,6 +132,34 @@ export const GAME_CONFIG = {
   doubleRewardPerDay: 5,
   // 随机材料池（random_material 的落点）：升星材料 + 新鲜度（均为策划书已提到的材料）
   randomMaterialPool: ['star_shard', 'freshness'],
+  // 背包材料展示定义（与客户端 game/js/mock.js MAT_DEFS 同源；count 不放这里，读 game_materials 实时数；
+  // kind 是背包页 9 个页签的分组：全部/材料/经验材料/货币/进度点数/演出道具/扩建材料/盲盒/称号）
+  materialDefs: [
+    {key: 'lottery_ticket', name: '抽奖券', kind: '材料', icon: 'mat_draw_ticket.png', desc: '用于幸运扭蛋，每次抽奖消耗 1 张。'},
+    {key: 'starlight_fragment', name: '星光碎片', kind: '材料', icon: 'mat_starlight_fragment.png', desc: '用于兑换抽奖券、升级装备。'},
+    {key: 'starup_fragment', name: '升星碎片', kind: '材料', icon: 'mat_starup_fragment.png', desc: '用于伙伴升星。'},
+    {key: 'talent_fragment', name: '人才碎片', kind: '材料', icon: 'mat_talent_fragment.png', desc: '扭蛋稀有奖品，用于抽取/兑换人才。'},
+    {key: 'charm_fragment', name: '魅力碎片', kind: '材料', icon: 'mat_charm_fragment.png', desc: '用于提升艺人魅力。'},
+    {key: 'freshness', name: '新鲜度', kind: '材料', icon: 'mat_freshness.png', desc: '生鲜超市进货获得，售卖商品时消耗。'},
+    {key: 'microphone', name: '品牌联名话筒', kind: '演出道具', icon: 'mat_mic_brand.png', desc: '演出道具，用于举办演出。'},
+    {key: 'partner_exp', name: '伙伴经验', kind: '经验材料', icon: 'mat_exp_partner.png', desc: '用于提升伙伴等级。'},
+    {key: 'aptitude_exp', name: '资质经验', kind: '经验材料', icon: 'mat_exp_aptitude.png', desc: '用于提升伙伴资质。'},
+    {key: 'training_insight', name: '特训感悟', kind: '经验材料', icon: 'mat_exp_training.png', desc: '用于伙伴特训。'},
+    {key: 'school_exp', name: '培训经验', kind: '经验材料', icon: 'mat_exp_school.png', desc: '用于伙伴培训。'},
+    {key: 'promo_exp', name: '宣传经验', kind: '经验材料', icon: 'mat_exp_promo.png', desc: '用于提升宣传等级。'},
+    {key: 'charm_point', name: '魅力点', kind: '进度点数', icon: 'mat_charm.png', desc: '用于提升艺人魅力。'},
+    {key: 'magnifier', name: '放大镜', kind: '扩建材料', icon: 'mat_magnifier.png', desc: '扩建材料，用于扩建店铺。'},
+    {key: 'cheer_stick', name: '应援荧光棒', kind: '演出道具', icon: 'mat_lightstick.png', desc: '演出道具，用于艺人应援。'},
+    {key: 'blueprint', name: '拓展图纸', kind: '扩建材料', icon: 'mat_blueprint.png', desc: '扩建材料，用于扩建店铺。'},
+    {key: 'perfume_common', name: '香水·普通', kind: '演出道具', icon: 'mat_perfume_common.png', desc: '演出道具，送给艺人提升好感。'},
+    {key: 'toolbox', name: '工具箱', kind: '扩建材料', icon: 'mat_toolbox.png', desc: '扩建材料，用于店铺装修。'},
+    {key: 'furniture_coin', name: '家具币', kind: '货币', icon: 'mat_coin_furniture.png', desc: '用于购买家具装饰。'},
+    {key: 'club_coin', name: '会馆币', kind: '货币', icon: 'mat_coin_club.png', locked: true, lockText: '未解锁', desc: '会馆货币，加入会馆后获得。'},
+    {key: 'war_coin', name: '商战币', kind: '货币', icon: 'mat_coin_business.png', locked: true, lockText: '60级开', desc: '商战货币，60 级开启商战后获得。'},
+  ],
+  // 工厂/关卡（mock FACTORY + 工厂 V5.1 公式，契约 V1.4）：单厂生鲜食品厂；收入 = incomePerSec × 等级/秒；
+  // 气泡上限 bubbleCapSec（2 小时产出，客户端 levels 视图同口径按 2 小时封顶）；按压 120 次/级
+  factory: {key: 'factory_1', name: '生鲜食品厂', pressesPerLevel: 120, incomePerSec: 2, bubbleCapSec: 7200},
 
   // 6 家店：基础收益 = 1 级每分钟钞票；每升 1 级 +10%（用户已确认）；
   // 升级费 = 当前每分钟收益 × (5 + 0.05×当前等级) 分钟
@@ -342,52 +403,60 @@ export const GAME_CONFIG = {
 
   // 每日任务（5 个）：day_key 当天重置
   dailyTasks: [
-    {key: 'collect_3', title: '收钱 3 次', target: 3, reward: {cash: 100}},
-    {key: 'minigame_2', title: '玩任意小游戏 2 局', target: 2, reward: {cash: 150, materials: {lottery_ticket: 1}}},
-    {key: 'upgrade_1', title: '升级 1 次', target: 1, reward: {cash: 100}},
-    {key: 'assign_1', title: '派工 1 次', target: 1, reward: {cash: 50}},
-    {key: 'event_1', title: '处理事件 1 次', target: 1, reward: {cash: 150, materials: {lottery_ticket: 1}}},
+    {key: 'collect_3', title: '收钱 3 次', target: 3, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
+    {key: 'minigame_2', title: '玩任意小游戏 2 局', target: 2, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
+    {key: 'upgrade_1', title: '升级 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
+    {key: 'assign_1', title: '派工 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
+    {key: 'event_1', title: '处理事件 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
   ],
 
   // 主线任务：40 个节点（开店 / 店铺等级 / 主角等级 / 伙伴数 / 小游戏三星 / 累计钞票）
+  // 主线任务 40 个（契约 §E8 准表，主聊 2026-12-02 03:4x 定）：阅历按难度档位给，20–50；
+  // 开店 20 / 店 10 级 30 / 店 20 级 40 / 店 30 级 50；主角 2–3 级 20、5–7 级 30、10 级 40、15 级 50；
+  // 伙伴 3 名 20、6 名 30、10 名 40；小游戏三星 30；累计赚钱 1 万 20、10 万 30、100 万 50；首次抽卡 20；40 个合计 1,330。
   mainTasks: (() => {
     const list = [];
-    const add = (key, title, target, reward) => list.push({key, title, target, reward});
+    // 成长任务钻石（§E10：40 个主线任务每个 20 钻，合计 800）：统一规则，走 helper 一处加，新增任务自动带上。
+    const add = (key, title, target, reward) => list.push({key, title, target, reward: {...reward, diamond: 20}});
     for (const [shopKey, shop] of Object.entries({
       fastfood: '快餐店', supermarket: '生鲜超市', clothing: '服装店',
       toy: '玩具盲盒店', dessert: '甜品咖啡店', beauty: '美妆精品店',
     })) {
-      add(`unlock_${shopKey}`, `开出${shop}`, {type: 'shop_unlock', shop_key: shopKey}, {cash: 200, reputation: 10});
-      add(`${shopKey}_lv10`, `${shop}升到 10 级`, {type: 'shop_level', shop_key: shopKey, level: 10}, {cash: 500, reputation: 15});
-      add(`${shopKey}_lv20`, `${shop}升到 20 级`, {type: 'shop_level', shop_key: shopKey, level: 20}, {cash: 1500, reputation: 20});
-      add(`${shopKey}_lv30`, `${shop}升到 30 级`, {type: 'shop_level', shop_key: shopKey, level: 30}, {cash: 5000, reputation: 30});
+      add(`unlock_${shopKey}`, `开出${shop}`, {type: 'shop_unlock', shop_key: shopKey}, {cash: 200, reputation: 10, exp: 20});
+      add(`${shopKey}_lv10`, `${shop}升到 10 级`, {type: 'shop_level', shop_key: shopKey, level: 10}, {cash: 500, reputation: 15, exp: 30});
+      add(`${shopKey}_lv20`, `${shop}升到 20 级`, {type: 'shop_level', shop_key: shopKey, level: 20}, {cash: 1500, reputation: 20, exp: 40});
+      add(`${shopKey}_lv30`, `${shop}升到 30 级`, {type: 'shop_level', shop_key: shopKey, level: 30}, {cash: 5000, reputation: 30, exp: 50});
     }
+    const expByLevel = {2: 20, 3: 20, 5: 30, 7: 30, 10: 40, 15: 50};
     for (const level of [2, 3, 5, 7, 10, 15]) {
-      add(`level_${level}`, `主角升到 ${level} 级`, {type: 'level', level}, {cash: 300 * level, reputation: 10});
+      add(`level_${level}`, `主角升到 ${level} 级`, {type: 'level', level}, {cash: 300 * level, reputation: 10, exp: expByLevel[level]});
     }
+    const expByStaff = {3: 20, 6: 30, 10: 40};
     for (const n of [3, 6, 10]) {
-      add(`staff_${n}`, `拥有 ${n} 名伙伴`, {type: 'staff_count', count: n}, {cash: 400 * n, reputation: 15});
+      add(`staff_${n}`, `拥有 ${n} 名伙伴`, {type: 'staff_count', count: n}, {cash: 400 * n, reputation: 15, exp: expByStaff[n]});
     }
     for (const gameKey of ['cook', 'stock', 'outfit']) {
-      add(`star3_${gameKey}`, `小游戏拿到三星`, {type: 'minigame_stars', game_key: gameKey, stars: 3}, {cash: 800, reputation: 20});
+      add(`star3_${gameKey}`, `小游戏拿到三星`, {type: 'minigame_stars', game_key: gameKey, stars: 3}, {cash: 800, reputation: 20, exp: 30});
     }
-    for (const [n, cash] of [[10000, 1000], [100000, 3000], [1000000, 10000]]) {
-      add(`earn_${n}`, `累计赚到 ${n} 钞票`, {type: 'cash_total', amount: n}, {cash, reputation: 20});
+    for (const [n, cash, exp] of [[10000, 1000, 20], [100000, 3000, 30], [1000000, 10000, 50]]) {
+      add(`earn_${n}`, `累计赚到 ${n} 钞票`, {type: 'cash_total', amount: n}, {cash, reputation: 20, exp});
     }
-    add('draw_first', '第一次抽到伙伴', {type: 'draw_count', count: 1}, {cash: 500, reputation: 10, materials: {lottery_ticket: 1}});
+    add('draw_first', '第一次抽到伙伴', {type: 'draw_count', count: 1}, {cash: 500, reputation: 10, materials: {lottery_ticket: 1}, exp: 20});
     return list;
   })(),
 
-  // 商店：钻石礼包内容按卡权益方案 V1.0 第五节（主聊 03:24 已审）；月卡 / 年卡 VB 价已定。
+  // 商店：VB 礼包 6 档（§E10 VB 礼包化，主聊 2026-12-02 04:24 派单；1 VB = 100 钻石是礼包内含价，不是真钱买钻石）；
+  // 价是 VB，contents.diamond 是礼包里含的钻石数（4→388、7→688、10→988、20→1,988、30→2,988、40→3,988）；
+  // 4,988 档已取消（pack_4988 不卖）；称号「璀璨店长」移到最高档 40 VB 礼包当赠品（永久，grantTitle 只写材料标记、不写 game_titles 行）；
+  // 其余 contents（钞票/口碑/材料）沿旧档不变；月卡 / 年卡 VB 价已定（30/198，不动）。
   // contents 里 random_material 在发放时从 RANDOM_MATERIAL_POOL 随机落点；title 以材料标记发放。
-  diamondPacks: [
-    {sku: 'pack_388', priceDiamond: 388, contents: {cash: 8000, materials: {lottery_ticket: 3, random_material: 5}}},
-    {sku: 'pack_688', priceDiamond: 688, contents: {cash: 12000, materials: {lottery_ticket: 5, random_material: 10, star_shard: 5}}},
-    {sku: 'pack_988', priceDiamond: 988, contents: {cash: 25000, materials: {lottery_ticket: 8, random_material: 15, star_shard: 10}}},
-    {sku: 'pack_1988', priceDiamond: 1988, contents: {cash: 60000, reputation: 100, materials: {lottery_ticket: 15, star_shard: 20, freshness: 20}}},
-    {sku: 'pack_2988', priceDiamond: 2988, contents: {cash: 120000, reputation: 200, materials: {lottery_ticket: 25, star_shard: 30, freshness: 30}}},
-    {sku: 'pack_3988', priceDiamond: 3988, contents: {cash: 200000, reputation: 300, materials: {lottery_ticket: 35, star_shard: 45, freshness: 40}}},
-    {sku: 'pack_4988', priceDiamond: 4988, contents: {cash: 300000, reputation: 500, materials: {lottery_ticket: 50, star_shard: 60, freshness: 50}, title: '璀璨店长'}},
+  vbPacks: [
+    {sku: 'pack_388', priceVb: 4, contents: {diamond: 388, cash: 8000, materials: {lottery_ticket: 3, random_material: 5}}},
+    {sku: 'pack_688', priceVb: 7, contents: {diamond: 688, cash: 12000, materials: {lottery_ticket: 5, random_material: 10, star_shard: 5}}},
+    {sku: 'pack_988', priceVb: 10, contents: {diamond: 988, cash: 25000, materials: {lottery_ticket: 8, random_material: 15, star_shard: 10}}},
+    {sku: 'pack_1988', priceVb: 20, contents: {diamond: 1988, cash: 60000, reputation: 100, materials: {lottery_ticket: 15, star_shard: 20, freshness: 20}}},
+    {sku: 'pack_2988', priceVb: 30, contents: {diamond: 2988, cash: 120000, reputation: 200, materials: {lottery_ticket: 25, star_shard: 30, freshness: 30}}},
+    {sku: 'pack_3988', priceVb: 40, contents: {diamond: 3988, cash: 200000, reputation: 300, materials: {lottery_ticket: 35, star_shard: 45, freshness: 40}, title: '璀璨店长'}},
   ],
   // 每日宝箱：5 个每日任务全清后给随机材料（基数 chestBaseMaterials = 5，主聊 2026-12-01 03:56 已定，建议值，阶段 4 校准）；
   // 年卡有效期内材料数量 ×2（卡方案 V1.1 §2）。宝箱走 task/claim（task_key = daily_chest）。
@@ -404,10 +473,13 @@ export const GAME_CONFIG = {
         dailyReward: {cash: 8000, materials: {lottery_ticket: 2, random_material: 5, star_shard: 2}},
         instantReward: {materials: {lottery_ticket: 10, star_shard: 10}}}},
   ],
-  // 进货/货架（契约 V1.4 §A0/§E1，已批）：进货框架店 = 小游戏框架为 stock 的店（生鲜超市/美妆精品店）；
+  // 进货/货架（真实经营 V2：补货只限生鲜超市）：进货框架店只有生鲜超市；美妆精品店不进货、不记库存；
+  // 美妆小游戏改名“选品上架”是前端展示，后端 game_key 仍是 stock（play 模式不产新鲜度，见下）；
   // 货架满 = 12 小时；满补 4 箱，1 箱 = 3 小时；进货价 = 该店每分钟收益 × 720 分钟 × 60%，按实际箱数折算；
   // 免费每天 10 次，每 30 分钟恢复 1 次（不满 10 才恢复），每天 00:00 回满；星级→箱数 3★=4、2★=3、1★=2、0★=1（后端定，建议值）
-  stockFrameworkShops: ['supermarket', 'beauty'],
+  stockFrameworkShops: ['supermarket'],
+  // 进货上架小游戏产新鲜度（材料 V3 §2.5）：每局结算 ×2，三星 ×4（只在 #18 进货对局结算时给，play 模式不给）
+  restockFreshness: {perGame: 2, threeStar: 4},
   shelfFullHours: 12,
   boxesPerSession: 4,
   boxHours: 3,
