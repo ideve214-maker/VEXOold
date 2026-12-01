@@ -1998,6 +1998,11 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/mail/claim'(req, b) { const {user} = auth(req); return game.mailClaim(user, b || {}); },
     'POST /api/admin/game/vb-grant'(req, b) { const {admin} = adminAuth(req); return game.vbGrant(admin, b || {}, ip(req)); },
     'POST /api/admin/game/leaderboard/start-round'(req, b) { const {admin} = adminAuth(req); return game.leaderboardStartRound(admin, b || {}, ip(req)); },
+    'GET /api/game/series'(req) { const {user} = auth(req); return game.seriesList(user); },
+    'POST /api/game/series/exchange'(req, b) { const {user} = auth(req); return game.seriesExchange(user, b || {}); },
+    'POST /api/game/series/event/claim'(req, b) { const {user} = auth(req); return game.seriesEventClaim(user, b || {}); },
+    'POST /api/game/cards/exchange'(req, b) { const {user} = auth(req); return game.cardsExchange(user, b || {}); },
+    'POST /api/admin/game/series/event'(req, b) { const {admin} = adminAuth(req); return game.seriesEventAdmin(admin, b || {}, ip(req)); },
     'GET /api/game/records'(req) { const {user} = auth(req); return game.records(user); },
     async 'GET /api/tldr'(req) {
       auth(req);
