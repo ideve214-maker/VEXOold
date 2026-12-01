@@ -7,7 +7,7 @@
 #   APP_VERSION_NAME / APP_VERSION_CODE   e.g. 1.1.0 / 110 (required)
 #   NOVA_DEBUG_KEYSTORE_FILE + NOVA_DEBUG_KEYSTORE_PASSWORD +
 #   NOVA_DEBUG_KEY_ALIAS + NOVA_DEBUG_KEY_PASSWORD           (required)
-#   NOVA_ADMIN_UPDATE_URL                                     (required)
+#   ADMIN_UPDATE_URL                                          (required)
 #   ICON_BG (optional, only used when the app has no scripts/generate-capacitor-assets.sh)
 #
 # The user app (VEXO) is built with the pinned user commit's own
@@ -21,13 +21,13 @@ OUT_APK="${2:?output apk path}"
 [[ "$OUT_APK" = /* ]] || OUT_APK="$ROOT/$OUT_APK"
 : "${APP_VERSION_NAME:?APP_VERSION_NAME required}"
 : "${APP_VERSION_CODE:?APP_VERSION_CODE required}"
-: "${NOVA_ADMIN_UPDATE_URL:?NOVA_ADMIN_UPDATE_URL required}"
+: "${ADMIN_UPDATE_URL:?ADMIN_UPDATE_URL required}"
 : "${NOVA_DEBUG_KEYSTORE_FILE:?NOVA_DEBUG_KEYSTORE_FILE required}"
 : "${NOVA_DEBUG_KEYSTORE_PASSWORD:?NOVA_DEBUG_KEYSTORE_PASSWORD required}"
 : "${NOVA_DEBUG_KEY_ALIAS:?NOVA_DEBUG_KEY_ALIAS required}"
 : "${NOVA_DEBUG_KEY_PASSWORD:?NOVA_DEBUG_KEY_PASSWORD required}"
 [ -s "$NOVA_DEBUG_KEYSTORE_FILE" ] || { echo "ERROR: keystore $NOVA_DEBUG_KEYSTORE_FILE missing" >&2; exit 1; }
-export ADMIN_UPDATE_URL="$NOVA_ADMIN_UPDATE_URL" VITE_NOVA_UPDATE_URL="$NOVA_ADMIN_UPDATE_URL"
+export VITE_NOVA_UPDATE_URL="$ADMIN_UPDATE_URL"
 cd "$PROJ"
 
 echo "==> $(pwd)  ->  $OUT_APK"
@@ -47,7 +47,7 @@ npx cap sync android
 echo "==> stamp version ${APP_VERSION_NAME} (${APP_VERSION_CODE})"
 node "$ROOT/scripts/stamp-version.mjs" . --version-name "$APP_VERSION_NAME" --version-code "$APP_VERSION_CODE"
 
-grep -F -q -- "$NOVA_ADMIN_UPDATE_URL" android/app/src/main/assets/capacitor.config.json || {
+grep -F -q -- "$ADMIN_UPDATE_URL" android/app/src/main/assets/capacitor.config.json || {
   echo "ERROR: admin update URL missing from android capacitor.config.json" >&2
   exit 1
 }

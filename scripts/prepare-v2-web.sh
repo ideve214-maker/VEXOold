@@ -19,15 +19,11 @@ if [ "$APP" != "admin" ]; then
   exit 2
 fi
 
-# The admin capacitor.config.ts reads NOVA_ADMIN_UPDATE_URL (or ADMIN_UPDATE_URL /
+# The admin capacitor.config.ts reads ADMIN_UPDATE_URL (or
 # VITE_NOVA_UPDATE_URL) and refuses to pack without it.
-: "${NOVA_ADMIN_UPDATE_URL:=${ADMIN_UPDATE_URL:-}}"
-if [ -z "$NOVA_ADMIN_UPDATE_URL" ]; then
-  echo "ERROR: NOVA_ADMIN_UPDATE_URL is empty (repo secret NOVA_ADMIN_UPDATE_URL)." >&2
-  exit 1
-fi
-if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::${NOVA_ADMIN_UPDATE_URL}"; fi
-export NOVA_ADMIN_UPDATE_URL ADMIN_UPDATE_URL="$NOVA_ADMIN_UPDATE_URL" VITE_NOVA_UPDATE_URL="$NOVA_ADMIN_UPDATE_URL"
+: "${ADMIN_UPDATE_URL:?ADMIN_UPDATE_URL required}"
+if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::${ADMIN_UPDATE_URL}"; fi
+export ADMIN_UPDATE_URL VITE_NOVA_UPDATE_URL="$ADMIN_UPDATE_URL"
 
 echo "==> prepare admin web  $(pwd)"
 echo "==> node $(node -v)  npm $(npm -v)"

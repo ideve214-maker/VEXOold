@@ -2,7 +2,7 @@
 # Build the ADMIN app UNSIGNED device IPA from a Capacitor project directory.
 # Usage: build-unsigned-ipa.sh <project-dir> <output.ipa>
 #
-# Env: APP_VERSION_NAME / APP_VERSION_CODE (required), NOVA_ADMIN_UPDATE_URL (required).
+# Env: APP_VERSION_NAME / APP_VERSION_CODE (required), ADMIN_UPDATE_URL (required).
 # The user app (VEXO) is built with the pinned user commit's own script.
 set -euo pipefail
 
@@ -13,8 +13,8 @@ OUT_IPA="${2:?output ipa path}"
 [[ "$OUT_IPA" = /* ]] || OUT_IPA="$ROOT/$OUT_IPA"
 : "${APP_VERSION_NAME:?APP_VERSION_NAME required}"
 : "${APP_VERSION_CODE:?APP_VERSION_CODE required}"
-: "${NOVA_ADMIN_UPDATE_URL:?NOVA_ADMIN_UPDATE_URL required}"
-export ADMIN_UPDATE_URL="$NOVA_ADMIN_UPDATE_URL" VITE_NOVA_UPDATE_URL="$NOVA_ADMIN_UPDATE_URL"
+: "${ADMIN_UPDATE_URL:?ADMIN_UPDATE_URL required}"
+export VITE_NOVA_UPDATE_URL="$ADMIN_UPDATE_URL"
 cd "$PROJ"
 
 echo "==> $(pwd)  ->  $OUT_IPA"
@@ -34,7 +34,7 @@ npx cap sync ios
 echo "==> stamp version ${APP_VERSION_NAME} (${APP_VERSION_CODE})"
 node "$ROOT/scripts/stamp-version.mjs" . --version-name "$APP_VERSION_NAME" --version-code "$APP_VERSION_CODE"
 
-grep -F -q -- "$NOVA_ADMIN_UPDATE_URL" ios/App/App/capacitor.config.json || {
+grep -F -q -- "$ADMIN_UPDATE_URL" ios/App/App/capacitor.config.json || {
   echo "ERROR: admin update URL missing from ios capacitor.config.json" >&2
   exit 1
 }
