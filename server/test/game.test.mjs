@@ -935,3 +935,231 @@ test('跟修 TEST-004：小游戏阅历按星给（1★ 10 / 2★ 15 / 3★ 20 /
   assert.equal(fin.j.hours_added, 6);
   assert.equal(fin.j.exp, 10, '进货 1★ 也给 10');
 });
+
+test('§E3 排行榜 + 邮件：4 榜排序/1224 并列/轮次结算发邮件/领奖幂等/称号 7 天', async () => {
+  const mk = async n => {
+    const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_user' + n, email: `g${n}@x.test`, password: 'Passw0rd123'});
+    assert.equal(reg.s, 200, JSON.stringify(reg.j));
+    await call('GET', '/api/game/profile', null, reg.j.token);
+    return {tok: reg.j.token, uid: reg.j.user.id};
+  };
+  const A = await mk(13), B = await mk(14), C = await mk(15);
+  // 档位拉开：A 商场 50 级/人气 1000 万/快餐 200 级，B 50 级/500 万/150 级，C 40 级/500 万/110 级
+  // （收益榜须压过 game_user1：前面“升级无上限”测试把它快餐店留在了 102 级，约 2530/s）
+  const setMall = (u, level, pop, cash) => db().prepare(
+    "INSERT INTO game_mall(user_id,mall_level,popularity,popularity_cap,shop_limit) VALUES(?,?,?,100000,6) ON CONFLICT(user_id) DO UPDATE SET mall_level=excluded.mall_level, popularity=excluded.popularity"
+  ).run(u, level, pop);
+  setMall(A.uid, 50, 10000000); setMall(B.uid, 50, 5000000); setMall(C.uid, 40, 5000000);
+  db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(1000000, A.uid);
+  db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(1000, B.uid);
+  db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(1000, C.uid);
+  db().prepare("UPDATE game_shops SET level=? WHERE user_id=? AND shop_key='fastfood'").run(200, A.uid);
+  db().prepare("UPDATE game_shops SET level=? WHERE user_id=? AND shop_key='fastfood'").run(150, B.uid);
+  db().prepare("UPDATE game_shops SET level=? WHERE user_id=? AND shop_key='fastfood'").run(110, C.uid);
+  // A、B 互为 VEXO 双向好友；C 无好友
+  const lo = Math.min(A.uid, B.uid), hi = Math.max(A.uid, B.uid), t0 = Date.now();
+  db().prepare("INSERT INTO friendships(user_lo,user_hi,status,created_at,updated_at) VALUES(?,?, 'accepted',?,?)").run(lo, hi, t0, t0);
+  const rank1 = {diamond: 500, vb: 100, materials: {lottery_ticket: 10, star_shard: 50, war_coin: 500}, title: '商场之星'};
+  const rank23 = {diamond: 300, vb: 60, materials: {lottery_ticket: 5, star_shard: 30, war_coin: 300}};
+
+  // 未登录 401；坏榜 400；无轮次时邮件为空
+  assert.equal((await call('GET', '/api/game/leaderboard?board=mall')).s, 401);
+  assert.equal((await call('GET', '/api/game/mail')).s, 401);
+  assert.equal((await call('GET', '/api/game/leaderboard?board=nope', null, A.tok)).j.error.code, 'BAD_BOARD');
+  assert.deepEqual((await call('GET', '/api/game/mail', null, A.tok)).j.mail, []);
+
+  // 商场榜：A/B 同级按总资产（A 100 万 > B 1 千），C 40 级第 3；B 与上一名同级，gap 0
+  const mall = await call('GET', '/api/game/leaderboard?board=mall', null, B.tok);
+  assert.equal(mall.s, 200, JSON.stringify(mall.j));
+  assert.equal(mall.j.board, 'mall');
+  assert.deepEqual(mall.j.top.slice(0, 3).map(x => x.user_id), [A.uid, B.uid, C.uid]);
+  assert.equal(mall.j.top[0].nickname, 'game_user13');
+  assert.equal(mall.j.top[0].value, 50, '商场榜 value 是商场等级');
+  assert.equal(mall.j.my_rank, 2);
+  assert.equal(mall.j.gap_to_prev, 0, '同级 gap 为 0');
+  const mallC = await call('GET', '/api/game/leaderboard?board=mall', null, C.tok);
+  assert.equal(mallC.j.my_rank, 3);
+  assert.equal(mallC.j.gap_to_prev, 10, '40 级距 50 级差 10 级');
+  // 人气榜：B/C 同值 500 万并列第 2（1224 排法，下一名是第 4 名）；gap = 上一名 − 自己
+  const pop = await call('GET', '/api/game/leaderboard?board=popularity', null, B.tok);
+  assert.deepEqual(pop.j.top.slice(0, 3).map(x => x.user_id), [A.uid, B.uid, C.uid]);
+  assert.equal(pop.j.my_rank, 2);
+  assert.equal(pop.j.gap_to_prev, 5000000);
+  const popC = await call('GET', '/api/game/leaderboard?board=popularity', null, C.tok);
+  assert.equal(popC.j.my_rank, 2, '同值共享名次');
+  // 收益榜：快餐 100/80/60 级拉开，A > B > C；gap 与展示值一致
+  const inc = await call('GET', '/api/game/leaderboard?board=income', null, C.tok);
+  assert.deepEqual(inc.j.top.slice(0, 3).map(x => x.user_id), [A.uid, B.uid, C.uid]);
+  assert.equal(inc.j.my_rank, 3);
+  assert.ok(inc.j.top[0].value > 1000, 'A 收益 > 1000/s');
+  assert.equal(inc.j.gap_to_prev, Math.round((inc.j.top[1].value - inc.j.top[2].value) * 10000) / 10000);
+  // 好友榜：A 圈里 A 第 1、B 第 2；C 只有自己，第 1 名、gap 0
+  const frA = await call('GET', '/api/game/leaderboard?board=friends', null, A.tok);
+  assert.deepEqual(frA.j.top.map(x => x.user_id), [A.uid, B.uid]);
+  assert.equal(frA.j.my_rank, 1); assert.equal(frA.j.gap_to_prev, 0);
+  const frB = await call('GET', '/api/game/leaderboard?board=friends', null, B.tok);
+  assert.equal(frB.j.my_rank, 2); assert.equal(frB.j.gap_to_prev, 5000000);
+  const frC = await call('GET', '/api/game/leaderboard?board=friends', null, C.tok);
+  assert.deepEqual(frC.j.top.map(x => x.user_id), [C.uid]);
+  assert.equal(frC.j.my_rank, 1);
+
+  // 开轮：管理端开 4 榜 4 天；重复开 409；玩家 token 开 403；坏榜/过期时间 400
+  const round = await call('POST', '/api/admin/game/leaderboard/start-round', {boards: ['mall', 'popularity', 'income', 'friends'], duration_days: 4}, adminTok);
+  assert.equal(round.s, 200, JSON.stringify(round.j));
+  assert.equal(round.j.round.status, 'active');
+  assert.deepEqual(round.j.round.boards, ['mall', 'popularity', 'income', 'friends']);
+  assert.equal(round.j.round.ends_at - round.j.round.starts_at, 4 * 86400 * 1000);
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/start-round', {}, adminTok)).j.error.code, 'ROUND_ACTIVE');
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/start-round', {}, A.tok)).s, 403);
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/start-round', {boards: ['mall', 'nope']}, adminTok)).j.error.code, 'BAD_BOARD');
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/start-round', {ends_at: Date.now() - 1000}, adminTok)).j.error.code, 'BAD_PARAM');
+
+  // 强制轮次到期，读榜触发惰性结算一次；A 4 封（4 榜全第 1），B 4 封（全第 2），C 3 封（好友榜只有自己不发奖）
+  db().prepare('UPDATE game_leaderboard_rounds SET ends_at=? WHERE id=?').run(Date.now() - 1000, round.j.round.id);
+  assert.equal((await call('GET', '/api/game/leaderboard?board=mall', null, A.tok)).s, 200);
+  assert.equal(db().prepare("SELECT status FROM game_leaderboard_rounds WHERE id=?").get(round.j.round.id).status, 'settled');
+  const mailA = (await call('GET', '/api/game/mail', null, A.tok)).j.mail;
+  const mailB = (await call('GET', '/api/game/mail', null, B.tok)).j.mail;
+  const mailC = (await call('GET', '/api/game/mail', null, C.tok)).j.mail;
+  assert.equal(mailA.length, 4, 'A 4 榜全第 1，应得 4 封');
+  assert.equal(mailB.length, 4);
+  assert.equal(mailC.length, 3, 'C 好友榜只有自己，不发奖');
+  const frRank1 = {diamond: 100, vb: 100, materials: {lottery_ticket: 3}};
+  const frRank23 = {diamond: 50, vb: 60, materials: {lottery_ticket: 2}};
+  assert.deepEqual(mailA.find(m => m.body.includes('好友榜')).reward_json, frRank1, 'A 好友榜第 1 名是好友榜奖励（无商战币/称号）');
+  assert.ok(mailA.filter(m => !m.body.includes('好友榜')).every(m => JSON.stringify(m.reward_json) === JSON.stringify(rank1)), JSON.stringify(mailA.map(m => m.reward_json)));
+  assert.deepEqual(mailB.find(m => m.body.includes('好友榜')).reward_json, frRank23);
+  assert.ok(mailB.filter(m => !m.body.includes('好友榜')).every(m => JSON.stringify(m.reward_json) === JSON.stringify(rank23)), JSON.stringify(mailB.map(m => m.reward_json)));
+  assert.ok(mailC.every(m => JSON.stringify(m.reward_json) === JSON.stringify(rank23)));
+  assert.ok(mailA.every(m => m.title === '排行榜结算奖励' && !m.claimed_at));
+  // 老用户（game_user1）也按全量结算发了奖：3 封公共榜邮件（无好友不发好友榜）
+  assert.equal(db().prepare('SELECT COUNT(*) AS n FROM game_mail WHERE user_id=?').get(uid).n, 3);
+  // 再读榜不重复结算
+  await call('GET', '/api/game/leaderboard?board=mall', null, A.tok);
+  assert.equal(db().prepare('SELECT COUNT(*) AS n FROM game_mail WHERE user_id=?').get(A.uid).n, 4);
+
+  // 领奖：A 领商场榜第 1 名邮件，到账钻石 500 + VB 100 + 材料 + 称号；流水 reason 具名
+  const mallMail = mailA.find(m => m.body.includes('商场榜'));
+  const claim = await call('POST', '/api/game/mail/claim', {mail_id: mallMail.mail_id, idem_key: idem()}, A.tok);
+  assert.equal(claim.s, 200, JSON.stringify(claim.j));
+  assert.deepEqual(claim.j.reward, rank1);
+  assert.equal(claim.j.balances.diamond, 500);
+  assert.equal(claim.j.balances.vb, 100);
+  assert.equal(claim.j.balances.cash, 1000000);
+  const mats = Object.fromEntries(db().prepare('SELECT material_key, count FROM game_materials WHERE user_id=?').all(A.uid).map(r => [r.material_key, r.count]));
+  assert.equal(mats.lottery_ticket, 10); assert.equal(mats.star_shard, 50); assert.equal(mats.war_coin, 500);
+  assert.equal(mats['title:商场之星'], 1);
+  const led = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='leaderboard_weekly'").get(A.uid);
+  assert.equal(led.delta_diamond, 500); assert.equal(led.delta_vb, 100);
+  assert.ok((await call('GET', '/api/game/state', null, A.tok)).j.materials.some(m => m.material_key === 'title:商场之星'));
+  // 重复领（换 idem_key）返回首次结果 + idempotent，不重复发奖；同 idem_key 重放亦然
+  const again = await call('POST', '/api/game/mail/claim', {mail_id: mallMail.mail_id, idem_key: idem()}, A.tok);
+  assert.equal(again.s, 200); assert.equal(again.j.idempotent, true);
+  assert.deepEqual(again.j.reward, rank1);
+  assert.equal(db().prepare('SELECT diamond FROM game_profiles WHERE user_id=?').get(A.uid).diamond, 500, '重复领不重复发钻石');
+  const k = idem();
+  await call('POST', '/api/game/mail/claim', {mail_id: mailA.find(m => m.body.includes('人气榜')).mail_id, idem_key: k}, A.tok);
+  const replay = await call('POST', '/api/game/mail/claim', {mail_id: mailA.find(m => m.body.includes('人气榜')).mail_id, idem_key: k}, A.tok);
+  assert.equal(replay.j.idempotent, true);
+  assert.equal(db().prepare('SELECT diamond FROM game_profiles WHERE user_id=?').get(A.uid).diamond, 1000, '两封第 1 名各发 500');
+  // 冒领他人邮件 404；不存在的邮件 404；缺 mail_id 400
+  assert.equal((await call('POST', '/api/game/mail/claim', {mail_id: mallMail.mail_id, idem_key: idem()}, B.tok)).s, 404);
+  assert.equal((await call('POST', '/api/game/mail/claim', {mail_id: 999999, idem_key: idem()}, A.tok)).s, 404);
+  assert.equal((await call('POST', '/api/game/mail/claim', {idem_key: idem()}, A.tok)).s, 400);
+  // 称号 7 天（LB-06）：过期后 state 里消失；重得（领收益榜第 1 名邮件）后回来，有效期重算 7 天、count 仍为 1
+  db().prepare('UPDATE game_titles SET expires_at=? WHERE user_id=? AND title=?').run(Date.now() - 1000, A.uid, '商场之星');
+  assert.ok(!(await call('GET', '/api/game/state', null, A.tok)).j.materials.some(m => m.material_key === 'title:商场之星'), '过期称号不再展示');
+  assert.equal(db().prepare("SELECT COUNT(*) AS n FROM game_materials WHERE user_id=? AND material_key='title:商场之星'").get(A.uid).n, 0, '过期称号行惰性清掉');
+  const incMail = mailA.find(m => m.body.includes('收益榜'));
+  const claim2 = await call('POST', '/api/game/mail/claim', {mail_id: incMail.mail_id, idem_key: idem()}, A.tok);
+  assert.equal(claim2.s, 200);
+  const exp = db().prepare('SELECT expires_at FROM game_titles WHERE user_id=? AND title=?').get(A.uid, '商场之星').expires_at;
+  assert.ok(exp - Date.now() > 6.9 * 86400 * 1000 && exp - Date.now() <= 7 * 86400 * 1000, `称号有效期重算 7 天，实际 ${exp - Date.now()}ms`);
+  assert.equal(db().prepare("SELECT count FROM game_materials WHERE user_id=? AND material_key='title:商场之星'").get(A.uid).count, 1, '重得称号 count 仍为 1，不叠加');
+  // 结算完可开新轮：默认参数 = 4 榜全上、4 天
+  const round2 = await call('POST', '/api/admin/game/leaderboard/start-round', {}, adminTok);
+  assert.equal(round2.s, 200, JSON.stringify(round2.j));
+  assert.deepEqual(round2.j.round.boards, ['mall', 'popularity', 'income', 'friends']);
+  assert.equal(round2.j.round.ends_at - round2.j.round.starts_at, 4 * 86400 * 1000);
+});
+
+test('§E3 跟修 VB V3 + 轮次状态接口：51–100 名补 VB 1（公共榜/好友榜）、GET /api/game/leaderboard/round', async () => {
+  // 先把上一个测试结尾留下的默认轮次结掉（改 ends_at 到过去，下面 GET 轮次接口触发惰性结算）
+  db().prepare("UPDATE game_leaderboard_rounds SET ends_at=? WHERE status='active'").run(Date.now() - 1000);
+  const mkVb = async n => {
+    const reg = await call('POST', '/api/auth/register', {agree: true, username: 'vbuser' + n, email: `vb${n}@x.test`, password: 'Passw0rd123'});
+    assert.equal(reg.s, 200, JSON.stringify(reg.j));
+    await call('GET', '/api/game/profile', null, reg.j.token);
+    return {tok: reg.j.token, uid: reg.j.user.id};
+  };
+  const first = await mkVb(1);
+  // 轮次状态：无进行中轮次时 round 为 null、各榜 idle；401 未登录
+  assert.equal((await call('GET', '/api/game/leaderboard/round')).s, 401);
+  const noRound = await call('GET', '/api/game/leaderboard/round', null, first.tok);
+  assert.equal(noRound.s, 200, JSON.stringify(noRound.j));
+  assert.equal(noRound.j.round, null, '上一轮已结掉，无进行中轮次');
+  assert.ok(noRound.j.boards.every(b => b.in_round === false && b.status === 'idle'), JSON.stringify(noRound.j.boards));
+  // 60 个假用户，人气 1000..941 逐个拉开；F = vbuser60（人气 941，最低）
+  const users = [first];
+  for (let i = 2; i <= 60; i++) users.push(await mkVb(i));
+  const F = users[59];
+  const setPop = (u, pop) => db().prepare(
+    "INSERT INTO game_mall(user_id,mall_level,popularity,popularity_cap,shop_limit) VALUES(?,?,?,100000,6) ON CONFLICT(user_id) DO UPDATE SET popularity=excluded.popularity"
+  ).run(u, 1, pop);
+  users.forEach((u, i) => setPop(u.uid, 1000 - i));
+  // 好友：vbuser1 连其余 59 人；F 连其余 59 人（F 的朋友圈 60 人，F 人气最低排第 60）
+  const t0 = Date.now();
+  const addFriend = (a, b) => db().prepare(
+    "INSERT OR IGNORE INTO friendships(user_lo,user_hi,status,created_at,updated_at) VALUES(?,?, 'accepted',?,?)"
+  ).run(Math.min(a, b), Math.max(a, b), t0, t0);
+  for (let i = 1; i < 60; i++) addFriend(users[0].uid, users[i].uid);
+  for (let i = 0; i < 59; i++) addFriend(F.uid, users[i].uid);
+  // F 的名次：人气榜 A 第 1、B/C 并列第 2，60 个假用户排 4..63，F（941）第 63；好友榜 F 在自己 60 人圈里最后，第 60
+  const popF = await call('GET', '/api/game/leaderboard?board=popularity', null, F.tok);
+  assert.equal(popF.j.my_rank, 63, JSON.stringify(popF.j.top.slice(0, 5)));
+  const frF = await call('GET', '/api/game/leaderboard?board=friends', null, F.tok);
+  assert.equal(frF.j.my_rank, 60, JSON.stringify(frF.j.top.map(x => x.user_id)));
+  // 只开 2 个榜的轮次：轮次接口只显示这两榜 active，其余 idle
+  const part = await call('POST', '/api/admin/game/leaderboard/start-round', {boards: ['mall', 'popularity']}, adminTok);
+  assert.equal(part.s, 200, JSON.stringify(part.j));
+  const roundPart = await call('GET', '/api/game/leaderboard/round', null, F.tok);
+  assert.equal(roundPart.s, 200, JSON.stringify(roundPart.j));
+  assert.deepEqual(roundPart.j.round.boards, ['mall', 'popularity']);
+  assert.equal(roundPart.j.round.ends_at - roundPart.j.round.starts_at, 4 * 86400 * 1000);
+  assert.ok(Math.abs(roundPart.j.now - Date.now()) < 10000, `now 应接近服务器时间，实际 ${roundPart.j.now}`);
+  assert.ok(roundPart.j.now >= roundPart.j.round.starts_at && roundPart.j.now < roundPart.j.round.ends_at, 'now 在轮次内');
+  const byBoard = Object.fromEntries(roundPart.j.boards.map(b => [b.board, b]));
+  assert.equal(byBoard.mall.in_round, true); assert.equal(byBoard.mall.status, 'active'); assert.equal(byBoard.mall.name, '商场榜');
+  assert.equal(byBoard.popularity.in_round, true); assert.equal(byBoard.popularity.status, 'active');
+  assert.equal(byBoard.income.in_round, false); assert.equal(byBoard.income.status, 'idle');
+  assert.equal(byBoard.friends.in_round, false); assert.equal(byBoard.friends.status, 'idle');
+  // 把部分轮次结掉：GET 轮次接口本身就能触发惰性结算，结完 round 回 null
+  db().prepare("UPDATE game_leaderboard_rounds SET ends_at=? WHERE status='active'").run(Date.now() - 1000);
+  const afterPart = await call('GET', '/api/game/leaderboard/round', null, F.tok);
+  assert.equal(afterPart.j.round, null, '部分轮次已结算，无进行中轮次');
+  assert.ok(afterPart.j.boards.every(b => b.in_round === false && b.status === 'idle'));
+  // 开满 4 榜的新轮并结掉：F 应得两轮人气榜 51–100 邮件 + 一封好友榜 51–100 邮件
+  const full = await call('POST', '/api/admin/game/leaderboard/start-round', {}, adminTok);
+  assert.equal(full.s, 200, JSON.stringify(full.j));
+  const roundFull = await call('GET', '/api/game/leaderboard/round', null, F.tok);
+  assert.ok(roundFull.j.boards.every(b => b.in_round === true && b.status === 'active'), JSON.stringify(roundFull.j.boards));
+  db().prepare("UPDATE game_leaderboard_rounds SET ends_at=? WHERE status='active'").run(Date.now() - 1000);
+  const afterFull = await call('GET', '/api/game/leaderboard/round', null, F.tok);
+  assert.equal(afterFull.j.round, null, '满榜轮次已结算');
+  const mailF = (await call('GET', '/api/game/mail', null, F.tok)).j.mail;
+  const popMails = mailF.filter(m => m.body.includes('人气榜'));
+  assert.equal(popMails.length, 2, '两轮各一封人气榜邮件');
+  const pub51100 = {diamond: 50, vb: 1, materials: {lottery_ticket: 1, war_coin: 50}};
+  assert.ok(popMails.every(m => JSON.stringify(m.reward_json) === JSON.stringify(pub51100)), JSON.stringify(popMails.map(m => m.reward_json)));
+  const frMails = mailF.filter(m => m.body.includes('好友榜'));
+  assert.equal(frMails.length, 1, '只有满榜轮开了好友榜');
+  assert.deepEqual(frMails[0].reward_json, {vb: 1}, '好友榜 51–100 名只有 VB 1');
+  // 领一封人气榜 51–100 邮件：钻石 50、VB 1、券 1、商战币 50 实发
+  const claim = await call('POST', '/api/game/mail/claim', {mail_id: popMails[0].mail_id, idem_key: idem()}, F.tok);
+  assert.equal(claim.s, 200, JSON.stringify(claim.j));
+  assert.deepEqual(claim.j.reward, pub51100);
+  assert.equal(claim.j.balances.diamond, 50, '只领了这一封，钻石 50');
+  assert.equal(claim.j.balances.vb, 1, 'VB 1 实发');
+  assert.equal(db().prepare("SELECT count FROM game_materials WHERE user_id=? AND material_key='lottery_ticket'").get(F.uid).count, 1);
+  assert.equal(db().prepare("SELECT count FROM game_materials WHERE user_id=? AND material_key='war_coin'").get(F.uid).count, 50);
+});
