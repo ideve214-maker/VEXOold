@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createApp} from '../index.mjs';
+import {GAME_CONFIG} from '../game-config.mjs';
 
 let srv, base, tok, uid, adminTok, seq = 0;
 const idem = () => 'idem-' + (++seq) + '-' + Date.now();
@@ -40,77 +41,77 @@ test('未登录 401；首次 profile 自动建档 cash=0、快餐店 1 级 accru
   assert.equal(st.j.tasks.filter(t => t.day_key !== 'main').length, 5);
 });
 
-test('离线无卡 10h 按 6h 截断：3600 钞票；月卡过期分段：前 8h 按 12h、后 2h 按 6h，共 6000 钞票', async () => {
+test('离线无卡 10h 按 6h 截断：3691 钞票（开局 +2.55%）；月卡过期分段：前 8h 按 12h、后 2h 按 6h，共 6153 钞票', async () => {
   db().prepare('UPDATE game_profiles SET last_seen_at=? WHERE user_id=?').run(Date.now() - 10 * H, uid);
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.cash, 3600, JSON.stringify(r.j.offline));
+  assert.equal(r.j.offline.cash, 3691, JSON.stringify(r.j.offline));
   assert.equal(r.j.offline.segments.length, 1);
   assert.equal(r.j.offline.segments[0].segment, 'none');
   assert.equal(r.j.offline.segments[0].hours_settled, 6);
-  assert.equal(r.j.cash, 3600);
+  assert.equal(r.j.cash, 3691);
   // 月卡：2 小时前过期，离线 10h → A 段 8h（旧卡 12h 上限不截）+ B 段 2h（6h 上限不截）
   // 同一 now 取两个时刻，避免两次 Date.now() 跨毫秒导致段长差 1ms
   const now2 = Date.now();
   db().prepare('UPDATE game_profiles SET monthly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now2 - 2 * H, now2 - 10 * H, uid);
   const r2 = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r2.j.offline.cash, 6000, JSON.stringify(r2.j.offline));
+  assert.equal(r2.j.offline.cash, 6153, JSON.stringify(r2.j.offline));
   assert.equal(r2.j.offline.segments.length, 2);
   assert.equal(r2.j.offline.segments[0].segment, 'monthly');
   assert.equal(r2.j.offline.segments[0].hours_settled, 8);
   assert.equal(r2.j.offline.segments[1].segment, 'none');
   assert.equal(r2.j.offline.segments[1].hours_settled, 2);
-  assert.equal(r2.j.cash, 9600);
+  assert.equal(r2.j.cash, 9844);
   db().prepare('UPDATE game_profiles SET monthly_expires_at=NULL WHERE user_id=?').run(uid);
 });
 
-test('离线年卡 30h 按 24h 截断且 +20%：17280 钞票', async () => {
+test('离线年卡 30h 按 24h 截断且 +20%：17720 钞票', async () => {
   const now3 = Date.now();
   db().prepare('UPDATE game_profiles SET yearly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now3 + 300 * 24 * H, now3 - 30 * H, uid);
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.cash, 17280, JSON.stringify(r.j.offline));
+  assert.equal(r.j.offline.cash, 17720, JSON.stringify(r.j.offline));
   assert.equal(r.j.offline.segments.length, 1);
   assert.equal(r.j.offline.segments[0].segment, 'yearly');
   assert.equal(r.j.offline.segments[0].hours_settled, 24);
-  assert.equal(r.j.cash, 26880);
+  assert.equal(r.j.cash, 27564);
   db().prepare('UPDATE game_profiles SET yearly_expires_at=NULL WHERE user_id=?').run(uid);
 });
 
-test('离线双卡分段：月卡中途过期、年卡全程生效，两段都按年卡 24h 上限 +20%，10h 共 7200 钞票', async () => {
+test('离线双卡分段：月卡中途过期、年卡全程生效，两段都按年卡 24h 上限 +20%，10h 共 7383 钞票', async () => {
   const now4 = Date.now();
   db().prepare('UPDATE game_profiles SET monthly_expires_at=?, yearly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now4 - 2 * H, now4 + 300 * 24 * H, now4 - 10 * H, uid);
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.cash, 7200, JSON.stringify(r.j.offline));
+  assert.equal(r.j.offline.cash, 7383, JSON.stringify(r.j.offline));
   assert.equal(r.j.offline.segments.length, 2);
   assert.equal(r.j.offline.segments[0].segment, 'yearly');
   assert.equal(r.j.offline.segments[0].hours_settled, 8);
   assert.equal(r.j.offline.segments[1].segment, 'yearly');
   assert.equal(r.j.offline.segments[1].hours_settled, 2);
-  assert.equal(r.j.cash, 34080);
+  assert.equal(r.j.cash, 34947);
   db().prepare('UPDATE game_profiles SET monthly_expires_at=NULL, yearly_expires_at=NULL WHERE user_id=?').run(uid);
 });
 
-test('收钱：1h 气泡 600 + 初始 10 = 610；同 idem_key 重放返回首次结果且不重复扣；再收为 0', async () => {
+test('收钱：1h 气泡 615 + 初始 10 = 625；同 idem_key 重放返回首次结果且不重复扣；再收为 0', async () => {
   db().prepare('UPDATE game_shops SET accrued_updated_at=? WHERE user_id=? AND shop_key=?').run(Date.now() - H, uid, 'fastfood');
   const k1 = idem();
   const r = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: k1}, tok);
-  assert.equal(r.j.collected_cash, 610, JSON.stringify(r.j));
-  assert.equal(r.j.cash, 34690);
+  assert.equal(r.j.collected_cash, 625, JSON.stringify(r.j));
+  assert.equal(r.j.cash, 35572);
   const replay = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: k1}, tok);
   assert.equal(replay.j.idempotent, true);
-  assert.equal(replay.j.collected_cash, 610);
-  assert.equal(replay.j.cash, 34690);
+  assert.equal(replay.j.collected_cash, 625);
+  assert.equal(replay.j.cash, 35572);
   const r2 = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: idem()}, tok);
   assert.equal(r2.j.collected_cash, 0);
 });
 
-test('升级：店铺 51→57（费用 = 当前每分钟收益 × (5+0.05×等级) 分钟）；设备 100；钞票不足被拒', async () => {
+test('升级：店铺 52→58（费用 = 当前每分钟收益 × (5+0.05×等级) 分钟；开局 +2.55%）；设备 100；钞票不足被拒', async () => {
   db().prepare('UPDATE game_profiles SET cash=10000 WHERE user_id=?').run(uid);
   const u1 = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
-  assert.equal(u1.j.level, 2); assert.equal(u1.j.cash, 9949, JSON.stringify(u1.j));
+  assert.equal(u1.j.level, 2); assert.equal(u1.j.cash, 9948, JSON.stringify(u1.j));
   const u2 = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
-  assert.equal(u2.j.level, 3); assert.equal(u2.j.cash, 9892);
+  assert.equal(u2.j.level, 3); assert.equal(u2.j.cash, 9890);
   const it = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'item', item_key: 'item_1', idem_key: idem()}, tok);
-  assert.equal(it.j.level, 1); assert.equal(it.j.cash, 9792);
+  assert.equal(it.j.level, 1); assert.equal(it.j.cash, 9790);
   db().prepare('UPDATE game_profiles SET cash=0 WHERE user_id=?').run(uid);
   const bad = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
   assert.equal(bad.j.error.code, 'INSUFFICIENT_CASH');
@@ -178,13 +179,13 @@ test('派工：苏棠去超市；跨领域被拒；第二工位要身份 10 级�
   assert.equal(draw.j.tickets_left, 1);
 });
 
-test('加成相加不连乘：设备 3 级 (+20%) + 林小满 5 星对口 (+8.5%) = ×1.285，不是 ×1.2×1.3', async () => {
+test('加成相加不连乘：设备 3 级 (+20%) + 林小满 5 星委派 8.5% + 打理 4.25% + 苏棠委派 2%（派驻超市，全店都吃）= ×1.3475，不是 ×1.2×1.3', async () => {
   db().prepare('UPDATE game_shop_items SET level=3 WHERE user_id=? AND shop_key=? AND item_key=?').run(uid, 'fastfood', 'item_1');
   db().prepare('UPDATE game_staff SET star=5 WHERE user_id=? AND staff_key=?').run(uid, 'linxiaoman');
   const st = await call('GET', '/api/game/state', null, tok);
   const eps = st.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  // 快餐店 3 级基础 10×1.1²/60；加成 0.2 + 资质 85×5 星×0.02% = 0.285 → ×1.285（日上限折算不触发：上限率 14.76/秒 >> 基础 0.2）
-  const expected = 10 * 1.1 * 1.1 / 60 * 1.285;
+  // 快餐店 3 级基础 10×1.1²/60；加成 0.2 + 林小满委派 85×5×0.02% (0.085) + 打理 85×5×0.01% (0.0425) + 苏棠委派 100×1×0.02% (0.02) = 0.3475 → ×1.3475（日上限折算不触发：上限率 14.76/秒 >> 基础 0.2）
+  const expected = 10 * 1.1 * 1.1 / 60 * 1.3475;
   assert.ok(Math.abs(eps - expected) < 1e-9, `eps ${eps} vs 预期 ${expected}`);
   // 恢复：设备回 1 级、林小满回 2 星
   db().prepare('UPDATE game_shop_items SET level=1 WHERE user_id=? AND shop_key=? AND item_key=?').run(uid, 'fastfood', 'item_1');
@@ -199,6 +200,7 @@ test('小游戏：开局给 session 与双倍余 5；结算 done20/错1/连击5=
   assert.equal(fin.j.score, 2070); assert.equal(fin.j.stars, 2);
   assert.equal(fin.j.cash_earned, 414, JSON.stringify(fin.j));
   assert.equal(fin.j.best_score, 2070); assert.equal(fin.j.double_reward, true);
+  assert.equal(fin.j.exp_gained, 15, '二星阅历 15 ' + JSON.stringify(fin.j));
   const gone = await call('POST', '/api/game/minigame/finish', {session_id: st.j.session_id, ops_summary: {done: 20, errors: 1, max_combo: 5}, score_claim: 2070, idem_key: idem()}, tok);
   assert.equal(gone.j.error.code, 'SESSION_NOT_FOUND');
   const st2 = await call('POST', '/api/game/minigame/start', {game_key: 'cook', shop_key: 'fastfood', idem_key: idem()}, tok);
@@ -233,45 +235,103 @@ test('事件：首次进游戏生成 lost_item；found 得 200 钞票；同 key 
   assert.equal(badChoice.j.error.code, 'BAD_CHOICE');
 });
 
-test('任务：collect_3 置 done 后领 100 钞票；再领已领取；未完成不能领；卡每日领取无卡不存在', async () => {
+test('任务：每日任务奖 100 钞票 + 随机材料 ×1 + 阅历 10；再领已领取；未完成不能领；卡每日领取无卡不存在', async () => {
   const today = new Date().toLocaleDateString('en-CA', {timeZone: 'Asia/Shanghai'});
+  // 阅历清零再测（+10 不会触发升级，下一级费用 ≥120）；随机材料池 = 星光碎片 + 新鲜度
+  db().prepare('UPDATE game_profiles SET exp=0 WHERE user_id=?').run(uid);
+  const poolCount = () => db().prepare("SELECT COALESCE(SUM(count),0) AS n FROM game_materials WHERE user_id=? AND material_key IN ('star_shard','freshness')").get(uid).n;
+  const pool0 = poolCount();
   db().prepare("UPDATE game_tasks SET progress=3, status='done' WHERE user_id=? AND task_key='collect_3' AND day_key=?").run(uid, today);
   const c1 = await call('POST', '/api/game/task/claim', {task_key: 'collect_3', idem_key: idem()}, tok);
   assert.equal(c1.j.reward.cash, 100, JSON.stringify(c1.j));
+  assert.equal(c1.j.reward.materials.random_material, 1, JSON.stringify(c1.j));
+  assert.equal(c1.j.reward.exp, 10, JSON.stringify(c1.j));
+  assert.equal(db().prepare('SELECT exp FROM game_profiles WHERE user_id=?').get(uid).exp, 10, '领 1 个每日任务 +10 阅历');
+  assert.equal(poolCount() - pool0, 1, '随机材料落点 1 个（星光碎片/新鲜度二选一）');
   const c2 = await call('POST', '/api/game/task/claim', {task_key: 'collect_3', idem_key: idem()}, tok);
   assert.equal(c2.j.error.code, 'ALREADY_CLAIMED');
   const undone = await call('POST', '/api/game/task/claim', {task_key: 'minigame_2', idem_key: idem()}, tok);
   assert.equal(undone.j.error.code, 'TASK_NOT_DONE');
+  // minigame_2 置 done 后领：同一奖励形状，阅历累计 20、随机材料累计 2
+  db().prepare("UPDATE game_tasks SET progress=2, status='done' WHERE user_id=? AND task_key='minigame_2' AND day_key=?").run(uid, today);
+  const c3 = await call('POST', '/api/game/task/claim', {task_key: 'minigame_2', idem_key: idem()}, tok);
+  assert.equal(c3.j.reward.cash, 100, JSON.stringify(c3.j));
+  assert.equal(c3.j.reward.materials.random_material, 1, JSON.stringify(c3.j));
+  assert.equal(c3.j.reward.exp, 10, JSON.stringify(c3.j));
+  assert.equal(db().prepare('SELECT exp FROM game_profiles WHERE user_id=?').get(uid).exp, 20, '领 2 个每日任务 +20 阅历');
+  assert.equal(poolCount() - pool0, 2, '随机材料累计 2 个');
   // 年卡离线测试曾短暂持卡，当天可能已生成一条 card_daily 行；先清掉，保证本断言测的是“无卡”
   db().prepare("DELETE FROM game_tasks WHERE user_id=? AND task_key='card_daily'").run(uid);
   const noCard = await call('POST', '/api/game/task/claim', {task_key: 'card_daily', idem_key: idem()}, tok);
   assert.equal(noCard.j.error.code, 'TASK_NOT_FOUND');
   const main = await call('POST', '/api/game/task/claim', {task_key: 'unlock_supermarket', idem_key: idem()}, tok);
   assert.equal(main.j.reward.cash, 200, JSON.stringify(main.j));
+  assert.equal(main.j.reward.exp, 20, JSON.stringify(main.j));
+  assert.equal(main.j.reward.diamond, 20, JSON.stringify(main.j));
+  assert.equal(db().prepare('SELECT exp FROM game_profiles WHERE user_id=?').get(uid).exp, 40, '领主线开店任务 +20 阅历');
+  assert.equal(db().prepare('SELECT diamond FROM game_profiles WHERE user_id=?').get(uid).diamond, 20, '领主线开店任务 +20 钻石');
+  const gLed = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='growth_task' AND ref_id='unlock_supermarket' ORDER BY id DESC LIMIT 1").get(uid);
+  assert.equal(gLed.delta_diamond, 20, JSON.stringify(gLed));
+  assert.equal(gLed.delta_cash, 0, '钻石单独立流水，钞票不在这一行');
 });
 
-test('商店与买卡买礼包：388 档无钻石被拒；发钻石后买 388 得 8000 钞票+3 券；月卡 30VB 续买顺延；年卡 198VB 送随机未拥有伙伴；双卡可同开', async () => {
+test('商店与买卡买礼包：VB 礼包 6 档（4VB 买 388 钻）；无 VB 被拒、钻石不能付；40VB 档送永久称号「璀璨店长」；4988 已下架；月卡 30VB 续买顺延；年卡 198VB 送随机未拥有伙伴；双卡可同开', async () => {
   const store = await call('GET', '/api/game/store', null, tok);
-  assert.equal(store.j.diamond_packs.length, 7);
+  assert.equal(store.j.vb_packs.length, 6);
+  assert.deepEqual(store.j.vb_packs.map(p => p.price_vb), [4, 7, 10, 20, 30, 40]);
+  assert.ok(!store.j.vb_packs.some(p => p.sku === 'pack_4988'), '4,988 档已取消');
+  assert.equal(store.j.vb_packs.find(p => p.sku === 'pack_388').contents.diamond, 388);
+  assert.equal(store.j.vb_packs.find(p => p.sku === 'pack_3988').contents.diamond, 3988);
+  assert.equal(store.j.vb_packs.find(p => p.sku === 'pack_3988').contents.title, '璀璨店长');
   assert.equal(store.j.cards.find(c => c.sku === 'card_monthly').price_vb, 30);
   assert.equal(store.j.cards.find(c => c.sku === 'card_yearly').price_vb, 198);
-  const noDia = await call('POST', '/api/game/store/buy', {sku: 'pack_388', idem_key: idem()}, tok);
-  assert.equal(noDia.j.error.code, 'INSUFFICIENT_DIAMOND');
-  const g1 = await call('POST', '/api/admin/game/vb-grant', {user_id: uid, amount: 1000, currency: 'diamond', note: 'test', idem_key: idem()}, adminTok);
+  // 礼包用新号测（主号前面测试可能已攒 VB，0 VB 断言不稳）
+  const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_pack1', email: 'pack1@x.test', password: 'Passw0rd123'});
+  assert.equal(reg.s, 200, JSON.stringify(reg.j));
+  const tokP = reg.j.token, uidP = reg.j.user.id;
+  const noVb = await call('POST', '/api/game/store/buy', {sku: 'pack_388', idem_key: idem()}, tokP);
+  assert.equal(noVb.j.error.code, 'INSUFFICIENT_VB');
+  // 钻石不能付礼包：先发 1000 钻石，买礼包仍报 VB 不足
+  const g1 = await call('POST', '/api/admin/game/vb-grant', {user_id: uidP, amount: 1000, currency: 'diamond', note: 'test', idem_key: idem()}, adminTok);
   assert.equal(g1.j.balances.diamond, 1000);
-  const before = await call('GET', '/api/game/state', null, tok);
+  const noVb2 = await call('POST', '/api/game/store/buy', {sku: 'pack_388', idem_key: idem()}, tokP);
+  assert.equal(noVb2.j.error.code, 'INSUFFICIENT_VB');
+  assert.equal((await call('POST', '/api/game/store/buy', {sku: 'pack_4988', idem_key: idem()}, tokP)).j.error.code, 'BAD_SKU', '4,988 档已下架');
+  await call('POST', '/api/admin/game/vb-grant', {user_id: uidP, amount: 100, currency: 'vb', note: 'test', idem_key: idem()}, adminTok);
+  const before = await call('GET', '/api/game/state', null, tokP);
   const shardsBefore = (before.j.materials.find(m => m.material_key === 'star_shard') || {count: 0}).count
     + (before.j.materials.find(m => m.material_key === 'freshness') || {count: 0}).count;
-  const cashBefore = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash;
-  const buy = await call('POST', '/api/game/store/buy', {sku: 'pack_388', idem_key: idem()}, tok);
-  assert.equal(buy.j.balances.diamond, 612, JSON.stringify(buy.j));
+  const cashBefore = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uidP).cash;
+  const buy = await call('POST', '/api/game/store/buy', {sku: 'pack_388', idem_key: idem()}, tokP);
+  assert.equal(buy.j.balances.vb, 96, JSON.stringify(buy.j));
+  assert.equal(buy.j.balances.diamond, 1388, JSON.stringify(buy.j));
   assert.equal(buy.j.balances.cash, cashBefore + 8000, JSON.stringify(buy.j));
-  const after = await call('GET', '/api/game/state', null, tok);
+  const led = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='store_buy' AND ref_id='pack_388' ORDER BY id DESC LIMIT 1").get(uidP);
+  assert.equal(led.delta_vb, -4, JSON.stringify(led));
+  assert.equal(led.delta_diamond, 388, JSON.stringify(led));
+  assert.equal(led.delta_cash, 8000, JSON.stringify(led));
+  const after = await call('GET', '/api/game/state', null, tokP);
   const tickets = (after.j.materials.find(m => m.material_key === 'lottery_ticket') || {count: 0}).count;
   assert.ok(tickets >= 3, JSON.stringify(after.j.materials));
   const shardsAfter = (after.j.materials.find(m => m.material_key === 'star_shard') || {count: 0}).count
     + (after.j.materials.find(m => m.material_key === 'freshness') || {count: 0}).count;
   assert.equal(shardsAfter - shardsBefore, 5);
+  // 40VB 档：扣 40VB、得 3,988 钻 + 200,000 钞票 + 永久称号「璀璨店长」（无 game_titles 到期行）
+  const st40 = await call('GET', '/api/game/state', null, tokP);
+  const tick2 = (st40.j.materials.find(m => m.material_key === 'lottery_ticket') || {count: 0}).count;
+  const star2 = (st40.j.materials.find(m => m.material_key === 'star_shard') || {count: 0}).count;
+  const fresh2 = (st40.j.materials.find(m => m.material_key === 'freshness') || {count: 0}).count;
+  const cash2 = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uidP).cash;
+  const buy40 = await call('POST', '/api/game/store/buy', {sku: 'pack_3988', idem_key: idem()}, tokP);
+  assert.equal(buy40.j.balances.vb, 56, JSON.stringify(buy40.j));
+  assert.equal(buy40.j.balances.diamond, 5376, JSON.stringify(buy40.j));
+  assert.equal(buy40.j.balances.cash, cash2 + 200000, JSON.stringify(buy40.j));
+  const after40 = await call('GET', '/api/game/state', null, tokP);
+  assert.ok(after40.j.materials.some(m => m.material_key === 'title:璀璨店长'), '40VB 档送称号');
+  assert.equal(db().prepare("SELECT COUNT(*) AS n FROM game_titles WHERE user_id=? AND title='璀璨店长'").get(uidP).n, 0, '称号永久，无到期行');
+  assert.equal((after40.j.materials.find(m => m.material_key === 'lottery_ticket') || {count: 0}).count - tick2, 35);
+  assert.equal((after40.j.materials.find(m => m.material_key === 'star_shard') || {count: 0}).count - star2, 45);
+  assert.equal((after40.j.materials.find(m => m.material_key === 'freshness') || {count: 0}).count - fresh2, 40);
   const g2 = await call('POST', '/api/admin/game/vb-grant', {user_id: uid, amount: 500, currency: 'vb', note: 'test', idem_key: idem()}, adminTok);
   assert.equal(g2.j.balances.vb, 500);
   const m1 = await call('POST', '/api/game/store/buy', {sku: 'card_monthly', idem_key: idem()}, tok);
@@ -328,17 +388,20 @@ test('vb-grant：玩家调 403；无 token 401；金额/币种/用户校验；�
   assert.equal((await call('POST', '/api/admin/game/vb-grant', {user_id: uid, amount: 10, currency: 'cash', idem_key: idem()}, adminTok)).j.error.code, 'BAD_CURRENCY');
   assert.equal((await call('POST', '/api/admin/game/vb-grant', {user_id: 999999, amount: 10, idem_key: idem()}, adminTok)).j.error.code, 'USER_NOT_FOUND');
   const g = await call('POST', '/api/admin/game/vb-grant', {user_id: uid, amount: 50, currency: 'diamond', note: 'test', idem_key: idem()}, adminTok);
-  assert.equal(g.j.balances.diamond, 662, JSON.stringify(g.j));
+  assert.equal(g.j.balances.diamond, 70, JSON.stringify(g.j));
   const audit = db().prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action='admin.game.grant'").get();
   assert.ok(audit.n >= 1);
 });
 
-test('铁律：玩家端流水里没有任何正向 VB / 钻石增量；最终余额 VB 440、钻石 662', async () => {
-  const bad = db().prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE (delta_vb > 0 AND reason <> 'vb_grant_official') OR (delta_diamond > 0 AND reason <> 'diamond_grant_official')").get();
+test('铁律（RB-20 新口径）：正向 VB 只来自官方发放；正向钻石只来自官方发放、具名奖励、管理端发物/补偿与 VB 礼包；最终余额 VB 440、钻石 70', async () => {
+  // §E10 三条钻石来源：官方发放（diamond_grant_official）+ 具名奖励（growth_task/leaderboard_round/checkin/bright_star_like，
+  // 领奖口 admin_mail_reward 也算具名来源）+ VB 礼包里的钻石（store_buy，服务端定额）；管理端发物/补偿（admin_grant_items/compensation）
+  // 同属官方渠道。VB 正向只许 vb_grant_official。笼统的 reward、玩家自选增量一律不许。
+  const bad = db().prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE (delta_vb > 0 AND reason <> 'vb_grant_official') OR (delta_diamond > 0 AND reason NOT IN ('diamond_grant_official','store_buy','leaderboard_round','growth_task','checkin','bright_star_like','admin_mail_reward','compensation','admin_grant_items'))").get();
   assert.equal(bad.n, 0);
   const p = db().prepare('SELECT vb, diamond FROM game_profiles WHERE user_id=?').get(uid);
   assert.equal(p.vb, 440, JSON.stringify(p));
-  assert.equal(p.diamond, 662, JSON.stringify(p));
+  assert.equal(p.diamond, 70, JSON.stringify(p));
 });
 
 test('纪录：cook 最好 2070 分二星；对局数与伙伴数对得上；累计钞票 414', async () => {
@@ -369,24 +432,24 @@ test('年卡离线+20%是结算外乘系数：不进eps、不进升级定价、�
   const savedLevel = db().prepare('SELECT level FROM game_shops WHERE user_id=? AND shop_key=?').get(uid, 'fastfood').level;
   const savedItem = db().prepare('SELECT level FROM game_shop_items WHERE user_id=? AND shop_key=? AND item_key=?').get(uid, 'fastfood', 'item_1')?.level || 0;
   const savedStar = db().prepare('SELECT star FROM game_staff WHERE user_id=? AND staff_key=?').get(uid, 'linxiaoman').star;
-  // 快餐店 3 级 + 设备 3 级 (+20%) + 林小满 5 星对口 (+8.5%)：加成池 0.285，eps = 10×1.1²/60×1.285 ≈ 0.25914
+  // 快餐店 3 级 + 设备 3 级 (+20%) + 林小满 5 星委派 8.5% + 打理 4.25% + 苏棠委派 2%：加成池 0.3475，eps = 10×1.1²/60×1.3475 ≈ 0.27175
   db().prepare('UPDATE game_shops SET level=3 WHERE user_id=? AND shop_key=?').run(uid, 'fastfood');
   db().prepare('INSERT INTO game_shop_items(user_id,shop_key,item_key,level) VALUES(?,?,?,?) ON CONFLICT(user_id,shop_key,item_key) DO UPDATE SET level=excluded.level').run(uid, 'fastfood', 'item_1', 3);
   db().prepare('UPDATE game_staff SET star=5 WHERE user_id=? AND staff_key=?').run(uid, 'linxiaoman');
   const now = Date.now();
   db().prepare('UPDATE game_profiles SET monthly_expires_at=NULL, yearly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now + 300 * 24 * H, now - 10 * H, uid);
-  // eps 不含离线 +20%：仍是 0.25914…（若 +20% 在池子里会是 0.29317…）
+  // eps 不含离线 +20%：仍是 0.27175…（若 +20% 在池子里会是 0.32609…）
   const st = await call('GET', '/api/game/state', null, tok);
   const eps = st.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(eps - 10 * 1.1 * 1.1 / 60 * 1.285) < 1e-9, `eps ${eps}`);
-  // 离线 10h：快餐店 per_shop = floor(36000 × 0.25914… × 1.2) = 11194
+  assert.ok(Math.abs(eps - 10 * 1.1 * 1.1 / 60 * 1.3475) < 1e-9, `eps ${eps}`);
+  // 离线 10h：快餐店 per_shop = floor(36000 × 0.27175… × 1.2) = 11739
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.per_shop.find(s => s.shop_key === 'fastfood').cash, 11194, JSON.stringify(r.j.offline));
-  // 升级定价不含离线 +20%：3 级升 4 级费用 = ceil(15.5485 × 5.15) = 81
+  assert.equal(r.j.offline.per_shop.find(s => s.shop_key === 'fastfood').cash, 11739, JSON.stringify(r.j.offline));
+  // 升级定价不含离线 +20%：3 级升 4 级费用 = ceil(16.3048 × 5.15) = 84
   const cashBefore = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash;
   const up = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
   assert.equal(up.j.level, 4, JSON.stringify(up.j));
-  assert.equal(cashBefore - up.j.cash, 81, JSON.stringify(up.j));
+  assert.equal(cashBefore - up.j.cash, 84, JSON.stringify(up.j));
   // 恢复
   db().prepare('UPDATE game_shops SET level=? WHERE user_id=? AND shop_key=?').run(savedLevel, uid, 'fastfood');
   db().prepare('UPDATE game_shop_items SET level=? WHERE user_id=? AND shop_key=? AND item_key=?').run(savedItem, uid, 'fastfood', 'item_1');
@@ -509,6 +572,9 @@ test('盲盒开盒：重复奖品转星光碎片 ×5，不重复记拥有', asyn
 // ---- V1.4 新增 ----
 test('V1.4 分段费率：99→100 级 ×1.10、100→101 级 ×1.05、500→501 级 ×1.02', async () => {
   const savedLevel = db().prepare('SELECT level FROM game_shops WHERE user_id=? AND shop_key=?').get(uid, 'fastfood').level;
+  // 隔离派工加成：林小满两技能加成在高等级会撞每日收益上限、打歪比值；测比值先撤派，完事恢复
+  const savedAssign = db().prepare('SELECT assigned_shop_key FROM game_staff WHERE user_id=? AND staff_key=?').get(uid, 'linxiaoman')?.assigned_shop_key || null;
+  db().prepare('UPDATE game_staff SET assigned_shop_key=NULL WHERE user_id=? AND staff_key=?').run(uid, 'linxiaoman');
   const epsAt = async lv => {
     db().prepare('UPDATE game_shops SET level=? WHERE user_id=? AND shop_key=?').run(lv, uid, 'fastfood');
     const st = await call('GET', '/api/game/state', null, tok);
@@ -522,6 +588,7 @@ test('V1.4 分段费率：99→100 级 ×1.10、100→101 级 ×1.05、500→501
     assert.ok(Math.abs(e501 / e500 - 1.02) < 1e-9, `500→501 倍率 ${e501 / e500}`);
   } finally {
     db().prepare('UPDATE game_shops SET level=? WHERE user_id=? AND shop_key=?').run(savedLevel, uid, 'fastfood');
+    db().prepare('UPDATE game_staff SET assigned_shop_key=? WHERE user_id=? AND staff_key=?').run(savedAssign, uid, 'linxiaoman');
   }
 });
 
@@ -530,6 +597,9 @@ test('V1.4 进货：快餐店 BAD_SHOP；超市三星补 4 箱到满；满了 ST
   db().prepare('UPDATE game_profiles SET cash=1000000 WHERE user_id=?').run(uid);
   const bad = await call('POST', '/api/game/shop/restock', {shop_key: 'fastfood', idem_key: idem()}, tok);
   assert.equal(bad.j.error.code, 'BAD_SHOP');
+  // 真实经营 V2：补货只限生鲜超市，美妆精品店也不行（不再是框架店）
+  const badBeauty = await call('POST', '/api/game/shop/restock', {shop_key: 'beauty', idem_key: idem()}, tok);
+  assert.equal(badBeauty.j.error.code, 'BAD_SHOP');
   const st0 = await call('GET', '/api/game/state', null, tok);
   const epsSuper = st0.j.shops.find(s => s.shop_key === 'supermarket').eps_per_sec;
   const perMin = epsSuper * 60;
@@ -543,6 +613,9 @@ test('V1.4 进货：快餐店 BAD_SHOP；超市三星补 4 箱到满；满了 ST
   const fin = await call('POST', '/api/game/minigame/finish', {session_id: rs.j.session_id, ops_summary: {done: 30, errors: 0, max_combo: 0}, score_claim: 3000, idem_key: idem()}, tok);
   assert.equal(fin.j.stars, 3, JSON.stringify(fin.j));
   assert.equal(fin.j.boxes_received, 4, JSON.stringify(fin.j));
+  // 进货上架小游戏产新鲜度（材料 V3 §2.5）：三星 ×4
+  assert.equal(fin.j.freshness_gained, 4, JSON.stringify(fin.j));
+  assert.equal(fin.j.exp_gained, 20, '三星阅历 20 ' + JSON.stringify(fin.j));
   assert.equal(fin.j.stock_hours, 12, JSON.stringify(fin.j));
   assert.equal(fin.j.restock_cost, Math.ceil(perMin * 720 * 0.6 * (10 / 12)), JSON.stringify(fin.j));
   const full = await call('POST', '/api/game/shop/restock', {shop_key: 'supermarket', idem_key: idem()}, tok);
@@ -586,7 +659,7 @@ test('V1.4 每日结算：昨天收入 100 万 → 租金 5 万 + 工资 2.4 万
   assert.equal(yday.cash_after, 333400, JSON.stringify(yday));
   assert.equal(yday.status, 'settled');
   const st = await call('GET', '/api/game/state', null, tok);
-  assert.equal(st.j.staff.find(x => x.staff_key === 'linxiaoman').dispatch_level, 1, JSON.stringify(st.j.staff));
+  assert.equal(st.j.staff.find(x => x.staff_key === 'linxiaoman').dispatch_level, 2, JSON.stringify(st.j.staff));
   db().prepare('UPDATE game_profiles SET created_at=?, cash=? WHERE user_id=?').run(saved.created_at, saved.cash, uid);
   for (const r of savedAssign) db().prepare('UPDATE game_staff SET assigned_at=? WHERE user_id=? AND staff_key=?').run(r.assigned_at, uid, r.staff_key);
 });
@@ -645,6 +718,11 @@ test('V1.4 清算：4 天连续亏损 → 第 4 天卖掉超市（变现 50% 升
   assert.equal(asg.j.assigned_shop_key, 'fastfood');
   const spentSuper = db().prepare('SELECT total_upgrade_spent FROM game_shops WHERE user_id=? AND shop_key=?').get(uid2, 'supermarket').total_upgrade_spent;
   assert.ok(spentSuper > 1000, `超市累计升级投入 ${spentSuper}`);
+  // 总资产（§E3 公式）：state() 直出 total_assets = 钞票余额 + Σ total_upgrade_spent
+  const st0 = await call('GET', '/api/game/state', null, tok2);
+  const cash0 = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid2).cash;
+  const spentAll = db().prepare('SELECT COALESCE(SUM(total_upgrade_spent),0) AS s FROM game_shops WHERE user_id=?').get(uid2).s;
+  assert.equal(st0.j.total_assets, cash0 + spentAll, `总资产 ${st0.j.total_assets} vs 钞票 ${cash0} + 投入 ${spentAll}`);
   db().prepare('INSERT OR IGNORE INTO game_mall(user_id,mall_level,popularity,popularity_cap,shop_limit) VALUES(?,5,0,100000,6)').run(uid2);
   db().prepare('UPDATE game_profiles SET created_at=?, cash=100 WHERE user_id=?').run(Date.now() - 10 * 24 * H, uid2);
   db().prepare('UPDATE game_staff SET assigned_at=? WHERE user_id=? AND staff_key=?').run(Date.now() - 4 * 24 * H, uid2, 'linxiaoman');
@@ -710,11 +788,11 @@ test('§E8 扣费升级：阅历 5899 扣到 29 级剩 299；补到 300 升 30 �
   assert.equal(p0.j.identity.exp_threshold_next, 120, '下一级单级费用 120（表① ×1.2）');
   assert.equal(p0.j.identity.exp_gap, 120);
   assert.equal(p0.j.identity.income_threshold_next, 0.17, '升 2 级赚速门 0.17/秒（表②显示值）');
-  assert.equal(p0.j.identity.income_gap, 0, '新号赚速 0.1667/秒正好过 L2 门（公式精确值 0.1667）');
-  assert.equal(p0.j.identity.income_per_sec, 0.1667, '新号只有快餐店 1 级，林小满未派工');
+  assert.equal(p0.j.identity.income_gap, 0, '新号赚速 0.1709/秒过 L2 门（公式精确值 0.1667）');
+  assert.equal(p0.j.identity.income_per_sec, 0.1709, '新号快餐店 1 级 + 林小满已派驻（委派 1.7% + 打理 0.85%）');
   assert.deepEqual(p0.j.identity.next_unlock, {level: 5, text: '生鲜超市 + 自动经营'});
   assert.equal(p0.j.identity.unlock_at_level, '快餐店（初始店）');
-  // 赚速门卡住：阅历 7080 够升到 30 级，但新号赚速 0.1667/秒只过 L2 门（0.1833 的 L3 门过不去）→ 只升 2 级，阅历不扣
+  // 赚速门卡住：阅历 7080 够升到 30 级，但新号赚速 0.1709/秒只过 L2 门（0.1833 的 L3 门过不去）→ 只升 2 级，阅历不扣
   db().prepare('UPDATE game_profiles SET exp=7080 WHERE user_id=?').run(uid4);
   const pGate = await call('GET', '/api/game/profile', null, tok4);
   assert.equal(pGate.j.level, 2, JSON.stringify(pGate.j.identity));
@@ -723,7 +801,7 @@ test('§E8 扣费升级：阅历 5899 扣到 29 级剩 299；补到 300 升 30 �
   assert.equal(pGate.j.identity.exp_threshold_next, 120);
   assert.equal(pGate.j.identity.exp_gap, 0, '阅历够，卡的是赚速');
   assert.equal(pGate.j.identity.income_threshold_next, 0.18, 'L3 门 0.18/秒');
-  assert.equal(pGate.j.identity.income_gap, 0.0167, '还差 0.0167/秒');
+  assert.equal(pGate.j.identity.income_gap, 0.0124, '还差 0.0124/秒（L3 门 0.1833 − 新号赚速 0.1709）');
   // 快餐店拉到 100 级（赚速约 2087/秒，过 30 级门 14.42）→ 2 级剩的 6960 正好扣完 3–30 级费用（6960），升 30 级剩 0，发称号 + 换装
   db().prepare("UPDATE game_shops SET level=100 WHERE user_id=? AND shop_key='fastfood'").run(uid4);
   const p30 = await call('GET', '/api/game/profile', null, tok4);
@@ -792,7 +870,7 @@ test('§E8 累计收入：收钱 + 小游戏计入，卖店变现不计', async 
   assert.equal(fin.j.cash_earned, 600, JSON.stringify(fin.j));
   const p2 = await call('GET', '/api/game/profile', null, tok6);
   assert.equal(p2.j.total_earned, got + 600, '小游戏收入计入累计收入');
-  // 开超市（500）升 1 级（91）再卖掉：变现 45.5 钞票进现金，但不计累计收入
+  // 开超市（500）升 1 级（93）再卖掉：变现 46.5 钞票进现金，但不计累计收入（超市每分钟 18×1.017=18.306，升级费 ceil(18.306×5.05)=93）
   db().prepare('UPDATE game_profiles SET level=5, cash=100000 WHERE user_id=?').run(uid6);
   const un = await call('POST', '/api/game/shop/unlock', {shop_key: 'supermarket', idem_key: idem()}, tok6);
   assert.equal(un.j.unlocked, 'supermarket');
@@ -801,8 +879,8 @@ test('§E8 累计收入：收钱 + 小游戏计入，卖店变现不计', async 
   const sell = await call('POST', '/api/game/shop/sell', {shop_key: 'supermarket', idem_key: idem()}, tok6);
   assert.equal(sell.s, 200, JSON.stringify(sell.j));
   const p3 = await call('GET', '/api/game/profile', null, tok6);
-  assert.equal(p3.j.cash, 99454.5, JSON.stringify(p3.j));
-  assert.equal(p3.j.total_earned, got + 600, '卖店变现 45.5 不计累计收入');
+  assert.equal(p3.j.cash, 99453.5, JSON.stringify(p3.j));
+  assert.equal(p3.j.total_earned, got + 600, '卖店变现 46.5 不计累计收入');
 });
 
 test('§E8 开店门：超市 5 / 服装 10 / 玩具 15 / 甜品 20 / 美妆 25；2 层 15', async () => {
@@ -889,7 +967,7 @@ test('§E8 赚速门全表：identity 回显的 2–100 级门槛与表② 99 �
   assert.equal(reg.s, 200, JSON.stringify(reg.j));
   const tok = reg.j.token, uid = reg.j.user.id;
   const p1 = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(p1.j.identity.income_per_sec, 0.1667, '新号赚速 0.1667/秒');
+  assert.equal(p1.j.identity.income_per_sec, 0.1709, '新号赚速 0.1709/秒（林小满已派驻）');
   assert.equal(p1.j.identity.income_threshold_next, RATE_TABLE[0], 'L2 门 0.17');
   for (let L = 2; L <= 99; L++) {
     db().prepare('UPDATE game_profiles SET level=?, exp=0 WHERE user_id=?').run(L, uid);
@@ -917,16 +995,16 @@ test('跟修 TEST-002/003：#18 响应补字段（boxes_max 是契约名）；�
   assert.equal(r.j.boxes_max, 4, '契约名 boxes_max（boxes_per_session 已按主聊要求去掉）');
   assert.equal(r.j.cash, 99500, '100000 - 500 开店');
   assert.equal(r.j.restock_left, 9);
-  // TEST-003：年卡自动进货按小时收费（余 2h 补 10h：满价 7776 × 10/12 = 6480，不是按 4 箱收满价 7776）
+  // TEST-003：年卡自动进货按小时收费（余 2h 补 10h：满价 7908.192 × 10/12 ≈ 6591，不是按 4 箱收满价；超市每分钟 18×1.017=18.306，林小满委派 +1.7%）
   db().prepare('UPDATE game_profiles SET yearly_expires_at=?, auto_restock_on=1, auto_restock_at=0 WHERE user_id=?').run(Date.now() + 30 * 86400000, uid10);
   const before = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid10).cash;
   const p = await call('GET', '/api/game/profile', null, tok10);
   const stockAfter = db().prepare('SELECT stock_hours FROM game_shop_stock WHERE user_id=? AND shop_key=?').get(uid10, 'supermarket').stock_hours;
   assert.ok(Math.abs(stockAfter - 12) < 0.01, `货架应补满 12h，实际 ${stockAfter}（profile 离线结算会卖掉毫秒级货，须容差）`);
-  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid10).cash, before - 6480);
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid10).cash, before - 6591);
   assert.equal(p.j.restock.left, 8, '手动进货 1 次 + 自动进货 1 次');
   const row = db().prepare("SELECT delta_cash FROM game_ledger WHERE user_id=? AND reason='restock' AND ref_id='auto:supermarket'").get(uid10);
-  assert.equal(row.delta_cash, -6480);
+  assert.equal(row.delta_cash, -6591);
 });
 
 test('跟修 TEST-004：小游戏阅历按星给（1★ 10 / 2★ 15 / 3★ 20 / 0★ 0），进货对局同规则', async () => {
@@ -1087,7 +1165,7 @@ test('§E3 排行榜 + 邮件：4 榜排序/1224 并列/轮次结算发邮件/�
   const mats = Object.fromEntries(db().prepare('SELECT material_key, count FROM game_materials WHERE user_id=?').all(A.uid).map(r => [r.material_key, r.count]));
   assert.equal(mats.lottery_ticket, 10); assert.equal(mats.star_shard, 50); assert.equal(mats.war_coin, 500);
   assert.equal(mats['title:商场之星'], 1);
-  const led = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='leaderboard_weekly'").get(A.uid);
+  const led = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='leaderboard_round'").get(A.uid);
   assert.equal(led.delta_diamond, 500); assert.equal(led.delta_vb, 100);
   assert.ok((await call('GET', '/api/game/state', null, A.tok)).j.materials.some(m => m.material_key === 'title:商场之星'));
   // 重复领（换 idem_key）返回首次结果 + idempotent，不重复发奖；同 idem_key 重放亦然
@@ -1383,15 +1461,17 @@ test('§系列 #30 活动领奖：未开/开活动/每日上限/跨天/关活动
 test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 进 eps', async () => {
   const {tok: tok22, uid: uid22} = await regUser(22);
   await call('GET', '/api/game/profile', null, tok22);
-  // 高永年 T7 500 碎片换来，派到主场快餐店（餐饮），集齐前 eps = 1/6×(1+0.033)
+  // 高永年 T7 500 碎片换来，派到主场快餐店（餐饮），集齐前 eps = 1/6×(1+0.075)（高永年委派 0.033 + 打理 0.0165 + 林小满委派 0.017 + 打理 0.0085）
   grantMat(uid22, 'starlight_fragment', 500);
   const g = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'gaoyongnian', idem_key: idem()}, tok22);
   assert.equal(g.s, 200, JSON.stringify(g.j));
+  // 开局林小满已占快餐店 1 号位，高永年是 2 号位，要身份 10 级才派得上
+  db().prepare('UPDATE game_profiles SET level=10 WHERE user_id=?').run(uid22);
   const asg = await call('POST', '/api/game/staff/assign', {staff_key: 'gaoyongnian', shop_key: 'fastfood', idem_key: idem()}, tok22);
   assert.equal(asg.s, 200, JSON.stringify(asg.j));
   const st1 = await call('GET', '/api/game/state', null, tok22);
   const epsBefore = st1.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(epsBefore - (1 / 6) * 1.033) < 0.001, `集齐前 eps ${epsBefore}`);
+  assert.ok(Math.abs(epsBefore - (1 / 6) * 1.075) < 0.001, `集齐前 eps ${epsBefore}`);
   // 换齐其余 3 人 → 集齐
   grantMat(uid22, 'starlight_fragment', 350);
   for (const key of ['zhangjinsong', 'cuijianjun', 'zhaodahai']) {
@@ -1403,7 +1483,7 @@ test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 �
   assert.equal(jx.completed, true); assert.equal(jx.bonus_active, true);
   const st2 = await call('GET', '/api/game/state', null, tok22);
   const epsAfter = st2.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(epsAfter - (1 / 6) * 1.0363) < 0.001, `集齐后 eps ${epsAfter}`);
+  assert.ok(Math.abs(epsAfter - (1 / 6) * 1.07995) < 0.001, `集齐后 eps ${epsAfter}`);
   assert.ok(epsAfter > epsBefore);
 });
 
@@ -1425,4 +1505,618 @@ test('TEST-005 人气实时算：店等级×2000 + 人才数×5000 + 艺人总�
   db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(u.uid, 'anqi', 1, 300, 'test', Date.now());
   db().prepare('UPDATE game_mall SET popularity=0 WHERE user_id=?').run(u.uid);
   assert.equal(await popVal(), 28300);
+});
+
+test('伙伴 V2 技能升级 + 能力值新公式：委派/打理各 1–10 级，花资质经验 10×当前级；能力值=(派驻+星级)×1000+人才等级×10+晋升×500', async () => {
+  const {tok, uid: u25} = await regUser(25);
+  // 开局字段：人才等级 1、晋升 0、两技能 1 级；能力值 (0+1)×1000+10 = 1010
+  const st0 = await call('GET', '/api/game/state', null, tok);
+  const lx0 = st0.j.staff.find(x => x.staff_key === 'linxiaoman');
+  assert.equal(lx0.talent_level, 1); assert.equal(lx0.promotions, 0);
+  assert.equal(lx0.skill_delegate, 1); assert.equal(lx0.skill_manage, 1);
+  assert.equal(lx0.sales_ability, 2010, JSON.stringify(lx0));
+  assert.deepEqual(lx0.ability_breakdown, {base: 2000, talent_level: 10, promotions: 0, outfit: 0, affinity: 0});
+  // 未拥有伙伴 → STAFF_NOT_OWNED；skill 取值错 → BAD_PARAM；没资质经验 → INSUFFICIENT_MATERIAL
+  const notOwned = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'sutang', skill: 'delegate', idem_key: idem()}, tok);
+  assert.equal(notOwned.j.error.code, 'STAFF_NOT_OWNED');
+  const badSkill = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'dance', idem_key: idem()}, tok);
+  assert.equal(badSkill.j.error.code, 'BAD_PARAM');
+  const noMat = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'delegate', idem_key: idem()}, tok);
+  assert.equal(noMat.j.error.code, 'INSUFFICIENT_MATERIAL');
+  // 发 100 资质经验：委派 1→2 花 10；重放同一 idem_key 不重复扣
+  grantMat(u25, 'aptitude_exp', 100);
+  const k1 = idem();
+  const up1 = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'delegate', idem_key: k1}, tok);
+  assert.equal(up1.s, 200, JSON.stringify(up1.j));
+  assert.equal(up1.j.level, 2); assert.equal(up1.j.cost, 10); assert.equal(up1.j.aptitude_exp_left, 90);
+  assert.equal(up1.j.sales_ability, 2010, JSON.stringify(up1.j));
+  const replay = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'delegate', idem_key: k1}, tok);
+  assert.equal(replay.j.idempotent, true); assert.equal(replay.j.level, 2);
+  const st1 = await call('GET', '/api/game/state', null, tok);
+  assert.equal((st1.j.materials.find(m => m.material_key === 'aptitude_exp') || {count: 0}).count, 90);
+  // 打理 1→2 花 10；委派 2→3 花 20
+  const up2 = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'manage', idem_key: idem()}, tok);
+  assert.equal(up2.j.level, 2); assert.equal(up2.j.cost, 10); assert.equal(up2.j.aptitude_exp_left, 80);
+  const up3 = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'delegate', idem_key: idem()}, tok);
+  assert.equal(up3.j.level, 3); assert.equal(up3.j.cost, 20); assert.equal(up3.j.aptitude_exp_left, 60);
+  // 满级：DB 置打理 10 级再升 → SKILL_MAXED（用完恢复 1 级）
+  db().prepare('UPDATE game_staff SET skill_manage=10 WHERE user_id=? AND staff_key=?').run(u25, 'linxiaoman');
+  const maxed = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'manage', idem_key: idem()}, tok);
+  assert.equal(maxed.j.error.code, 'SKILL_MAXED');
+  db().prepare('UPDATE game_staff SET skill_manage=1 WHERE user_id=? AND staff_key=?').run(u25, 'linxiaoman');
+  // 派驻快餐店后 eps：委派 3 级 85×1×0.02%×3=5.1%、打理 1 级 0.85% → ×1.0595
+  const asg = await call('POST', '/api/game/staff/assign', {staff_key: 'linxiaoman', shop_key: 'fastfood', idem_key: idem()}, tok);
+  assert.equal(asg.s, 200, JSON.stringify(asg.j));
+  const st2 = await call('GET', '/api/game/state', null, tok);
+  const epsFF = st2.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
+  assert.ok(Math.abs(epsFF - (1 / 6) * 1.0595) < 0.001, `快餐店 eps ${epsFF}`);
+  // 能力值公式：DB 置派驻 3 级、星 2、人才等级 5、晋升 1 → (3+2)×1000+50+500=5550
+  db().prepare('UPDATE game_staff SET dispatch_level=3, star=2, talent_level=5, promotions=1 WHERE user_id=? AND staff_key=?').run(u25, 'linxiaoman');
+  const st3 = await call('GET', '/api/game/state', null, tok);
+  const lx3 = st3.j.staff.find(x => x.staff_key === 'linxiaoman');
+  assert.equal(lx3.sales_ability, 5550, JSON.stringify(lx3));
+  assert.deepEqual(lx3.ability_breakdown, {base: 5000, talent_level: 50, promotions: 500, outfit: 0, affinity: 0});
+});
+
+test('艺人星级 V3 配置：11 档 + 15 星表（§C2，拍戏 V1.2）', () => {
+  const t = GAME_CONFIG.artistTiers, s = GAME_CONFIG.artistStars;
+  assert.equal(Object.keys(t).length, 11);
+  assert.deepEqual(Object.values(t).map(x => x.name), ['新人', '新锐', '明星', '当红', '巨星', '超巨星', '传奇', '殿堂', '国家级', '世界级', '宇宙级']);
+  assert.deepEqual(t[2], {name: '新锐', color: '蓝紫', charm: 300, works: {count: 3, minStars: 2}, starlight: 100, cash: 50000, filmBonusPct: 10, shopBonusPct: 2});
+  assert.equal(t[6].works.count, 60, '超巨星 60 部 5 星作品');
+  assert.equal(t[7].charm, 10000); assert.equal(t[8].charm, 10000, '传奇与殿堂同魅力阈值，作品条件不同');
+  assert.equal(t[11].filmBonusPct, 300); assert.equal(t[11].shopBonusPct, 25);
+  assert.equal(s.length, 15); assert.equal(s[7], 10000);
+  const starsFor = c => s.filter(x => c >= x).length;
+  assert.equal(starsFor(10000), 8, '10,000 魅力 = 8 星（V2 的 9 星作废）');
+  assert.equal(starsFor(9999), 7); assert.equal(starsFor(50000), 9);
+  // 拍戏算例（V1.2 §三）：10,000 魅力 8 星大制作收入 23,040,000、利润 +15,141,324
+  assert.equal(10000 * 8 * 8 * 2.0 * 1.2 * 1.5 * 10, 23040000);
+  assert.equal(23040000 - 7898676, 15141324);
+});
+
+test('主线任务阅历：40 个全有 exp 20–50（§E8 准表），合计 1,330；钻石每个 20（§E10），合计 800', () => {
+  const m = GAME_CONFIG.mainTasks;
+  assert.equal(m.length, 40);
+  for (const t of m) assert.ok(t.reward.exp >= 20 && t.reward.exp <= 50, t.key + ' exp ' + t.reward.exp);
+  for (const t of m) assert.equal(t.reward.diamond, 20, t.key + ' diamond ' + t.reward.diamond);
+  const byKey = Object.fromEntries(m.map(t => [t.key, t.reward.exp]));
+  assert.equal(byKey.unlock_fastfood, 20); assert.equal(byKey.fastfood_lv30, 50);
+  assert.equal(byKey.level_15, 50); assert.equal(byKey.staff_10, 40); assert.equal(byKey.earn_1000000, 50);
+  assert.equal(byKey.draw_first, 20); assert.equal(byKey.star3_cook, 30);
+  assert.equal(m.reduce((a, t) => a + t.reward.exp, 0), 1330);
+  assert.equal(m.reduce((a, t) => a + t.reward.diamond, 0), 800);
+});
+
+test('结算邮件 1 天领奖窗口：过期领返回 MAIL_EXPIRED、邮件保留；未过期/无过期照常领（§E3）', async () => {
+  const cash0 = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash;
+  const ins = db().prepare("INSERT INTO game_mail(user_id,title,body,reward_json,created_at,expires_at) VALUES(?,?,?,?,?,?)");
+  const expiredId = ins.run(uid, '排行榜结算奖励', 'test', JSON.stringify({cash: 100}), Date.now(), Date.now() - 1000).lastInsertRowid;
+  const expired = await call('POST', '/api/game/mail/claim', {mail_id: expiredId, idem_key: idem()}, tok);
+  assert.equal(expired.j.error.code, 'MAIL_EXPIRED', JSON.stringify(expired.j));
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash, cash0, '过期不发奖');
+  assert.equal(db().prepare('SELECT claimed_at FROM game_mail WHERE id=?').get(expiredId).claimed_at, null, '过期邮件保留，未删、未标已领');
+  const liveId = ins.run(uid, '排行榜结算奖励', 'test', JSON.stringify({cash: 100}), Date.now(), Date.now() + 86400 * 1000).lastInsertRowid;
+  const live = await call('POST', '/api/game/mail/claim', {mail_id: liveId, idem_key: idem()}, tok);
+  assert.equal(live.j.reward.cash, 100, JSON.stringify(live.j));
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash, cash0 + 100);
+  const noExpId = ins.run(uid, '通知', 'test', JSON.stringify({cash: 50}), Date.now(), null).lastInsertRowid;
+  const noExp = await call('POST', '/api/game/mail/claim', {mail_id: noExpId, idem_key: idem()}, tok);
+  assert.equal(noExp.j.reward.cash, 50, JSON.stringify(noExp.j));
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash, cash0 + 150, '无过期邮件照常领');
+});
+
+// ---- 管理端接口 #34–#59 + 礼包码 #37–#40（2026-12-02）----
+let adminRoundId = null;
+test('管理端 #34–#35 轮次列表/详情：开轮快照 V6、未结算 settlement 为 null', async () => {
+  // 先把前面测试留下的进行中轮次结掉（改 ends_at 到过去 + 读口触发惰性结算）
+  db().prepare("UPDATE game_leaderboard_rounds SET ends_at=? WHERE status='active'").run(Date.now() - 1000);
+  await call('GET', '/api/game/leaderboard/round', null, tok);
+  const st = await call('POST', '/api/admin/game/leaderboard/start-round', {boards: ['mall'], duration_days: 4, idem_key: idem()}, adminTok);
+  assert.equal(st.s, 200, JSON.stringify(st.j));
+  adminRoundId = st.j.round.id;
+  const list = await call('GET', '/api/admin/game/leaderboard/rounds', null, adminTok);
+  assert.equal(list.s, 200, JSON.stringify(list.j));
+  assert.ok(list.j.total >= 1 && list.j.rounds.some(r => r.id === adminRoundId), JSON.stringify(list.j));
+  assert.equal(list.j.rounds.find(r => r.id === adminRoundId).status, 'active');
+  const det = await call('GET', `/api/admin/game/leaderboard/rounds/${adminRoundId}`, null, adminTok);
+  assert.equal(det.s, 200, JSON.stringify(det.j));
+  assert.equal(det.j.settlement, null);
+  assert.equal(det.j.round.rewards_snapshot.public[0].vb, 100, '快照是 V6（第 1 名 VB 100）');
+  assert.equal(det.j.round.rewards_snapshot.beyond.public.cash, 10000);
+  assert.equal((await call('GET', '/api/admin/game/leaderboard/rounds/999999', null, adminTok)).j.error.code, 'ROUND_NOT_FOUND');
+  assert.equal((await call('GET', '/api/admin/game/leaderboard/rounds', null, tok)).s, 403, '玩家 token 调管理端口 403');
+});
+
+test('管理端 #44 看板：today 口径、进行中轮次、三榜前 5', async () => {
+  const d = await call('GET', '/api/admin/game/dashboard?period=today', null, adminTok);
+  assert.equal(d.s, 200, JSON.stringify(d.j));
+  assert.equal(d.j.period, 'today');
+  assert.ok(d.j.players.total >= 1 && d.j.players.new_in_period >= 1, JSON.stringify(d.j.players));
+  assert.ok(d.j.online.count >= 1, JSON.stringify(d.j.online));
+  assert.equal(d.j.online.window_min, 15);
+  assert.ok(typeof d.j.economy.cash_in === 'number' && typeof d.j.economy.vb_out === 'number', JSON.stringify(d.j.economy));
+  assert.equal(d.j.rounds.active.id, adminRoundId, JSON.stringify(d.j.rounds));
+  assert.ok(Array.isArray(d.j.leaderboard.mall) && d.j.leaderboard.mall.length >= 1, JSON.stringify(d.j.leaderboard));
+  assert.equal((await call('GET', '/api/admin/game/dashboard?period=nope', null, adminTok)).j.error.code, 'BAD_PARAM');
+});
+
+test('管理端 #41 发放记录：vb-grant 写 note，?ai= 过滤', async () => {
+  const g = await call('POST', '/api/admin/game/vb-grant', {user_id: uid, amount: 10, currency: 'vb', note: '测试发放备注', idem_key: idem()}, adminTok);
+  assert.equal(g.s, 200, JSON.stringify(g.j));
+  const list = await call('GET', `/api/admin/game/grants?user_id=${uid}&currency=vb`, null, adminTok);
+  assert.equal(list.s, 200, JSON.stringify(list.j));
+  const row = list.j.grants.find(x => x.reason === 'vb_grant_official' && x.amount === 10);
+  assert.ok(row, JSON.stringify(list.j.grants.slice(0, 3)));
+  assert.equal(row.note, '测试发放备注');
+  assert.equal(typeof row.granted_by, 'number');
+  const ai1 = await call('GET', `/api/admin/game/grants?user_id=${uid}&ai=1`, null, adminTok);
+  assert.equal(ai1.j.grants.length, 0, '真实玩家不在 ai=1 里');
+  const ai0 = await call('GET', `/api/admin/game/grants?user_id=${uid}&ai=0`, null, adminTok);
+  assert.ok(ai0.j.grants.length >= 1, '真实玩家在 ai=0 里');
+});
+
+let rewardsDefaults = null;
+test('管理端 #42/#43 档位：读 V6 默认、单榜改、守门 BAD_TIER/VB_TOO_LARGE', async () => {
+  const read = await call('GET', '/api/admin/game/leaderboard/rewards', null, adminTok);
+  assert.equal(read.s, 200, JSON.stringify(read.j));
+  assert.equal(read.j.rewards.public[0].vb, 100);
+  assert.equal(read.j.defaults.public[0].vb, 100);
+  assert.equal(read.j.updated_at, null, '没改过时 updated_at 为 null');
+  rewardsDefaults = read.j.defaults;
+  // 单榜改：mall 榜第 1 名钻石 500→400（为后面的快照结算测试留口子）
+  const pub = JSON.parse(JSON.stringify(rewardsDefaults.public));
+  pub[0].diamond = 400;
+  const w1 = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', public: pub, idem_key: idem()}, adminTok);
+  assert.equal(w1.s, 200, JSON.stringify(w1.j));
+  assert.equal(w1.j.rewards.public[0].diamond, 400);
+  assert.equal(w1.j.rewards.friends[0].vb, 100, '单榜改不动 friends');
+  // 守门：末档不是 1000
+  const bad1 = JSON.parse(JSON.stringify(pub)); bad1[bad1.length - 1].maxRank = 999;
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', public: bad1, idem_key: idem()}, adminTok)).j.error.code, 'BAD_TIER');
+  // 守门：含 VB 的档 maxRank 超 50
+  const bad2 = JSON.parse(JSON.stringify(pub)); bad2[5].vb = 1;
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', public: bad2, idem_key: idem()}, adminTok)).j.error.code, 'BAD_TIER');
+  // 守门：单档 VB 超 100
+  const fr = JSON.parse(JSON.stringify(rewardsDefaults.friends)); fr[0].vb = 150;
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'friends', friends: fr, idem_key: idem()}, adminTok)).j.error.code, 'VB_TOO_LARGE');
+  const frOk = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'friends', friends: fr, confirm_over_limit: true, idem_key: idem()}, adminTok);
+  assert.equal(frOk.s, 200, JSON.stringify(frOk.j));
+  // friends 恢复默认（public 的 400 先留着，给结算快照测试用）
+  const frBack = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'friends', friends: rewardsDefaults.friends, idem_key: idem()}, adminTok);
+  assert.equal(frBack.j.rewards.friends[0].vb, 100);
+});
+
+test('管理端 #45/#46 G1 配置：ai 110、staff 32 人、开关、economy 读写恢复', async () => {
+  const all = await call('GET', '/api/admin/game/config', null, adminTok);
+  assert.equal(all.s, 200, JSON.stringify(all.j));
+  assert.equal(all.j.config.ai.target_count, 110);
+  assert.equal(Object.keys(all.j.config.staff).length, 32, '32 名系列人才映射');
+  assert.equal(all.j.config.switches.film, true);
+  assert.equal(all.j.config.switches.rounds, true);
+  assert.equal(all.j.config.economy.grantMaxAmount, 100000);
+  const sec = await call('GET', '/api/admin/game/config?section=ai', null, adminTok);
+  assert.deepEqual(Object.keys(sec.j.config), ['ai']);
+  assert.equal((await call('GET', '/api/admin/game/config?section=nope', null, adminTok)).j.error.code, 'BAD_SECTION');
+  const w1 = await call('POST', '/api/admin/game/config', {section: 'ai', key: 'target_count', value: 120, idem_key: idem()}, adminTok);
+  assert.equal(w1.s, 200, JSON.stringify(w1.j));
+  assert.equal(w1.j.value, 120);
+  assert.equal((await call('GET', '/api/admin/game/config?section=ai', null, adminTok)).j.config.ai.target_count, 120);
+  await call('POST', '/api/admin/game/config', {section: 'ai', key: 'target_count', value: 110, idem_key: idem()}, adminTok);
+  assert.equal((await call('POST', '/api/admin/game/config', {section: 'economy', key: 'nope', value: 1, idem_key: idem()}, adminTok)).j.error.code, 'BAD_CONFIG');
+  assert.equal((await call('POST', '/api/admin/game/config', {section: 'ai', key: 'target_count', value: -1, idem_key: idem()}, adminTok)).j.error.code, 'BAD_CONFIG');
+  const w2 = await call('POST', '/api/admin/game/config', {section: 'economy', key: 'grantMaxAmount', value: 5, idem_key: idem()}, adminTok);
+  assert.equal(w2.s, 200, JSON.stringify(w2.j));
+  assert.equal((await call('GET', '/api/admin/game/config?section=economy', null, adminTok)).j.config.economy.grantMaxAmount, 5);
+  await call('POST', '/api/admin/game/config', {section: 'economy', key: 'grantMaxAmount', value: 100000, idem_key: idem()}, adminTok);
+  const w3 = await call('POST', '/api/admin/game/config', {section: 'switches', key: 'film', value: false, idem_key: idem()}, adminTok);
+  assert.equal(w3.s, 200, JSON.stringify(w3.j));
+  assert.equal((await call('GET', '/api/admin/game/config?section=switches', null, adminTok)).j.config.switches.film, false);
+  await call('POST', '/api/admin/game/config', {section: 'switches', key: 'film', value: true, idem_key: idem()}, adminTok);
+});
+
+test('管理端 #47 给道具：单人/守门/补偿原因/通知邮件/幂等/全服', async () => {
+  const prof = () => db().prepare('SELECT cash, diamond FROM game_profiles WHERE user_id=?').get(uid);
+  const before = prof();
+  const r1 = await call('POST', '/api/admin/game/grant-items', {user_id: uid, items: {diamond: 100, cash: 500}, reason: '活动奖励', note: '测试给道具', idem_key: idem()}, adminTok);
+  assert.equal(r1.s, 200, JSON.stringify(r1.j));
+  assert.equal(r1.j.granted, 1);
+  const after = prof();
+  assert.equal(after.diamond, before.diamond + 100);
+  assert.equal(after.cash, before.cash + 500);
+  const mail = db().prepare("SELECT * FROM game_mail WHERE user_id=? AND title LIKE '官方发放：%' ORDER BY id DESC LIMIT 1").get(uid);
+  assert.ok(mail && mail.claimed_at != null, '通知邮件纯通知、claimed_at 置创建时');
+  assert.equal(JSON.parse(mail.reward_json || '{}').diamond, undefined);
+  const led = db().prepare("SELECT reason, note FROM game_ledger WHERE user_id=? AND ref_id LIKE 'admin:%' ORDER BY id DESC LIMIT 1").get(uid);
+  assert.equal(led.reason, 'admin_grant_items');
+  assert.equal(led.note, '测试给道具');
+  assert.equal((await call('POST', '/api/admin/game/grant-items', {user_id: uid, items: {diamond: 600}, reason: 'x', idem_key: idem()}, adminTok)).j.error.code, 'ITEMS_TOO_LARGE');
+  const big = await call('POST', '/api/admin/game/grant-items', {user_id: uid, items: {diamond: 600}, reason: 'x', confirm_over_limit: true, idem_key: idem()}, adminTok);
+  assert.equal(big.s, 200, JSON.stringify(big.j));
+  assert.equal(prof().diamond, after.diamond + 600);
+  const comp = await call('POST', '/api/admin/game/grant-items', {user_id: uid, items: {cash: 100}, reason: 'compensation:测试补偿', idem_key: idem()}, adminTok);
+  assert.equal(comp.s, 200, JSON.stringify(comp.j));
+  const led2 = db().prepare("SELECT reason FROM game_ledger WHERE user_id=? AND delta_cash=100 ORDER BY id DESC LIMIT 1").get(uid);
+  assert.equal(led2.reason, 'compensation');
+  const k = idem();
+  const once = await call('POST', '/api/admin/game/grant-items', {user_id: uid, items: {cash: 7}, reason: '幂等测试', idem_key: k}, adminTok);
+  assert.equal(once.s, 200, JSON.stringify(once.j));
+  const cashMid = prof().cash;
+  const twice = await call('POST', '/api/admin/game/grant-items', {user_id: uid, items: {cash: 7}, reason: '幂等测试', idem_key: k}, adminTok);
+  assert.equal(twice.j.idempotent, true, JSON.stringify(twice.j));
+  assert.equal(prof().cash, cashMid, '重放不重复发');
+  const all = await call('POST', '/api/admin/game/grant-items', {items: {cash: 10}, reason: '全服测试', idem_key: idem()}, adminTok);
+  assert.equal(all.j.granted, db().prepare('SELECT COUNT(*) AS n FROM game_profiles').get().n, JSON.stringify(all.j));
+});
+
+test('管理端 #48 发邮件：单人/领奖流水 admin_mail_reward/幂等/全服', async () => {
+  const cash0 = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash;
+  const s1 = await call('POST', '/api/admin/game/mail/send', {user_id: uid, title: '测试邮件', body: '内容', rewards: {cash: 777}, idem_key: idem()}, adminTok);
+  assert.equal(s1.s, 200, JSON.stringify(s1.j));
+  assert.equal(s1.j.count, 1);
+  assert.equal(s1.j.mail_ids.length, 1);
+  const mid = s1.j.mail_ids[0];
+  const claim = await call('POST', '/api/game/mail/claim', {mail_id: mid, idem_key: idem()}, tok);
+  assert.equal(claim.s, 200, JSON.stringify(claim.j));
+  assert.equal(claim.j.reward.cash, 777);
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash, cash0 + 777);
+  const led = db().prepare("SELECT reason FROM game_ledger WHERE ref_id=? AND delta_cash=777").get(`mail:${mid}`);
+  assert.equal(led.reason, 'admin_mail_reward', '管理端邮件领奖流水原因');
+  assert.equal((await call('POST', '/api/admin/game/mail/send', {user_id: uid, items: {}, title: 'x', body: 'y', rewards: {diamond: 600}, idem_key: idem()}, adminTok)).j.error.code, 'ITEMS_TOO_LARGE');
+  const k = idem();
+  const a = await call('POST', '/api/admin/game/mail/send', {user_id: uid, title: '幂等邮件', body: '内容', idem_key: k}, adminTok);
+  assert.equal(a.s, 200, JSON.stringify(a.j));
+  const b = await call('POST', '/api/admin/game/mail/send', {user_id: uid, title: '幂等邮件', body: '内容', idem_key: k}, adminTok);
+  assert.equal(b.j.idempotent, true, JSON.stringify(b.j));
+  assert.deepEqual(b.j.mail_ids, a.j.mail_ids);
+  const all = await call('POST', '/api/admin/game/mail/send', {title: '全服邮件', body: '内容', idem_key: idem()}, adminTok);
+  assert.equal(all.j.count, db().prepare('SELECT COUNT(*) AS n FROM game_profiles').get().n, JSON.stringify(all.j));
+});
+
+test('管理端 #49–#53 公告：发布/玩家读/改/撤回，草稿玩家看不到', async () => {
+  const c1 = await call('POST', '/api/admin/game/announcements', {title: '测试公告', body: '内容', idem_key: idem()}, adminTok);
+  assert.equal(c1.s, 200, JSON.stringify(c1.j));
+  assert.equal(c1.j.status, 'published');
+  const aid = c1.j.announcement_id;
+  const pr1 = await call('GET', '/api/game/announcements', null, tok);
+  assert.ok(pr1.j.announcements.some(a => a.announcement_id === aid), JSON.stringify(pr1.j.announcements));
+  const c2 = await call('POST', '/api/admin/game/announcements', {title: '草稿公告', body: '内容', status: 'draft', idem_key: idem()}, adminTok);
+  const pr2 = await call('GET', '/api/game/announcements', null, tok);
+  assert.ok(!pr2.j.announcements.some(a => a.announcement_id === c2.j.announcement_id), '草稿玩家看不到');
+  const up = await call('POST', `/api/admin/game/announcements/${aid}`, {title: '测试公告改', idem_key: idem()}, adminTok);
+  assert.equal(up.s, 200, JSON.stringify(up.j));
+  const li = await call('GET', '/api/admin/game/announcements?status=published', null, adminTok);
+  assert.ok(li.j.announcements.some(a => a.announcement_id === aid && a.title === '测试公告改'), JSON.stringify(li.j.announcements));
+  const rt = await call('POST', `/api/admin/game/announcements/${aid}/retract`, {idem_key: idem()}, adminTok);
+  assert.equal(rt.j.status, 'retracted');
+  const pr3 = await call('GET', '/api/game/announcements', null, tok);
+  assert.ok(!pr3.j.announcements.some(a => a.announcement_id === aid), '撤回后玩家看不到');
+  assert.equal((await call('POST', '/api/admin/game/announcements/999999/retract', {idem_key: idem()}, adminTok)).j.error.code, 'ANNOUNCEMENT_NOT_FOUND');
+});
+
+test('管理端 #54–#55 玩家列表/详情', async () => {
+  const li = await call('GET', '/api/admin/game/players?q=game_user1', null, adminTok);
+  assert.equal(li.s, 200, JSON.stringify(li.j));
+  const me = li.j.players.find(p => p.user_id === uid);
+  assert.ok(me, JSON.stringify(li.j.players));
+  assert.equal(me.status, 'active');
+  assert.equal(me.level, db().prepare('SELECT level FROM game_profiles WHERE user_id=?').get(uid).level);
+  const det = await call('GET', `/api/admin/game/players/${uid}`, null, adminTok);
+  assert.equal(det.s, 200, JSON.stringify(det.j));
+  assert.equal(det.j.level, db().prepare('SELECT level FROM game_profiles WHERE user_id=?').get(uid).level);
+  assert.equal(det.j.shops_count, db().prepare('SELECT COUNT(*) AS n FROM game_shops WHERE user_id=?').get(uid).n);
+  assert.ok(det.j.staff_count >= 1);
+  assert.equal(det.j.banned, null);
+  assert.equal(typeof det.j.total_earned, 'number');
+  assert.equal((await call('GET', '/api/admin/game/players/999999', null, adminTok)).j.error.code, 'USER_NOT_FOUND');
+});
+
+test('管理端 #56–#57 封禁：游戏口 403 ACCOUNT_BANNED、VEXO 登录不受影响、解封恢复', async () => {
+  const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_ban1', email: 'ban1@x.test', password: 'Passw0rd123'});
+  assert.equal(reg.s, 200, JSON.stringify(reg.j));
+  const tok2 = reg.j.token, uid2 = reg.j.user.id;
+  assert.equal((await call('POST', `/api/admin/game/players/${uid2}/ban`, {idem_key: idem()}, adminTok)).j.error.code, 'BAD_PARAM', 'reason 必填');
+  const ban = await call('POST', `/api/admin/game/players/${uid2}/ban`, {reason: '测试封禁', idem_key: idem()}, adminTok);
+  assert.equal(ban.s, 200, JSON.stringify(ban.j));
+  assert.equal(ban.j.status, 'banned');
+  assert.equal(ban.j.banned_until, null, '不传天数 = 永久');
+  const blocked = await call('GET', '/api/game/profile', null, tok2);
+  assert.equal(blocked.s, 403, JSON.stringify(blocked.j));
+  assert.equal(blocked.j.error.code, 'ACCOUNT_BANNED');
+  assert.equal(blocked.j.error.reason, '测试封禁');
+  const blockedBp = await call('GET', '/api/game/backpack', null, tok2);
+  assert.equal(blockedBp.s, 403, JSON.stringify(blockedBp.j));
+  assert.equal(blockedBp.j.error.code, 'ACCOUNT_BANNED', '新口背包也被封禁拦住');
+  const me = await call('GET', '/api/me', null, tok2);
+  assert.equal(me.s, 200, 'VEXO 登录本身不受影响');
+  const li = await call('GET', '/api/admin/game/players?status=banned', null, adminTok);
+  assert.ok(li.j.players.some(p => p.user_id === uid2), '封禁列表里有他');
+  const un = await call('POST', `/api/admin/game/players/${uid2}/unban`, {idem_key: idem()}, adminTok);
+  assert.equal(un.j.status, 'active');
+  assert.equal((await call('GET', '/api/game/profile', null, tok2)).s, 200, '解封后游戏口恢复');
+});
+
+test('管理端 #58 AI 账号 + #59 操作日志', async () => {
+  const ai = await call('GET', '/api/admin/game/ai-accounts', null, adminTok);
+  assert.equal(ai.s, 200, JSON.stringify(ai.j));
+  assert.ok(Array.isArray(ai.j.accounts) && typeof ai.j.total === 'number', JSON.stringify(ai.j));
+  assert.ok(!ai.j.accounts.some(a => a.user_id === uid), '真实玩家不在 AI 列表里');
+  const logs = await call('GET', '/api/admin/game/logs?action=admin.game.grant', null, adminTok);
+  assert.equal(logs.s, 200, JSON.stringify(logs.j));
+  assert.ok(logs.j.total >= 1 && logs.j.logs.length >= 1, JSON.stringify(logs.j));
+  assert.equal(logs.j.logs[0].action, 'admin.game.grant');
+  assert.equal(typeof logs.j.logs[0].admin_id, 'number');
+  assert.ok(logs.j.logs[0].created_at > 0);
+});
+
+test('管理端 #37–#40 礼包码：建码/守门/自动生成/列表导出/详情/作废', async () => {
+  const c1 = await call('POST', '/api/admin/game/gift-codes', {code: 'ABCDEF', rewards: {diamond: 100, cash: 1000}, max_uses: 10, idem_key: idem()}, adminTok);
+  assert.equal(c1.s, 200, JSON.stringify(c1.j));
+  assert.equal(c1.j.code, 'ABCDEF');
+  assert.equal(c1.j.status, 'active');
+  assert.equal(c1.j.used_count, 0);
+  assert.equal(c1.j.per_user_limit, 1);
+  assert.equal((await call('POST', '/api/admin/game/gift-codes', {code: 'ABCDEF', rewards: {}, idem_key: idem()}, adminTok)).j.error.code, 'CODE_EXISTS');
+  assert.equal((await call('POST', '/api/admin/game/gift-codes', {code: 'BAD!', rewards: {}, idem_key: idem()}, adminTok)).j.error.code, 'BAD_CODE');
+  assert.equal((await call('POST', '/api/admin/game/gift-codes', {code: 'OOOOOO', rewards: {}, idem_key: idem()}, adminTok)).j.error.code, 'BAD_CODE', '字母含 O');
+  assert.equal((await call('POST', '/api/admin/game/gift-codes', {code: 'GHIJKL', rewards: {diamond: 600}, idem_key: idem()}, adminTok)).j.error.code, 'CODE_REWARD_TOO_LARGE');
+  const big = await call('POST', '/api/admin/game/gift-codes', {code: 'GHJKMP', rewards: {diamond: 600}, confirm_over_limit: true, idem_key: idem()}, adminTok);
+  assert.equal(big.s, 200, JSON.stringify(big.j));
+  const auto6 = await call('POST', '/api/admin/game/gift-codes', {rewards: {cash: 100}, idem_key: idem()}, adminTok);
+  assert.match(auto6.j.code, /^[A-HJ-KM-NP-Z2-9]{6}$/, JSON.stringify(auto6.j));
+  assert.equal(auto6.j.expires_at, null, '无过期 = 6 位通用码');
+  const auto8 = await call('POST', '/api/admin/game/gift-codes', {rewards: {cash: 100}, expires_at: Date.now() + 86400000, idem_key: idem()}, adminTok);
+  assert.match(auto8.j.code, /^[A-HJ-KM-NP-Z2-9]{8}$/, JSON.stringify(auto8.j));
+  const li = await call('GET', '/api/admin/game/gift-codes?q=ABC', null, adminTok);
+  assert.ok(li.j.codes.some(c => c.code === 'ABCDEF'), JSON.stringify(li.j.codes));
+  const csv = await call('GET', '/api/admin/game/gift-codes?format=csv', null, adminTok);
+  assert.equal(csv.j.format, 'csv');
+  assert.ok(csv.j.csv.startsWith('code,rewards,max_uses,used_count,per_user_limit,expires_at,status,note,created_by,created_at'), csv.j.csv.slice(0, 120));
+  assert.ok(csv.j.csv.includes('ABCDEF'));
+  const det = await call('GET', '/api/admin/game/gift-codes/ABCDEF', null, adminTok);
+  assert.equal(det.s, 200, JSON.stringify(det.j));
+  assert.deepEqual(det.j.claims, []);
+  assert.equal(det.j.claims_total, 0);
+  assert.equal((await call('GET', '/api/admin/game/gift-codes/ZZZZZZ', null, adminTok)).j.error.code, 'CODE_NOT_FOUND');
+  const inv = await call('POST', '/api/admin/game/gift-codes/ABCDEF/invalidate', {idem_key: idem()}, adminTok);
+  assert.equal(inv.j.status, 'invalidated');
+  assert.ok(inv.j.invalidated_at > 0);
+  const inv2 = await call('POST', '/api/admin/game/gift-codes/ABCDEF/invalidate', {idem_key: idem()}, adminTok);
+  assert.equal(inv2.j.idempotent, true, '重复作废返回当前状态');
+  assert.equal((await call('GET', '/api/admin/game/gift-codes/ABCDEF', null, adminTok)).j.status, 'invalidated');
+});
+
+test('功能开关：rounds 关 → 开轮 403 FEATURE_DISABLED；series_events 关 → 领奖 SERIES_EVENT_CLOSED', async () => {
+  await call('POST', '/api/admin/game/config', {section: 'switches', key: 'rounds', value: false, idem_key: idem()}, adminTok);
+  const blocked = await call('POST', '/api/admin/game/leaderboard/start-round', {boards: ['mall'], idem_key: idem()}, adminTok);
+  assert.equal(blocked.s, 403, JSON.stringify(blocked.j));
+  assert.equal(blocked.j.error.code, 'FEATURE_DISABLED');
+  await call('POST', '/api/admin/game/config', {section: 'switches', key: 'rounds', value: true, idem_key: idem()}, adminTok);
+  await call('POST', '/api/admin/game/config', {section: 'switches', key: 'series_events', value: false, idem_key: idem()}, adminTok);
+  const sid = GAME_CONFIG.seriesConfig[0].id;
+  const closed = await call('POST', '/api/game/series/event/claim', {series_id: sid, idem_key: idem()}, tok);
+  assert.equal(closed.j.error.code, 'SERIES_EVENT_CLOSED', JSON.stringify(closed.j));
+  await call('POST', '/api/admin/game/config', {section: 'switches', key: 'series_events', value: true, idem_key: idem()}, adminTok);
+});
+
+test('管理端 #36 手动结算：按开轮快照发奖（不受 #43 事后改档影响）、重放幂等', async () => {
+  const before = db().prepare('SELECT COUNT(*) AS n FROM game_mail WHERE round_id=?').get(adminRoundId).n;
+  assert.equal(before, 0, '结算前该轮没发过邮件');
+  const k = idem();
+  const s1 = await call('POST', `/api/admin/game/leaderboard/rounds/${adminRoundId}/settle`, {idem_key: k}, adminTok);
+  assert.equal(s1.s, 200, JSON.stringify(s1.j));
+  assert.equal(s1.j.settled, true);
+  assert.ok(s1.j.mails_issued >= 1, JSON.stringify(s1.j));
+  const mailed = db().prepare('SELECT COUNT(*) AS n FROM game_mail WHERE round_id=?').get(adminRoundId).n;
+  assert.equal(mailed, s1.j.mails_issued, '邮件数与返回一致');
+  const first = db().prepare('SELECT reward_json FROM game_mail WHERE round_id=? ORDER BY id ASC LIMIT 1').get(adminRoundId);
+  assert.equal(JSON.parse(first.reward_json).diamond, 500, '第 1 名钻石仍是快照的 500，不是 #43 事后改的 400');
+  const s2 = await call('POST', `/api/admin/game/leaderboard/rounds/${adminRoundId}/settle`, {idem_key: k}, adminTok);
+  assert.equal(s2.j.idempotent, true, JSON.stringify(s2.j));
+  assert.equal(db().prepare('SELECT COUNT(*) AS n FROM game_mail WHERE round_id=?').get(adminRoundId).n, mailed, '重放不重复发邮件');
+  const det = await call('GET', `/api/admin/game/leaderboard/rounds/${adminRoundId}`, null, adminTok);
+  assert.equal(det.j.settlement.mails_issued, mailed);
+  assert.equal(det.j.settlement.per_board[0].board, 'mall');
+  assert.equal(det.j.settlement.per_board[0].mails_issued, mailed);
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/rounds/999999/settle', {idem_key: idem()}, adminTok)).j.error.code, 'ROUND_NOT_FOUND');
+  // 档位恢复 V6 默认
+  const back = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'all', public: rewardsDefaults.public, friends: rewardsDefaults.friends, beyond: rewardsDefaults.beyond, idem_key: idem()}, adminTok);
+  assert.equal(back.j.rewards.public[0].diamond, 500, '档位已恢复默认');
+});
+
+test('背包 GET /api/game/backpack：21 项定表 + 实时数量 + 锁定格 + 盲盒/称号', async () => {
+  const bp = await call('GET', '/api/game/backpack', null, tok);
+  assert.equal(bp.s, 200, JSON.stringify(bp.j));
+  assert.equal(bp.j.materials.length, 21, '定表 21 项');
+  const byKey = Object.fromEntries(bp.j.materials.map(m => [m.key, m]));
+  for (const k of ['lottery_ticket', 'starlight_fragment', 'freshness', 'partner_exp', 'aptitude_exp', 'war_coin']) assert.ok(byKey[k], k);
+  assert.equal(byKey.lottery_ticket.count, db().prepare('SELECT count FROM game_materials WHERE user_id=? AND material_key=?').get(uid, 'lottery_ticket')?.count || 0);
+  assert.equal(byKey.club_coin.locked, true);
+  assert.equal(byKey.club_coin.lock_text, '未解锁');
+  assert.equal(byKey.war_coin.locked, true);
+  assert.equal(byKey.war_coin.lock_text, '60级开');
+  assert.ok(byKey.lottery_ticket.icon && byKey.lottery_ticket.desc !== undefined, 'view 要 icon/desc');
+  assert.ok(Array.isArray(bp.j.blindbox_items) && Array.isArray(bp.j.titles));
+});
+
+test('商场 GET /api/game/mall：#19 读口，人气实时算、升级费按当前收益', async () => {
+  const st = await call('GET', '/api/game/state', null, tok);
+  const epsTotal = st.j.shops.reduce((a, s) => a + (s.eps_per_sec || 0), 0);
+  const m = await call('GET', '/api/game/mall', null, tok);
+  assert.equal(m.s, 200, JSON.stringify(m.j));
+  assert.equal(m.j.mall_level, 1);
+  assert.equal(m.j.popularity_cap, 100000);
+  assert.equal(m.j.shop_limit, 6);
+  assert.equal(m.j.shop_limit_defined, 6);
+  assert.equal(m.j.income_bonus_pct, 0);
+  const pop = db().prepare(`SELECT (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=?) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=?) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=?) AS p`).get(uid, uid, uid).p;
+  assert.equal(m.j.popularity, pop, '人气与库里实时算的一致');
+  assert.equal(m.j.upgrade.cash_cost, Math.ceil(epsTotal * 60 * 60), '升级费 = 全店每分钟收益 × 60 分钟');
+  assert.equal(m.j.upgrade.diamond_cost, 0, 'Lv.1–9 钻石 0');
+  assert.equal(m.j.upgrade.popularity_required, 50000);
+  const prof = db().prepare('SELECT cash, diamond FROM game_profiles WHERE user_id=?').get(uid);
+  assert.equal(m.j.upgrade.can_upgrade, Math.min(pop, 100000) >= 50000 && prof.cash >= m.j.upgrade.cash_cost && prof.diamond >= 0);
+});
+
+test('关卡 GET /api/game/levels：单厂初始态 + 公式值', async () => {
+  const lv = await call('GET', '/api/game/levels', null, tok);
+  assert.equal(lv.s, 200, JSON.stringify(lv.j));
+  assert.deepEqual(lv.j.research, []);
+  assert.equal(lv.j.factories.length, 1);
+  const f = lv.j.factories[0];
+  assert.equal(f.factory_key, 'factory_1');
+  assert.equal(f.name, '生鲜食品厂');
+  assert.equal(f.level, 1);
+  assert.equal(f.presses, 0);
+  assert.equal(f.presses_per_level, 120);
+  assert.equal(f.income_per_sec, 2);
+  assert.equal(f.next_press_cost, 1);
+  assert.equal(f.level_total_cost, 834);
+  assert.equal(f.state, 'open');
+  assert.ok(f.accrued_cash >= 0 && f.accrued_cash <= 2 * 7200, JSON.stringify(f));
+});
+
+test('关卡 POST /api/game/levels/collect：按时计费、幂等、缺 idem 400', async () => {
+  const before = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash;
+  await call('GET', '/api/game/levels', null, tok); // 确保工厂行存在
+  db().prepare('UPDATE game_levels SET last_collect_at=? WHERE user_id=? AND factory_key=?').run(Date.now() - 3600 * 1000, uid, 'factory_1');
+  const k = idem();
+  const c1 = await call('POST', '/api/game/levels/collect', {idem_key: k}, tok);
+  assert.equal(c1.s, 200, JSON.stringify(c1.j));
+  assert.equal(c1.j.collected_cash, 7200, '2/秒 × 3600 秒');
+  assert.equal(c1.j.cash, before + 7200);
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash, before + 7200);
+  const row = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='collect' AND ref_id='factory_1' ORDER BY id DESC LIMIT 1").get(uid);
+  assert.ok(row && row.delta_cash === 7200, JSON.stringify(row));
+  const c2 = await call('POST', '/api/game/levels/collect', {idem_key: idem()}, tok);
+  assert.equal(c2.j.collected_cash, 0, '刚收过，立即再收为 0');
+  const c3 = await call('POST', '/api/game/levels/collect', {idem_key: k}, tok);
+  assert.equal(c3.j.idempotent, true, JSON.stringify(c3.j));
+  assert.equal(c3.j.collected_cash, 7200, '重放返回首次结果');
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash, before + 7200, '重放不重复发钱');
+  assert.equal((await call('POST', '/api/game/levels/collect', {}, tok)).j.error.code, 'BAD_IDEM_KEY');
+});
+
+test('影视城 GET /api/game/film：无艺人空列表；艺人行含档位名/星级/作品数', async () => {
+  const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_film1', email: 'film1@x.test', password: 'Passw0rd123'});
+  assert.equal(reg.s, 200, JSON.stringify(reg.j));
+  const tokF = reg.j.token, uidF = reg.j.user.id;
+  const empty = await call('GET', '/api/game/film', null, tokF);
+  assert.equal(empty.s, 200, JSON.stringify(empty.j));
+  assert.deepEqual(empty.j.artists, []);
+  assert.deepEqual(empty.j.works, []);
+  db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(uidF, 'suke', 2, 300, 'test', Date.now());
+  const f = await call('GET', '/api/game/film', null, tokF);
+  assert.equal(f.j.artists.length, 1);
+  assert.equal(f.j.artists[0].artist_key, 'suke');
+  assert.equal(f.j.artists[0].name, '苏可');
+  assert.equal(f.j.artists[0].tier, 2);
+  assert.equal(f.j.artists[0].tier_name, '新锐');
+  assert.equal(f.j.artists[0].charm, 300);
+  assert.equal(f.j.artists[0].stars, 2, '300 魅力 = 2 星');
+  assert.equal(f.j.artists[0].works_count, 0);
+});
+
+test('拍戏 shoot：单艺人小成本收入公式 + 魅力得数 + 幂等 + 错码', async () => {
+  const tokF = (await call('POST', '/api/auth/login', {account: 'film1@x.test', password: 'Passw0rd123'})).j.token;
+  const uidF = db().prepare('SELECT id FROM users WHERE email=?').get('film1@x.test').id;
+  // 苏可 2 档 300 魅力 2 星，无配角：300×2×2×1.0×1.0×1.0×10 = 12,000（档位效果只用序号，不乘 filmBonusPct）；魅力 +10+10×2 = 30
+  const k = idem();
+  const s1 = await call('POST', '/api/game/film/shoot', {artist_key: 'suke', idem_key: k}, tokF);
+  assert.equal(s1.s, 200, JSON.stringify(s1.j));
+  assert.equal(s1.j.work.stars, 2);
+  assert.equal(s1.j.work.income, 12000, JSON.stringify(s1.j));
+  assert.equal(s1.j.work.charm_gained, 30);
+  assert.deepEqual(s1.j.work.supporting, []);
+  assert.equal(s1.j.cash, 12000);
+  assert.equal(db().prepare('SELECT charm FROM game_artists WHERE user_id=? AND artist_key=?').get(uidF, 'suke').charm, 330);
+  assert.equal(db().prepare("SELECT COUNT(*) AS n FROM game_works WHERE user_id=?").get(uidF).n, 1);
+  const led = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='film_shoot' ORDER BY id DESC LIMIT 1").get(uidF);
+  assert.equal(led.delta_cash, 12000, JSON.stringify(led));
+  const s1r = await call('POST', '/api/game/film/shoot', {artist_key: 'suke', idem_key: k}, tokF);
+  assert.equal(s1r.j.work.work_id, s1.j.work.work_id, '重放返回同一作品');
+  assert.equal(db().prepare("SELECT COUNT(*) AS n FROM game_works WHERE user_id=?").get(uidF).n, 1, '重放不重复拍片');
+  assert.equal((await call('POST', '/api/game/film/shoot', {artist_key: 'suke', script_key: 'epic', idem_key: idem()}, tokF)).j.error.code, 'BAD_SCRIPT');
+  assert.equal((await call('POST', '/api/game/film/shoot', {artist_key: 'nobody', idem_key: idem()}, tokF)).j.error.code, 'ARTIST_NOT_OWNED');
+  assert.equal((await call('POST', '/api/game/film/shoot', {artist_key: 'suke'}, tokF)).j.error.code, 'BAD_IDEM_KEY');
+  // 第二部：魅力 330 仍 2 星，收入 330×2×2×10 = 13,200
+  const s2 = await call('POST', '/api/game/film/shoot', {artist_key: 'suke', idem_key: idem()}, tokF);
+  assert.equal(s2.j.work.income, 13200, JSON.stringify(s2.j));
+  assert.equal(s2.j.cash, 12000 + 13200);
+  const f = await call('GET', '/api/game/film', null, tokF);
+  assert.equal(f.j.artists[0].works_count, 2);
+  assert.equal(f.j.works.length, 2);
+  assert.equal(f.j.works[0].work_id, s2.j.work.work_id, '作品最新在前');
+});
+
+test('拍戏 shoot：殿堂 8 星大制作 + 2 配角，收入按 V1.2 公式（不乘拍戏加成）', async () => {
+  const tokF = (await call('POST', '/api/auth/login', {account: 'film1@x.test', password: 'Passw0rd123'})).j.token;
+  const uidF = db().prepare('SELECT id FROM users WHERE email=?').get('film1@x.test').id;
+  db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(uidF, 'qinxue', 2, 300, 'test', Date.now());
+  db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(uidF, 'tianxinyue', 8, 10000, 'test', Date.now());
+  // 10,000 魅力 × 8 档 × 8 星 × 大制作 2.0 × 2 配角 1.2 × 票房 10 = 15,360,000（才艺 0）；
+  // V1.2 算例 5 同条件才艺 10 时 ×1.5 = 23,040,000（准数）；filmBonusPct 不乘
+  const s = await call('POST', '/api/game/film/shoot', {artist_key: 'tianxinyue', script_key: 'big', idem_key: idem()}, tokF);
+  assert.equal(s.s, 200, JSON.stringify(s.j));
+  assert.equal(s.j.work.stars, 8, '10,000 魅力 = 8 星');
+  assert.equal(s.j.work.income, 15360000, JSON.stringify(s.j));
+  assert.equal(s.j.work.charm_gained, 90);
+  assert.equal(s.j.work.supporting.length, 2);
+  assert.deepEqual(new Set(s.j.work.supporting), new Set(['suke', 'qinxue']));
+});
+
+test('艺人店铺加成进 eps：无艺人 0.17092，有 2 档艺人 +2% → 0.17425', async () => {
+  const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_film2', email: 'film2@x.test', password: 'Passw0rd123'});
+  const tok2 = reg.j.token, uid2 = reg.j.user.id;
+  const st0 = await call('GET', '/api/game/state', null, tok2);
+  const eps0 = st0.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
+  assert.ok(Math.abs(eps0 - 10 / 60 * 1.0255) < 1e-9, `无艺人快餐 eps ${eps0}`);
+  db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(uid2, 'suke', 2, 300, 'test', Date.now());
+  const st1 = await call('GET', '/api/game/state', null, tok2);
+  const eps1 = st1.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
+  assert.ok(Math.abs(eps1 - 10 / 60 * (1 + 0.0255 + 0.02)) < 1e-9, `2 档艺人快餐 eps ${eps1}`);
+});
+
+test('艺人晋升 promote：四条件缺一不可；成功扣星光 + 钞票、升一档；满级拒绝', async () => {
+  const tokF = (await call('POST', '/api/auth/login', {account: 'film1@x.test', password: 'Passw0rd123'})).j.token;
+  const uidF = db().prepare('SELECT id FROM users WHERE email=?').get('film1@x.test').id;
+  // 苏可现 2 档、魅力 360（300+30+30）、2 部 2 星作品；升 3 档要魅力 800 + 3 部 3 星 + 星光 200 + 钞票 100,000；
+  // 先把上一测试殿堂大制作的 1,536 万钞票清 0，保证四项全缺
+  db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(0, uidF);
+  const no = await call('POST', '/api/game/film/promote', {artist_key: 'suke', idem_key: idem()}, tokF);
+  assert.equal(no.j.error.code, 'PROMOTE_NOT_ELIGIBLE', JSON.stringify(no.j));
+  assert.ok(no.j.error.missing.charm && no.j.error.missing.works && no.j.error.missing.starlight && no.j.error.missing.cash, JSON.stringify(no.j.error));
+  assert.equal((await call('POST', '/api/game/film/promote', {artist_key: 'nobody', idem_key: idem()}, tokF)).j.error.code, 'ARTIST_NOT_OWNED');
+  db().prepare('UPDATE game_artists SET charm=? WHERE user_id=? AND artist_key=?').run(800, uidF, 'suke');
+  for (let i = 0; i < 3; i++) {
+    db().prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(uidF, 'suke', 'small', 3, 1000, 10, '[]', 'test-work-' + i, Date.now());
+  }
+  db().prepare('INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,?)').run(uidF, 'starlight_fragment', 200);
+  db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(100000, uidF);
+  const k = idem();
+  const p1 = await call('POST', '/api/game/film/promote', {artist_key: 'suke', idem_key: k}, tokF);
+  assert.equal(p1.s, 200, JSON.stringify(p1.j));
+  assert.equal(p1.j.tier, 3);
+  assert.equal(p1.j.tier_name, '明星');
+  assert.equal(db().prepare('SELECT tier FROM game_artists WHERE user_id=? AND artist_key=?').get(uidF, 'suke').tier, 3);
+  assert.equal(db().prepare('SELECT count FROM game_materials WHERE user_id=? AND material_key=?').get(uidF, 'starlight_fragment').count, 0, '星光已扣');
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uidF).cash, 0, '钞票已扣');
+  const p1r = await call('POST', '/api/game/film/promote', {artist_key: 'suke', idem_key: k}, tokF);
+  assert.equal(p1r.j.tier, 3, '重放仍 3 档');
+  assert.equal(db().prepare('SELECT tier FROM game_artists WHERE user_id=? AND artist_key=?').get(uidF, 'suke').tier, 3, '重放不重复升档');
+  db().prepare('UPDATE game_artists SET tier=? WHERE user_id=? AND artist_key=?').run(11, uidF, 'suke');
+  assert.equal((await call('POST', '/api/game/film/promote', {artist_key: 'suke', idem_key: idem()}, tokF)).j.error.code, 'TIER_MAXED');
+});
+
+test('功能开关：film 关 → shoot/promote 403 FEATURE_DISABLED，GET 仍可读；恢复后可用', async () => {
+  const tokF = (await call('POST', '/api/auth/login', {account: 'film1@x.test', password: 'Passw0rd123'})).j.token;
+  await call('POST', '/api/admin/game/config', {section: 'switches', key: 'film', value: false, idem_key: idem()}, adminTok);
+  const blocked = await call('POST', '/api/game/film/shoot', {artist_key: 'suke', idem_key: idem()}, tokF);
+  assert.equal(blocked.s, 403, JSON.stringify(blocked.j));
+  assert.equal(blocked.j.error.code, 'FEATURE_DISABLED');
+  assert.equal((await call('POST', '/api/game/film/promote', {artist_key: 'suke', idem_key: idem()}, tokF)).j.error.code, 'FEATURE_DISABLED');
+  assert.equal((await call('GET', '/api/game/film', null, tokF)).s, 200, '读口不受开关影响');
+  await call('POST', '/api/admin/game/config', {section: 'switches', key: 'film', value: true, idem_key: idem()}, adminTok);
+  assert.equal((await call('POST', '/api/game/film/shoot', {artist_key: 'qinxue', idem_key: idem()}, tokF)).s, 200, '开关恢复后可拍');
 });
