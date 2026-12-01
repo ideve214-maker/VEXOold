@@ -1,5 +1,6 @@
-// 时尚都市 · 后端接口组（策划书 V1.3 §9.2，最终契约 V1.3）
-// 17 个接口：玩家端 16 + 管理端 vb-grant 1。零依赖，只用 node:sqlite + node:crypto。
+// 时尚都市 · 后端接口组（策划书 V1.3 §9.2，最终契约 V1.3；V1.4 续接 #18–#21）
+// 玩家端 21 个接口（#1–#18 + #20 排行榜 + #20b 轮次状态 + #21 邮件读/领奖）+ 管理端 2 个（vb-grant、排行榜开轮）。
+// 零依赖，只用 node:sqlite + node:crypto。
 // 约定：钞票金额为数值（REAL 列，阶段 1 仍为整数值）；VB/钻石为整数；时间一律服务器毫秒时间戳；货币增减只在服务端事务里完成并写 game_ledger；
 // 玩家端任何路径不得使 vb / diamond 增加（服务端断言，见 applyDelta）；写接口全带 idem_key 幂等。
 import {randomUUID, randomInt} from 'node:crypto';
@@ -100,6 +101,24 @@ export function createGame(db, {now, audit}) {
     updStaffAssign: db.prepare('UPDATE game_staff SET star=?,assigned_shop_key=?,assigned_at=? WHERE user_id=? AND staff_key=?'),
     updStaffLeave: db.prepare('UPDATE game_staff SET on_leave=?,leave_wage=? WHERE user_id=? AND staff_key=?'),
     updStaffDispatch: db.prepare('UPDATE game_staff SET dispatch_level=? WHERE user_id=? AND staff_key=?'),
+    // §E3 排行榜 + 邮件（契约 V1.4 §A2/§A3）
+    mailAll: db.prepare('SELECT * FROM game_mail WHERE user_id=? ORDER BY created_at DESC, id DESC'),
+    mailOne: db.prepare('SELECT * FROM game_mail WHERE id=? AND user_id=?'),
+    insMail: db.prepare('INSERT INTO game_mail(user_id,title,body,reward_json,created_at) VALUES(?,?,?,?,?)'),
+    updMailClaim: db.prepare('UPDATE game_mail SET claimed_at=? WHERE id=?'),
+    roundActive: db.prepare("SELECT * FROM game_leaderboard_rounds WHERE status='active' ORDER BY ends_at ASC LIMIT 1"),
+    insRound: db.prepare("INSERT INTO game_leaderboard_rounds(boards,starts_at,ends_at,status,created_by,created_at) VALUES(?,?,?,'active',?,?)"),
+    updRoundSettled: db.prepare("UPDATE game_leaderboard_rounds SET status='settled', settled_at=? WHERE id=? AND status='active'"),
+    titleOne: db.prepare('SELECT * FROM game_titles WHERE user_id=? AND title=?'),
+    upsertTitle: db.prepare('INSERT INTO game_titles(user_id,title,expires_at) VALUES(?,?,?) ON CONFLICT(user_id,title) DO UPDATE SET expires_at=excluded.expires_at'),
+    delTitle: db.prepare('DELETE FROM game_titles WHERE user_id=? AND title=?'),
+    delMaterial: db.prepare('DELETE FROM game_materials WHERE user_id=? AND material_key=?'),
+    // 排行榜聚合：昵称（profiles.display_name 优先，缺省用 users.username）与 VEXO 双向好友/拉黑
+    nicknameAll: db.prepare("SELECT u.id AS user_id, COALESCE(NULLIF(p.display_name, ''), u.username) AS nickname FROM users u LEFT JOIN profiles p ON p.user_id=u.id"),
+    friendIds: db.prepare("SELECT CASE WHEN user_lo=? THEN user_hi ELSE user_lo END AS fid FROM friendships WHERE status='accepted' AND (user_lo=? OR user_hi=?)"),
+    blockIds: db.prepare('SELECT CASE WHEN blocker_id=? THEN blocked_id ELSE blocker_id END AS bid FROM blocks WHERE blocker_id=? OR blocked_id=?'),
+    boardMallAll: db.prepare('SELECT p.user_id, COALESCE(m.mall_level,1) AS mall_level, COALESCE(m.popularity,0) AS popularity, p.cash + COALESCE(s.spent,0) AS assets FROM game_profiles p LEFT JOIN game_mall m ON m.user_id=p.user_id LEFT JOIN (SELECT user_id, COALESCE(SUM(total_upgrade_spent),0) AS spent FROM game_shops GROUP BY user_id) s ON s.user_id=p.user_id'),
+    profileIds: db.prepare('SELECT user_id FROM game_profiles'),
   };
 
   let txDepth = 0;
@@ -871,7 +890,7 @@ export function createGame(db, {now, audit}) {
           on_leave: !!r.on_leave, leave_wage: r.leave_wage || 0,
         };
       });
-      const materials = q.materials.all(user.id).map(r => ({material_key: r.material_key, count: r.count}));
+      const materials = visibleMaterials(user.id); // 过期限时称号在这里滤掉（LB-06）
       const tasks = q.tasks.all(user.id).map(r => {
         const def = taskDef(r.task_key, user.id);
         return {task_key: r.task_key, title: def.title || r.task_key, progress: r.progress, status: r.status, day_key: r.day_key, reward: def.reward || {}};
@@ -1507,6 +1526,249 @@ export function createGame(db, {now, audit}) {
     });
   }
 
+  // ---- §E3 排行榜 + 邮件（契约 V1.4 §A2/§A3；用户 2026-12-01 23:19 定 4 天一轮 + 官方排期）----
+  // 榜单口径：商场（商场等级，同级按总资产）、人气（商场人气值）、收益（全部店铺每秒总收入）、好友（只排好友，按人气值）。
+  // 总资产 = 钞票 + 各店累计升级投入（策划未定义，后端定，见 game-config.mjs）。
+  // 排名 1224 排法（OQ-07）：同值共享名次 + 共享奖励；AI 账号同等规则上榜，榜单行不带任何 AI 标识（OQ-01）。
+  // 结算：轮次到期后在 #20/#21/开轮入口处惰性结算一次（同一轮只结一次）；奖励发进游戏内邮件，领奖时才进余额。
+  const round4 = v => Math.round(v * 10000) / 10000;
+  function nicknames() {
+    const m = new Map();
+    for (const r of q.nicknameAll.all()) m.set(r.user_id, r.nickname || ('用户' + r.user_id));
+    return m;
+  }
+  // 1224 排法：按排序字段分组，同组共享名次（名次 = 该组第一人在全序中的位置）
+  function assignRanks(rows, equalKey) {
+    let rank = 0, prev = null;
+    rows.forEach((r, i) => {
+      const k = equalKey(r);
+      if (prev === null || k !== prev) { rank = i + 1; prev = k; }
+      r.rank = rank;
+    });
+    return rows;
+  }
+  function computeBoard(board, userId, names) {
+    names = names || nicknames();
+    const nick = id => names.get(id) || ('用户' + id);
+    if (board === 'income') {
+      const rows = [];
+      for (const {user_id} of q.profileIds.all()) {
+        rows.push({user_id, nickname: nick(user_id), value: round4(loadEconomy(user_id).epsTotal)});
+      }
+      rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
+      return assignRanks(rows, r => r.value);
+    }
+    if (board === 'friends') {
+      // 好友榜是每人自己的朋友圈：自己 + 已接受的 VEXO 双向好友（拉黑的排除），只排玩过游戏的（有档案才有人气值）
+      const blocked = new Set(q.blockIds.all(userId, userId, userId).map(r => r.bid));
+      const ids = new Set([userId]);
+      for (const r of q.friendIds.all(userId, userId, userId)) if (!blocked.has(r.fid)) ids.add(r.fid);
+      const pop = new Map(q.boardMallAll.all().map(r => [r.user_id, r.popularity]));
+      const rows = [...ids]
+        .filter(id => q.profile.get(id))
+        .map(id => ({user_id: id, nickname: nick(id), value: pop.get(id) || 0}));
+      rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
+      return assignRanks(rows, r => r.value);
+    }
+    const rows = q.boardMallAll.all().map(r => ({
+      user_id: r.user_id, nickname: nick(r.user_id),
+      mall_level: r.mall_level, popularity: r.popularity, assets: r.assets,
+      value: board === 'mall' ? r.mall_level : r.popularity,
+    }));
+    if (board === 'mall') {
+      rows.sort((a, b) => b.mall_level - a.mall_level || b.assets - a.assets || a.user_id - b.user_id);
+      return assignRanks(rows, r => `${r.mall_level}:${r.assets}`);
+    }
+    rows.sort((a, b) => b.popularity - a.popularity || a.user_id - b.user_id);
+    return assignRanks(rows, r => r.popularity);
+  }
+  // 按名次取奖励档（档 = 第一个 maxRank >= 名次的档）；公共榜 100 名外钞票 10,000，好友榜 100 名外无奖励
+  function rewardForRank(rank, board) {
+    const isFriends = board === 'friends';
+    const tiers = isFriends ? CFG.leaderboardRewards.friends : CFG.leaderboardRewards.public;
+    for (const t of tiers) {
+      if (rank <= t.maxRank) {
+        const reward = {};
+        if (t.cash) reward.cash = t.cash;
+        if (t.diamond) reward.diamond = t.diamond;
+        if (t.vb) reward.vb = t.vb;
+        const materials = {};
+        if (t.lottery_ticket) materials.lottery_ticket = t.lottery_ticket;
+        if (t.star_shard) materials.star_shard = t.star_shard;
+        if (t.war_coin) materials.war_coin = t.war_coin;
+        if (Object.keys(materials).length) reward.materials = materials;
+        if (t.title) reward.title = t.title;
+        return reward;
+      }
+    }
+    if (!isFriends) return {...CFG.leaderboardRewards.publicBeyond};
+    return null;
+  }
+  const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币'};
+  function rewardText(reward) {
+    const parts = [];
+    if (reward.cash) parts.push(`${REWARD_LABELS.cash} ${reward.cash}`);
+    if (reward.diamond) parts.push(`${REWARD_LABELS.diamond} ${reward.diamond}`);
+    if (reward.vb) parts.push(`${REWARD_LABELS.vb} ${reward.vb}`);
+    for (const [k, c] of Object.entries(reward.materials || {})) parts.push(`${REWARD_LABELS[k] || k} ${c}`);
+    if (reward.title) parts.push(`限时称号「${reward.title}」（${CFG.leaderboardTitleDays} 天）`);
+    return parts.join('、');
+  }
+  function settleRound(round) {
+    const boards = JSON.parse(round.boards || '[]');
+    const t = now();
+    const names = nicknames();
+    for (const board of boards) {
+      if (board === 'friends') {
+        // 好友榜按每人自己的朋友圈结算：逐人算排名发奖
+        for (const {user_id} of q.profileIds.all()) {
+          const rows = computeBoard('friends', user_id, names);
+          if (rows.length < 2) continue; // 只有自己、无竞争不发奖（防刷：零好友白拿第 1 名奖励）
+          const me = rows.find(r => r.user_id === user_id);
+          if (!me) continue;
+          const reward = rewardForRank(me.rank, 'friends');
+          if (!reward) continue;
+          q.insMail.run(user_id, '排行榜结算奖励', `你在好友榜获得第 ${me.rank} 名，奖励：${rewardText(reward)}。请在邮件中领取。`, JSON.stringify(reward), t);
+        }
+        continue;
+      }
+      for (const r of computeBoard(board, null, names)) {
+        const reward = rewardForRank(r.rank, board);
+        if (!reward) continue;
+        q.insMail.run(r.user_id, '排行榜结算奖励', `你在${CFG.leaderboardBoardNames[board]}获得第 ${r.rank} 名，奖励：${rewardText(reward)}。请在邮件中领取。`, JSON.stringify(reward), t);
+      }
+    }
+    q.updRoundSettled.run(t, round.id);
+  }
+  // 惰性结算：轮次到期未结时，在读口/管理端入口处结算一次（同一轮只结一次；结算在事务内做，状态翻转后不再重复）。
+  function maybeSettleRounds() {
+    withTx(() => {
+      const round = q.roundActive.get();
+      if (!round || round.ends_at > now()) return;
+      settleRound(round);
+    });
+  }
+  // 限时称号（LB-06）：称号以材料标记存放（title:<称号>，count 恒为 1），有效期另记 game_titles；
+  // 过期后称号从材料列表里消失（state() 经 visibleMaterials 过滤并惰性清掉过期行）；重得重算 7 天，不叠加天数。
+  // 永久称号（如「百货传奇」）没有 game_titles 行，照常展示。
+  function grantTitleWithExpiry(userId, title, expiresAt) {
+    if (!title) return;
+    q.upsertMaterial.run(userId, `title:${title}`, 1);
+    q.upsertTitle.run(userId, title, expiresAt);
+  }
+  function visibleMaterials(userId) {
+    const t = now();
+    const out = [];
+    for (const r of q.materials.all(userId)) {
+      if (!r.material_key.startsWith('title:')) { out.push({material_key: r.material_key, count: r.count}); continue; }
+      const title = r.material_key.slice(6);
+      const row = q.titleOne.get(userId, title);
+      if (row && row.expires_at <= t) {
+        q.delTitle.run(userId, title);
+        q.delMaterial.run(userId, r.material_key);
+        continue;
+      }
+      out.push({material_key: r.material_key, count: r.count});
+    }
+    return out;
+  }
+  // ---- 20. 排行榜查询（契约 V1.4 #20）----
+  function leaderboard(user, query = {}) {
+    const board = String(query.board || 'mall');
+    if (!CFG.leaderboardBoards.includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 mall|popularity|income|friends');
+    maybeSettleRounds();
+    ensureProfile(user.id);
+    const rows = computeBoard(board, user.id);
+    const top = rows.slice(0, CFG.leaderboardTopN).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value}));
+    const idx = rows.findIndex(r => r.user_id === user.id);
+    let myRank = null, gap = 0;
+    if (idx >= 0) {
+      myRank = rows[idx].rank;
+      if (idx > 0) gap = round4(rows[idx - 1].value - rows[idx].value);
+    }
+    return {board, my_rank: myRank, gap_to_prev: gap, top};
+  }
+  // ---- 20b. 轮次状态（排行榜页倒计时用）：当前轮次起止时间 + 各榜是否在本轮。
+  // 先惰性结算（到期轮次在此结掉，再返回最新状态）；无进行中轮次时 round 为 null、各榜 idle。
+  function leaderboardRound(user) {
+    maybeSettleRounds();
+    ensureProfile(user.id);
+    const round = q.roundActive.get();
+    const boards = round ? JSON.parse(round.boards || '[]') : [];
+    return {
+      now: now(),
+      round: round ? {id: round.id, boards, starts_at: round.starts_at, ends_at: round.ends_at, status: 'active'} : null,
+      boards: CFG.leaderboardBoards.map(b => ({
+        board: b, name: CFG.leaderboardBoardNames[b],
+        in_round: boards.includes(b),
+        status: boards.includes(b) ? 'active' : 'idle',
+      })),
+    };
+  }
+  // ---- 21. 游戏内邮件读 / 领奖（契约 V1.4 #21）----
+  function mailRead(user) {
+    maybeSettleRounds();
+    ensureProfile(user.id);
+    return {mail: q.mailAll.all(user.id).map(r => ({
+      mail_id: r.id, title: r.title, body: r.body,
+      reward_json: JSON.parse(r.reward_json || '{}'),
+      read_at: r.read_at, claimed_at: r.claimed_at, created_at: r.created_at,
+    }))};
+  }
+  function mailClaim(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const mailId = b.mail_id;
+    if (!isInt(mailId)) fail(400, 'BAD_PARAM', '参数 mail_id 不正确');
+    return writeOp(user.id, idemKey, () => {
+      const mail = q.mailOne.get(mailId, user.id);
+      if (!mail) fail(404, 'MAIL_NOT_FOUND', '邮件不存在');
+      if (mail.claimed_at) {
+        // 已领过：返回首次结果，不重复发奖（§A3：重复领返回首次结果 + idempotent: true）
+        const p = q.profile.get(user.id);
+        return {reward: JSON.parse(mail.reward_json || '{}'), balances: balancesOf(p), idempotent: true};
+      }
+      const reward = JSON.parse(mail.reward_json || '{}');
+      let p = ensureProfile(user.id);
+      // 货币一次进同一笔流水：reason 用 leaderboard_weekly（X-02 现值；4 天冲榜后是否改名等合同定）。
+      // admin: true——金额是服务端按奖励档定额的，不是玩家自选；玩家端铁律只拦玩家自选增量（见 applyDelta）。
+      const d = {cash: reward.cash || 0, diamond: reward.diamond || 0, vb: reward.vb || 0};
+      if (d.cash || d.diamond || d.vb) p = applyDelta(p, d, 'leaderboard_weekly', `mail:${mail.id}`, idemKey, {admin: true});
+      else recordLedger(user.id, 'leaderboard_weekly', `mail:${mail.id}`, idemKey);
+      if (reward.materials) grantMaterials(user.id, reward.materials);
+      if (reward.title) grantTitleWithExpiry(user.id, reward.title, now() + CFG.leaderboardTitleDays * 86400 * 1000);
+      q.updMailClaim.run(now(), mail.id);
+      return {reward, balances: balancesOf(p)};
+    }, () => {
+      // 重启后重放：按邮件行汇总首次结果（奖励内容以邮件为准，不重复发）
+      const mail = q.mailOne.get(mailId, user.id);
+      const p = q.profile.get(user.id);
+      return {reward: mail ? JSON.parse(mail.reward_json || '{}') : {}, balances: p ? balancesOf(p) : {cash: 0, diamond: 0, vb: 0}};
+    });
+  }
+  // ---- 管理端：排行榜开轮（本批新设计，契约 V1.5 待策划正式写入口径）----
+  // 入参 boards（可选，默认 4 榜全上）+ 轮次时间（starts_at / ends_at / duration_days，可选，默认现在起 4 天）。
+  // 同一时间只能有一轮进行中；开新轮前先把到期的旧轮结掉（同一轮只结一次）。
+  function leaderboardStartRound(admin, b = {}, ip = '') {
+    let boards;
+    if (b.boards == null) boards = [...CFG.leaderboardBoards];
+    else if (Array.isArray(b.boards)) boards = [...new Set(b.boards.map(String))];
+    else fail(400, 'BAD_BOARD', 'boards 须为数组');
+    if (!boards.length || boards.some(x => !CFG.leaderboardBoards.includes(x))) fail(400, 'BAD_BOARD', 'boards 只能是 mall|popularity|income|friends 的子集');
+    const durationDays = b.duration_days == null ? CFG.leaderboardRoundDays : Number(b.duration_days);
+    if (!Number.isFinite(durationDays) || durationDays <= 0) fail(400, 'BAD_PARAM', 'duration_days 须为正数');
+    const startsAt = b.starts_at == null ? now() : Number(b.starts_at);
+    const endsAt = b.ends_at == null ? startsAt + durationDays * 86400 * 1000 : Number(b.ends_at);
+    if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || endsAt <= startsAt) fail(400, 'BAD_PARAM', '轮次时间不正确（ends_at 须晚于 starts_at）');
+    if (endsAt <= now()) fail(400, 'BAD_PARAM', '轮次结束时间须在未来');
+    return withTx(() => {
+      maybeSettleRounds();
+      if (q.roundActive.get()) fail(409, 'ROUND_ACTIVE', '已有进行中的轮次，先等它结算');
+      const id = q.insRound.run(JSON.stringify(boards), startsAt, endsAt, admin.id, now()).lastInsertRowid;
+      if (audit) audit(admin.id, 'admin.game.leaderboard.start_round', `round:${id}`, ip, {boards, starts_at: startsAt, ends_at: endsAt});
+      return {round: {id, boards, starts_at: startsAt, ends_at: endsAt, status: 'active'}};
+    });
+  }
+
   // ---- 22. 我的纪录 ----
   function records(user) {
     ensureProfile(user.id);
@@ -1530,6 +1792,7 @@ export function createGame(db, {now, audit}) {
     profile, state, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
+    leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     _sessions: sessions, _config: CFG,
   };
 }
