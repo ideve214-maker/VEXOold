@@ -28,6 +28,7 @@ import {createFollows} from './follows.mjs';
 import {createCommunities} from './communities.mjs';
 import {createChats} from './chats.mjs';
 import {createFriends} from './friends.mjs';
+import {createGame} from './game.mjs';
 import {createMessageRequests} from './message_requests.mjs';
 import {createEvents} from './events.mjs';
 import {createMedia} from './media.mjs';
@@ -256,6 +257,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     delSid: db.prepare('DELETE FROM sessions WHERE public_id=? AND user_id=? AND token_hash<>?'),
   };
   const audit = (actor, action, target, ip, detail) => q.audit.run(now(), actor || null, action, target || null, ip || null, detail ? JSON.stringify(detail) : null);
+  // 时尚都市小游戏（契约 V1.1 + 卡权益方案 V1.0）：17 个接口，只新增路由，不动现有路由与表
+  const game = createGame(db, {now, audit});
   const payRoot = payDir || pathJoin(dirname(fileURLToPath(import.meta.url)), '../data/pay');
   const pay = createPay(db, {now, vip, audit, dataDir: payRoot, env: payEnv || process.env});
   const boost = createBoost(db, {now, pay, posts, audit});
@@ -1968,6 +1971,29 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'GET /api/version'() {
       return verInfo;
     },
+    // 时尚都市小游戏（契约 V1.1）：玩家端 16 + 管理端 1 = 17 个接口
+    'GET /api/game/profile'(req) { const {user} = auth(req); return game.profile(user); },
+    'GET /api/game/state'(req) { const {user} = auth(req); return game.state(user); },
+    'POST /api/game/collect'(req, b) { const {user} = auth(req); return game.collect(user, b || {}); },
+    'POST /api/game/shop/upgrade'(req, b) { const {user} = auth(req); return game.shopUpgrade(user, b || {}); },
+    'POST /api/game/shop/unlock'(req, b) { const {user} = auth(req); return game.shopUnlock(user, b || {}); },
+    'POST /api/game/staff/assign'(req, b) { const {user} = auth(req); return game.staffAssign(user, b || {}); },
+    'POST /api/game/staff/starup'(req, b) { const {user} = auth(req); return game.staffStarup(user, b || {}); },
+    'POST /api/game/staff/draw'(req, b) { const {user} = auth(req); return game.staffDraw(user, b || {}); },
+    'POST /api/game/minigame/start'(req, b) { const {user} = auth(req); return game.minigameStart(user, b || {}); },
+    'POST /api/game/minigame/finish'(req, b) { const {user} = auth(req); return game.minigameFinish(user, b || {}); },
+    'GET /api/game/event/trigger'(req) { const {user} = auth(req); return game.eventTrigger(user); },
+    'POST /api/game/event/resolve'(req, b) { const {user} = auth(req); return game.eventResolve(user, b || {}); },
+    'POST /api/game/task/claim'(req, b) { const {user} = auth(req); return game.taskClaim(user, b || {}); },
+    'GET /api/game/store'(req) { const {user} = auth(req); return game.store(user); },
+    'POST /api/game/store/buy'(req, b) { const {user} = auth(req); return game.storeBuy(user, b || {}); },
+    'POST /api/game/shop/open-blindbox'(req, b) { const {user} = auth(req); return game.openBlindbox(user, b || {}); },
+    'POST /api/game/shop/restock'(req, b) { const {user} = auth(req); return game.shopRestock(user, b || {}); },
+    'GET /api/game/settlement'(req) { const {user} = auth(req); return game.settlementRead(user); },
+    'POST /api/game/shop/sell'(req, b) { const {user} = auth(req); return game.shopSell(user, b || {}); },
+    'POST /api/game/staff/resume'(req, b) { const {user} = auth(req); return game.staffResume(user, b || {}); },
+    'POST /api/admin/game/vb-grant'(req, b) { const {admin} = adminAuth(req); return game.vbGrant(admin, b || {}, ip(req)); },
+    'GET /api/game/records'(req) { const {user} = auth(req); return game.records(user); },
     async 'GET /api/tldr'(req) {
       auth(req);
       try { return await tldr.handle(req.query || {}); }
@@ -2362,7 +2388,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       }
     });
   });
-  server.db = db; server.vip = vip; server.saved = saved; server.profile = profile; server.posts = posts; server.comments = comments; server.follows = follows; server.communities = communities; server.chats = chats; server.friends = friends; server.events = events; server.media = media; server.notifications = notifications; server.notifkit = notifkit; server.juggleim = juggleim; server.search = search; server.admins = admins; server.reports = reports; server.museReports = museReports; server.e2ee = e2ee; server.adminSeed = adminSeed; server.pay = pay; server.adminOps = adminOps; server.adminV2 = adminV2; server.featured = featured; server.polls = polls; server.activities = activities; server.exchange = exchange; server.projects = projects; server.hashtags = hashtags; server.schedule = schedule; server.blockwords = blockwords; server.flags = flags; server.marketing = marketing; server.postStats = postStats; server.boost = boost; server.aiMod = aiMod; server.aiAssist = aiAssist; server.presence = presence; server.exporter = exporter; server.account = account; server.secEvents = secEvents; server.alerts = alerts; server.rate = rate; server.tldr = tldr; server.weather = weather; server.importFeed = importFeed; server.aiReview = aiReview; server.feed = feed; server.userActions = userActions; server.aiPersonas = aiPersonas; server.backupOpen = (dest) => backupOpen(db, dest); server.adminAi = adminAi;
+  server.db = db; server.vip = vip; server.saved = saved; server.profile = profile; server.posts = posts; server.comments = comments; server.follows = follows; server.communities = communities; server.chats = chats; server.friends = friends; server.events = events; server.media = media; server.notifications = notifications; server.notifkit = notifkit; server.juggleim = juggleim; server.search = search; server.admins = admins; server.reports = reports; server.museReports = museReports; server.e2ee = e2ee; server.adminSeed = adminSeed; server.pay = pay; server.adminOps = adminOps; server.adminV2 = adminV2; server.featured = featured; server.polls = polls; server.activities = activities; server.exchange = exchange; server.projects = projects; server.hashtags = hashtags; server.schedule = schedule; server.blockwords = blockwords; server.flags = flags; server.marketing = marketing; server.postStats = postStats; server.boost = boost; server.aiMod = aiMod; server.aiAssist = aiAssist; server.presence = presence; server.exporter = exporter; server.account = account; server.secEvents = secEvents; server.alerts = alerts; server.rate = rate; server.tldr = tldr; server.weather = weather; server.importFeed = importFeed; server.aiReview = aiReview; server.feed = feed; server.userActions = userActions; server.aiPersonas = aiPersonas; server.backupOpen = (dest) => backupOpen(db, dest); server.adminAi = adminAi; server.game = game;
 
   const autoSched = scheduleAuto != null ? !!scheduleAuto : (dbPath !== ':memory:');
   if (autoSched) schedule.start();
