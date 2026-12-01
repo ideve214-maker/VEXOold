@@ -17,18 +17,24 @@ export const GAME_CONFIG = {
   grantMaxAmount: 100000,
   // 身份上限 100 级（契约 V1.4 §E8，已批；V1.3 的上限 15 级 + 每级经验 = 当前等级 ×100 作废）。
   // 升级扣费（用户 2026-12-01 23:24 定）：升级时扣掉该级的阅历费用，多余部分留到下一级，不是清零。
-  // 费用段（升到该级那一级的费用）：2–10 级 100、11–20 级 200、21–30 级 300、31–40 级 1,000、
-  // 41–50 级 1,200、51–60 级 2,000、61–70 级 3,000、71–80 级 4,500、81–90 级 6,500、91–100 级 9,000；
-  // 全段加总 277,900（30 级段末累计 5,900、40 级 15,900、50 级 27,900、60 级 47,900）。
-  // 收入门是赚速门（用户 2026-12-01 23:24 定：每秒收入门槛，不是累计收入）——赚速表策划在出，
-  // 表到了再落；本轮先不设收入门，累计收入 total_earned 只记数、不参与升级。旧累计收入锚点表已删。
+  // 费用段（升到该级那一级的费用，表① 校准 A 每级 ×1.2，用户 2026-12-02 认）：2–10 级 120、11–20 级 240、21–30 级 360、31–40 级 1,200、
+  // 41–50 级 1,440、51–60 级 2,400、61–70 级 3,600、71–80 级 5,400、81–90 级 7,800、91–100 级 10,800；
+  // 全段加总 333,480（30 级段末累计 7,080、40 级 19,080、50 级 33,480、60 级 57,480）。
+  // 收入门是赚速门（用户 2026-12-01 23:24 定：每秒收入门槛，不是累计收入；表② 用户 2026-12-02 认，100% 口径）：
+  // 升到 L 级的门槛 = (10/60) × 1.1^(L−2) × shops(L−1)（钞票/秒），店等级 = 身份等级、不计加成（口径 B 保守口径）；
+  // 门按公式精确值算，表里 2 位小数是显示值（L2 档 0.17 是 0.1667 的四舍五入；新号快餐店 1 级赚速正好 0.1667/秒，可直接过 L2 门）。
+  // 赚速取玩家当前全店合计每秒收入（含加成后的实际值，见 game.mjs loadEconomy）。
+  // 开店梯子（身份等级 → 已解锁店数；与 identityThresholds.unlocks 的开店行一致）：1 快餐店、5 生鲜超市、10 服装店、
+  // 15 玩具盲盒店、20 甜品咖啡店、25 美妆精品店、35 宠物店、40 花店、45 书店、50 珠宝店、55 运动用品店、
+  // 60 家居生活馆、65 母婴店、70 电器店、75 文具店、80 箱包店、85 健身房、90 电影院、95 美发沙龙、100 游戏厅。
+  identityShopUnlockLevels: [1, 5, 10, 15, 20, 25, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100],
   maxLevel: 100,
   identityThresholds: {
     expSegments: [
-      {until: 10, cost: 100}, {until: 20, cost: 200}, {until: 30, cost: 300},
-      {until: 40, cost: 1000}, {until: 50, cost: 1200}, {until: 60, cost: 2000},
-      {until: 70, cost: 3000}, {until: 80, cost: 4500}, {until: 90, cost: 6500},
-      {until: 100, cost: 9000},
+      {until: 10, cost: 120}, {until: 20, cost: 240}, {until: 30, cost: 360},
+      {until: 40, cost: 1200}, {until: 50, cost: 1440}, {until: 60, cost: 2400},
+      {until: 70, cost: 3600}, {until: 80, cost: 5400}, {until: 90, cost: 7800},
+      {until: 100, cost: 10800},
     ],
     // 解锁梯子（计划 V1.4 §5.2 表；每 5 级区间另 2 个小解锁未定级数，不进本表）
     unlocks: {
@@ -137,6 +143,172 @@ export const GAME_CONFIG = {
     {key: 'hexiaoyu', name: '何晓雨', shop: 'fastfood', domain: '餐饮', specialty: '耐心延长', tier: 1, unlock: 'draw'},
     {key: 'zhaoyanzhou', name: '赵砚舟', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 2, unlock: 'draw'},
     {key: 'hanyian', name: '韩亦安', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 1, unlock: 'draw'},
+    // 系列 V1.2 新人才 32 名（unlock: 'series'）：只走星光卡/系列卡，不进 #8 抽奖池、不进年卡赠礼池。
+    // 专精领域与主场店：策划 2026-12-02 02:39 确认（商贸 16 / 时尚 7 / 潮玩 6 / 餐饮 3）：商贸=职业丽人+知性干练+商务精英+知性学者（含徐子昂医生，医疗商业）；
+    // 时尚=明艳华贵+青春活力（夏梦/王小美/许晴）；潮玩=休闲街头+赵雨欣+张劲松；餐饮=高永年/崔建军/赵大海（厨师）。主场店取该领域的首店（餐饮 fastfood / 商贸 supermarket / 时尚 clothing / 潮玩 toy），管理端可改。
+    {key: 'suqing', name: '苏晴', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 4, unlock: 'series', series: 'zhiyeliren'},
+    {key: 'tangyouyou', name: '唐悠悠', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 3, unlock: 'series', series: 'zhiyeliren'},
+    {key: 'chensiyu', name: '陈思雨', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 2, unlock: 'series', series: 'zhiyeliren'},
+    {key: 'linmengyao', name: '林梦瑶', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 4, unlock: 'series', series: 'zhiyeliren'},
+    {key: 'wangxiaoyun', name: '汪晓芸', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 4, unlock: 'series', series: 'zhixingganlian'},
+    {key: 'liwanting', name: '李婉婷', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 3, unlock: 'series', series: 'zhixingganlian'},
+    {key: 'suwenjing', name: '苏文静', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 2, unlock: 'series', series: 'zhixingganlian'},
+    {key: 'zhanglihua', name: '张丽华', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 2, unlock: 'series', series: 'zhixingganlian'},
+    {key: 'zhaowanqing', name: '赵婉清', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 4, unlock: 'series', series: 'mingyanhuagui'},
+    {key: 'chenmeiling', name: '陈美玲', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 3, unlock: 'series', series: 'mingyanhuagui'},
+    {key: 'gaoya', name: '高雅', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 1, unlock: 'series', series: 'mingyanhuagui'},
+    {key: 'tangwaner', name: '唐婉儿', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 6, unlock: 'series', series: 'mingyanhuagui'},
+    {key: 'xiameng', name: '夏梦', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 2, unlock: 'series', series: 'qingchunhuoli'},
+    {key: 'wangxiaomei', name: '王小美', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 1, unlock: 'series', series: 'qingchunhuoli'},
+    {key: 'xuqing', name: '许晴', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 3, unlock: 'series', series: 'qingchunhuoli'},
+    {key: 'zhaoyuxin', name: '赵雨欣', shop: 'toy', domain: '潮玩', specialty: '耐心延长', tier: 3, unlock: 'series', series: 'qingchunhuoli'},
+    {key: 'wanghaoyu', name: '王浩宇', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 4, unlock: 'series', series: 'shangwujingying'},
+    {key: 'zhaotianyu', name: '赵天宇', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 3, unlock: 'series', series: 'shangwujingying'},
+    {key: 'guotiancheng', name: '郭天成', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 5, unlock: 'series', series: 'shangwujingying'},
+    {key: 'chenzhiyuan', name: '陈志远', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 5, unlock: 'series', series: 'shangwujingying'},
+    {key: 'limingyuan', name: '李明远', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 3, unlock: 'series', series: 'zhixingxuezhe'},
+    {key: 'liuwenbo', name: '刘文博', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 2, unlock: 'series', series: 'zhixingxuezhe'},
+    {key: 'liangzhengyan', name: '梁正言', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 4, unlock: 'series', series: 'zhixingxuezhe'},
+    {key: 'xuziang', name: '徐子昂', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 4, unlock: 'series', series: 'zhixingxuezhe'},
+    {key: 'zhangwei', name: '张伟', shop: 'toy', domain: '潮玩', specialty: '耐心延长', tier: 2, unlock: 'series', series: 'xiuxianjietou'},
+    {key: 'zhangyuhang', name: '张宇航', shop: 'toy', domain: '潮玩', specialty: '耐心延长', tier: 6, unlock: 'series', series: 'xiuxianjietou'},
+    {key: 'zhouzihao', name: '周子豪', shop: 'toy', domain: '潮玩', specialty: '耐心延长', tier: 3, unlock: 'series', series: 'xiuxianjietou'},
+    {key: 'luozijie', name: '罗子杰', shop: 'toy', domain: '潮玩', specialty: '耐心延长', tier: 1, unlock: 'series', series: 'xiuxianjietou'},
+    {key: 'gaoyongnian', name: '高永年', shop: 'fastfood', domain: '餐饮', specialty: '收益加成', tier: 7, unlock: 'series', series: 'jiangxinzhiren'},
+    {key: 'zhangjinsong', name: '张劲松', shop: 'toy', domain: '潮玩', specialty: '耐心延长', tier: 2, unlock: 'series', series: 'jiangxinzhiren'},
+    {key: 'cuijianjun', name: '崔建军', shop: 'fastfood', domain: '餐饮', specialty: '收益加成', tier: 3, unlock: 'series', series: 'jiangxinzhiren'},
+    {key: 'zhaodahai', name: '赵大海', shop: 'fastfood', domain: '餐饮', specialty: '收益加成', tier: 2, unlock: 'series', series: 'jiangxinzhiren'},
+  ],
+
+  // 系列系统 V1.5（系列 V1.2 + 契约 V1.5 §A10–§A13 / §E11）：14 系 56 人；碎片 ID 101033–101046 按 §六顺序排。
+  seriesFragmentsPerCard: 20, // 换 1 张系列卡要 20 张本系碎片
+  seriesBonusRate: 0.1, // 集齐加成：该系人才每人专精加成 ×1.1（进 +300% 池）；艺人魅力 ×1.1（艺人系统读数时算）
+  seriesEventDefaultDailyCap: 3, // 系列活动每日碎片上限默认 3 张（提案 2–4 张/天，建议值）
+  cardExchange: {
+    starlight: {1: 50, 2: 100, 3: 150, 4: 200, 5: 250, 6: 400, 7: 500}, // 人才：星光碎片按档（黑铁→皇冠）
+    charm: {1: 20, 2: 40, 3: 60, 4: 100, 5: 200}, // 艺人：魅力碎片按档（1 档→5 档）
+  },
+  artistCharmAtTier: {1: 0, 2: 100, 3: 300, 4: 800, 5: 1800}, // 艺人获得时魅力 = 档门槛值
+  seriesConfig: [
+    {id: 'zhiyeliren', name: '职业丽人', fragmentId: 101033, members: [
+      {key: 'suqing', kind: 'staff', name: '苏晴', tier: 4},
+      {key: 'tangyouyou', kind: 'staff', name: '唐悠悠', tier: 3},
+      {key: 'chensiyu', kind: 'staff', name: '陈思雨', tier: 2},
+      {key: 'linmengyao', kind: 'staff', name: '林梦瑶', tier: 4}]},
+    {id: 'zhixingganlian', name: '知性干练', fragmentId: 101034, members: [
+      {key: 'wangxiaoyun', kind: 'staff', name: '汪晓芸', tier: 4},
+      {key: 'liwanting', kind: 'staff', name: '李婉婷', tier: 3},
+      {key: 'suwenjing', kind: 'staff', name: '苏文静', tier: 2},
+      {key: 'zhanglihua', kind: 'staff', name: '张丽华', tier: 2}]},
+    {id: 'mingyanhuagui', name: '明艳华贵', fragmentId: 101035, members: [
+      {key: 'zhaowanqing', kind: 'staff', name: '赵婉清', tier: 4},
+      {key: 'chenmeiling', kind: 'staff', name: '陈美玲', tier: 3},
+      {key: 'gaoya', kind: 'staff', name: '高雅', tier: 1},
+      {key: 'tangwaner', kind: 'staff', name: '唐婉儿', tier: 6}]},
+    {id: 'qingchunhuoli', name: '青春活力', fragmentId: 101036, members: [
+      {key: 'xiameng', kind: 'staff', name: '夏梦', tier: 2},
+      {key: 'wangxiaomei', kind: 'staff', name: '王小美', tier: 1},
+      {key: 'xuqing', kind: 'staff', name: '许晴', tier: 3},
+      {key: 'zhaoyuxin', kind: 'staff', name: '赵雨欣', tier: 3}]},
+    {id: 'shangwujingying', name: '商务精英', fragmentId: 101037, members: [
+      {key: 'wanghaoyu', kind: 'staff', name: '王浩宇', tier: 4},
+      {key: 'zhaotianyu', kind: 'staff', name: '赵天宇', tier: 3},
+      {key: 'guotiancheng', kind: 'staff', name: '郭天成', tier: 5},
+      {key: 'chenzhiyuan', kind: 'staff', name: '陈志远', tier: 5}]},
+    {id: 'zhixingxuezhe', name: '知性学者', fragmentId: 101038, members: [
+      {key: 'limingyuan', kind: 'staff', name: '李明远', tier: 3},
+      {key: 'liuwenbo', kind: 'staff', name: '刘文博', tier: 2},
+      {key: 'liangzhengyan', kind: 'staff', name: '梁正言', tier: 4},
+      {key: 'xuziang', kind: 'staff', name: '徐子昂', tier: 4}]},
+    {id: 'xiuxianjietou', name: '休闲街头', fragmentId: 101039, members: [
+      {key: 'zhangwei', kind: 'staff', name: '张伟', tier: 2},
+      {key: 'zhangyuhang', kind: 'staff', name: '张宇航', tier: 6},
+      {key: 'zhouzihao', kind: 'staff', name: '周子豪', tier: 3},
+      {key: 'luozijie', kind: 'staff', name: '罗子杰', tier: 1}]},
+    {id: 'jiangxinzhiren', name: '匠心职人', fragmentId: 101040, members: [
+      {key: 'gaoyongnian', kind: 'staff', name: '高永年', tier: 7},
+      {key: 'zhangjinsong', kind: 'staff', name: '张劲松', tier: 2},
+      {key: 'cuijianjun', kind: 'staff', name: '崔建军', tier: 3},
+      {key: 'zhaodahai', kind: 'staff', name: '赵大海', tier: 2}]},
+    {id: 'guofeng', name: '国风', fragmentId: 101041, members: [
+      {key: 'houwanqing', kind: 'artist', name: '侯婉清', tier: 3},
+      {key: 'linxiaowan', kind: 'artist', name: '林小婉', tier: 3},
+      {key: 'chensisi', kind: 'artist', name: '陈思思', tier: 4},
+      {key: 'zhouyutong', kind: 'artist', name: '周雨桐', tier: 3}]},
+    {id: 'kusayese', name: '酷飒夜色', fragmentId: 101042, members: [
+      {key: 'luman', kind: 'artist', name: '陆满', tier: 4},
+      {key: 'lexuanxuan', kind: 'artist', name: '乐萱萱', tier: 3},
+      {key: 'suke', kind: 'artist', name: '苏可', tier: 2},
+      {key: 'yaoanran', kind: 'artist', name: '姚安然', tier: 2}]},
+    {id: 'cuicanxingguang', name: '璀璨星光', fragmentId: 101043, members: [
+      {key: 'tianxinyue', kind: 'artist', name: '甜心玥', tier: 5},
+      {key: 'yangli', kind: 'artist', name: '杨丽', tier: 4},
+      {key: 'qinxue', kind: 'artist', name: '秦雪', tier: 2},
+      {key: 'dailuming', kind: 'artist', name: '戴鹿鸣', tier: 1}]},
+    {id: 'shenshilifu', name: '绅士礼服', fragmentId: 101044, members: [
+      {key: 'linyan', kind: 'artist', name: '林炎', tier: 4},
+      {key: 'litianyou', kind: 'artist', name: '李天佑', tier: 4},
+      {key: 'lichengze', kind: 'artist', name: '李承泽', tier: 3},
+      {key: 'luyuan', kind: 'artist', name: '陆远', tier: 3}]},
+    {id: 'kushuaijietou', name: '酷帅街头', fragmentId: 101045, members: [
+      {key: 'chenjunyu', kind: 'artist', name: '陈君玉', tier: 4},
+      {key: 'wujunfeng', kind: 'artist', name: '吴峻峰', tier: 3},
+      {key: 'zhangyida', kind: 'artist', name: '张益达', tier: 2},
+      {key: 'wuhao', kind: 'artist', name: '吴浩', tier: 3}]},
+    {id: 'yangguangxingnan', name: '阳光型男', fragmentId: 101046, members: [
+      {key: 'dapeng', kind: 'artist', name: '大鹏', tier: 1},
+      {key: 'handong', kind: 'artist', name: '韩东', tier: 2},
+      {key: 'zhangyang', kind: 'artist', name: '张杨', tier: 2},
+      {key: 'zhouxingyu', kind: 'artist', name: '周星宇', tier: 5}]},
+  ],
+  // 艺人名册 45 人：24 名系列新艺人（series 有值）+ 21 名现有艺人（series 为 null）。
+  // fixedCard=true 的 4 人在扭蛋人资卡固定人表里（慕星澜/宋清漪/薛宴礼/谢星玥），不走 #31 魅力卡兑换。
+  artistRoster: [
+    {key: 'houwanqing', name: '侯婉清', tier: 3, series: 'guofeng', fixedCard: false},
+    {key: 'linxiaowan', name: '林小婉', tier: 3, series: 'guofeng', fixedCard: false},
+    {key: 'chensisi', name: '陈思思', tier: 4, series: 'guofeng', fixedCard: false},
+    {key: 'zhouyutong', name: '周雨桐', tier: 3, series: 'guofeng', fixedCard: false},
+    {key: 'luman', name: '陆满', tier: 4, series: 'kusayese', fixedCard: false},
+    {key: 'lexuanxuan', name: '乐萱萱', tier: 3, series: 'kusayese', fixedCard: false},
+    {key: 'suke', name: '苏可', tier: 2, series: 'kusayese', fixedCard: false},
+    {key: 'yaoanran', name: '姚安然', tier: 2, series: 'kusayese', fixedCard: false},
+    {key: 'tianxinyue', name: '甜心玥', tier: 5, series: 'cuicanxingguang', fixedCard: false},
+    {key: 'yangli', name: '杨丽', tier: 4, series: 'cuicanxingguang', fixedCard: false},
+    {key: 'qinxue', name: '秦雪', tier: 2, series: 'cuicanxingguang', fixedCard: false},
+    {key: 'dailuming', name: '戴鹿鸣', tier: 1, series: 'cuicanxingguang', fixedCard: false},
+    {key: 'linyan', name: '林炎', tier: 4, series: 'shenshilifu', fixedCard: false},
+    {key: 'litianyou', name: '李天佑', tier: 4, series: 'shenshilifu', fixedCard: false},
+    {key: 'lichengze', name: '李承泽', tier: 3, series: 'shenshilifu', fixedCard: false},
+    {key: 'luyuan', name: '陆远', tier: 3, series: 'shenshilifu', fixedCard: false},
+    {key: 'chenjunyu', name: '陈君玉', tier: 4, series: 'kushuaijietou', fixedCard: false},
+    {key: 'wujunfeng', name: '吴峻峰', tier: 3, series: 'kushuaijietou', fixedCard: false},
+    {key: 'zhangyida', name: '张益达', tier: 2, series: 'kushuaijietou', fixedCard: false},
+    {key: 'wuhao', name: '吴浩', tier: 3, series: 'kushuaijietou', fixedCard: false},
+    {key: 'dapeng', name: '大鹏', tier: 1, series: 'yangguangxingnan', fixedCard: false},
+    {key: 'handong', name: '韩东', tier: 2, series: 'yangguangxingnan', fixedCard: false},
+    {key: 'zhangyang', name: '张杨', tier: 2, series: 'yangguangxingnan', fixedCard: false},
+    {key: 'zhouxingyu', name: '周星宇', tier: 5, series: 'yangguangxingnan', fixedCard: false},
+    {key: 'anqi', name: '安琪', tier: 1, series: null, fixedCard: false},
+    {key: 'luoyufei', name: '洛雨霏', tier: 1, series: null, fixedCard: false},
+    {key: 'yanruoxi', name: '颜若溪', tier: 2, series: null, fixedCard: false},
+    {key: 'wenyanning', name: '温雅宁', tier: 2, series: null, fixedCard: false},
+    {key: 'muxinglan', name: '慕星澜', tier: 3, series: null, fixedCard: true},
+    {key: 'songqingyi', name: '宋清漪', tier: 3, series: null, fixedCard: true},
+    {key: 'huojingshu', name: '霍静姝', tier: 4, series: null, fixedCard: false},
+    {key: 'liuxingyao', name: '柳星遥', tier: 4, series: null, fixedCard: false},
+    {key: 'xiexingyue', name: '谢星玥', tier: 4, series: null, fixedCard: true},
+    {key: 'yuwanzhou', name: '郁晚舟', tier: 5, series: null, fixedCard: false},
+    {key: 'jixuanji', name: '纪璇玑', tier: 5, series: null, fixedCard: false},
+    {key: 'fujingxing', name: '傅景行', tier: 1, series: null, fixedCard: false},
+    {key: 'zhouyushen', name: '周聿深', tier: 2, series: null, fixedCard: false},
+    {key: 'weilinyuan', name: '魏临渊', tier: 3, series: null, fixedCard: false},
+    {key: 'xueyanli', name: '薛宴礼', tier: 4, series: null, fixedCard: true},
+    {key: 'zhongyanbai', name: '钟砚白', tier: 5, series: null, fixedCard: false},
+    {key: 'fengziqi', name: '冯子期', tier: 1, series: null, fixedCard: false},
+    {key: 'jiangyunche', name: '蒋云澈', tier: 2, series: null, fixedCard: false},
+    {key: 'caimingyan', name: '蔡明晏', tier: 3, series: null, fixedCard: false},
+    {key: 'zhengshutong', name: '郑疏桐', tier: 4, series: null, fixedCard: false},
+    {key: 'wangjihan', name: '王霁寒', tier: 5, series: null, fixedCard: false},
   ],
 
   // 三款小游戏：game_key → 店内小游戏；后三家店复用框架（theme 用 shop_key 区分）
@@ -275,8 +447,9 @@ export const GAME_CONFIG = {
   // 总资产口径（策划未定义，后端定）：钞票 + 各店累计升级投入（game_shops.total_upgrade_spent 之和）。
   // 奖励档按 1224 排法共享名次 + 共享奖励；公共榜 100 名外钞票 10,000；好友榜 50 名外无奖励。
   // 商战币材料键 war_coin（新键；背包/前端同步时用同一键）。称号「商场之星」自发奖起 7 天有效（LB-06）。
-  // VB 数额按 VB 统一方案 V3（主聊 2026-12-02 01:48 批）：公共榜 100/60/30/10/2，51–100 名 VB ×1（档位与钻石对齐到 100 名）；
-  // 好友榜同档 100/60/30/10/2，51–100 名 VB ×1（只有 VB，无钻石/券/商战币）。每轮发行量 2,819–3,179 VB（4 榜全开）。
+  // VB 数额按 VB 统一方案 V6（主聊 2026-12-02 02:41 代用户批，用户已放权）：VB 只到 50 名（公共榜/好友榜 100/60/30/10/2）；
+  // 51–1000 名其他奖励：公共榜 51–100 钻石 50+券 1+商战币 50、101–200 钻石 30+券 1+商战币 30、201–500 钻石 20+商战币 20、501–1000 钻石 10+商战币 10、1000 名外钞票 10,000；
+  // 好友榜 51–100 钻石 10、101–1000 钞票 5,000、1000 名外钞票 1,000。每轮发行量 2,619–2,979 VB（4 榜全开）。
   leaderboardBoards: ['mall', 'popularity', 'income', 'friends'],
   leaderboardBoardNames: {mall: '商场榜', popularity: '人气榜', income: '收益榜', friends: '好友榜'},
   leaderboardRoundDays: 4,
@@ -289,7 +462,10 @@ export const GAME_CONFIG = {
       {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30},
       {maxRank: 20, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 10},
       {maxRank: 50, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 2},
-      {maxRank: 100, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 1},
+      {maxRank: 100, diamond: 50, lottery_ticket: 1, war_coin: 50},
+      {maxRank: 200, diamond: 30, lottery_ticket: 1, war_coin: 30},
+      {maxRank: 500, diamond: 20, war_coin: 20},
+      {maxRank: 1000, diamond: 10, war_coin: 10},
     ],
     publicBeyond: {cash: 10000},
     friends: [
@@ -298,8 +474,10 @@ export const GAME_CONFIG = {
       {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30},
       {maxRank: 20, vb: 10},
       {maxRank: 50, vb: 2},
-      {maxRank: 100, vb: 1},
+      {maxRank: 100, diamond: 10},
+      {maxRank: 1000, cash: 5000},
     ],
+    friendsBeyond: {cash: 1000},
   },
   // 盲盒开盒（盲盒设计 files/blindbox-opening-design.md；主聊 2026-12-01 04:00 裁决写进契约 V1.3）：
   // 8 个系列，每系列 3 件奖品（普通 2 件各 45% + 稀有 1 件 8%）+ 神秘 4 件全系列共享（2%，各 0.5%）。
