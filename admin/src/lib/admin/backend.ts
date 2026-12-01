@@ -52,6 +52,10 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminGameGiftCodeDetail: "/api/admin/game/gift-codes/:code",
   /** 时尚都市游戏管理：礼包码作废（契约 #40） */
   adminGameGiftCodeInvalidate: "/api/admin/game/gift-codes/:code/invalidate",
+  /** 时尚都市游戏管理：排行榜奖励档位读（契约 #42，§A17） */
+  adminGameLeaderboardRewardsGet: "/api/admin/game/leaderboard/rewards",
+  /** 时尚都市游戏管理：排行榜奖励档位写（契约 #43，§A17） */
+  adminGameLeaderboardRewardsWrite: "/api/admin/game/leaderboard/rewards",
   adminReports: "/api/admin/reports",
   adminContent: "/api/admin/content",
   adminAudit: "/api/admin/audit",

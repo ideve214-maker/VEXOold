@@ -4,7 +4,7 @@ import { useAdmin } from "@/lib/admin/store";
 import { Card } from "./marketing";
 import { Field, inputClass, PrimaryButton, Screen, Seg } from "./ui";
 
-/** 时尚都市游戏管理：管理页内入口。礼包码 #37–#40 按契约 V1.5 §A15 接；后端未实现前调了会报接口不存在。 */
+/** 时尚都市游戏管理：管理页内入口。礼包码 #37–#40 按契约 V1.5 §A15 接；奖励档位 #42–#43 按 §A17 接；后端未实现前调了会报接口不存在。 */
 
 const GRANT_MAX = 100000;
 const ROUND_DAYS_DEFAULT = 4;
@@ -12,6 +12,33 @@ const SERIES_CAP_DEFAULT = 3;
 const GIFT_DIAMOND_LIMIT = 500;
 const GIFT_VB_LIMIT = 50;
 const GIFT_PAGE_LIMIT = 50;
+/** 奖励档位守门（契约 §A17）：含 VB 的档最大名次 ≤ 50；单档单人 VB ≤ 100，超了二次确认。 */
+const REWARDS_VB_MAX_RANK = 50;
+const REWARDS_TIER_VB_LIMIT = 100;
+
+/** 奖励档位 V6 默认值（契约 §A17，已批；读口未实现时编辑器先按它填）。 */
+const REWARDS_V6_PUBLIC = [
+  { maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, title: "商场之星" },
+  { maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60 },
+  { maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30 },
+  { maxRank: 20, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 10 },
+  { maxRank: 50, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 2 },
+  { maxRank: 100, diamond: 50, lottery_ticket: 1, war_coin: 50 },
+  { maxRank: 200, diamond: 30, lottery_ticket: 1, war_coin: 30 },
+  { maxRank: 500, diamond: 20, war_coin: 20 },
+  { maxRank: 1000, diamond: 10, war_coin: 10 },
+];
+const REWARDS_V6_FRIENDS = [
+  { maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100 },
+  { maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60 },
+  { maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30 },
+  { maxRank: 20, vb: 10 },
+  { maxRank: 50, vb: 2 },
+  { maxRank: 100, diamond: 10 },
+  { maxRank: 1000, cash: 5000 },
+];
+const REWARDS_V6_BEYOND_PUBLIC_CASH = 10000;
+const REWARDS_V6_BEYOND_FRIENDS_CASH = 1000;
 
 const BOARDS = [
   { id: "mall", label: "商场榜" },
@@ -47,7 +74,6 @@ const SERIES_STATUS = [
 const PENDING = [
   "数据看板",
   "数值配置",
-  "排行榜奖励配置",
   "玩家管理",
   "封禁",
   "公告",
@@ -898,6 +924,381 @@ function GiftCodeTab() {
   );
 }
 
+const REWARD_SCOPES: { id: string; label: string }[] = [
+  { id: "all", label: "全部 4 榜" },
+  { id: "mall", label: "商场榜" },
+  { id: "popularity", label: "人气榜" },
+  { id: "income", label: "收益榜" },
+  { id: "friends", label: "好友榜" },
+];
+
+type RewardTierEdit = {
+  maxRank: string;
+  cash: string;
+  diamond: string;
+  lottery_ticket: string;
+  star_shard: string;
+  war_coin: string;
+  vb: string;
+  title: string;
+};
+
+function tierToEdit(t: unknown): RewardTierEdit {
+  const r = rec(t) ?? {};
+  const s = (v: unknown) => {
+    const n = num(v);
+    return n == null ? "" : String(n);
+  };
+  return {
+    maxRank: s(r.maxRank),
+    cash: s(r.cash),
+    diamond: s(r.diamond),
+    lottery_ticket: s(r.lottery_ticket),
+    star_shard: s(r.star_shard),
+    war_coin: s(r.war_coin),
+    vb: s(r.vb),
+    title: str(r.title) ?? "",
+  };
+}
+
+function editToTier(e: RewardTierEdit): Record<string, unknown> {
+  const out: Record<string, unknown> = { maxRank: Number(e.maxRank) };
+  const put = (k: string, v: string) => {
+    const n = Number(v);
+    if (v.trim() !== "" && Number.isInteger(n) && n > 0) out[k] = n;
+  };
+  put("cash", e.cash);
+  put("diamond", e.diamond);
+  put("lottery_ticket", e.lottery_ticket);
+  put("star_shard", e.star_shard);
+  put("war_coin", e.war_coin);
+  put("vb", e.vb);
+  if (e.title.trim() !== "") out.title = e.title.trim();
+  return out;
+}
+
+function tierRange(list: RewardTierEdit[], i: number): string {
+  const prev = i === 0 ? 0 : Number(list[i - 1].maxRank);
+  const to = Number(list[i].maxRank);
+  if (!Number.isInteger(prev) || !Number.isInteger(to) || to <= prev) return "—";
+  return prev + 1 === to ? `第 ${to} 名` : `第 ${prev + 1}–${to} 名`;
+}
+
+function tierVbTotal(list: RewardTierEdit[]): number {
+  let total = 0;
+  for (let i = 0; i < list.length; i++) {
+    const vb = Number(list[i].vb);
+    const to = Number(list[i].maxRank);
+    const from = i === 0 ? 1 : Number(list[i - 1].maxRank) + 1;
+    if (Number.isInteger(vb) && vb > 0 && Number.isInteger(to) && Number.isInteger(from) && to >= from) total += vb * (to - from + 1);
+  }
+  return total;
+}
+
+function validateTiers(list: RewardTierEdit[]): { err: string; overLimit: boolean } {
+  if (list.length === 0) return { err: "档位不能为空", overLimit: false };
+  let overLimit = false;
+  let prev = 0;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!/^\d+$/.test(e.maxRank.trim())) return { err: `第 ${i + 1} 档最大名次须为正整数`, overLimit: false };
+    const m = Number(e.maxRank);
+    if (m <= prev) return { err: "档位最大名次须按名次递增", overLimit: false };
+    const amounts: [string, string][] = [
+      ["钞票", e.cash],
+      ["钻石", e.diamond],
+      ["抽奖券", e.lottery_ticket],
+      ["星光碎片", e.star_shard],
+      ["商战币", e.war_coin],
+      ["VB", e.vb],
+    ];
+    for (const [label, v] of amounts) {
+      if (v.trim() !== "" && !/^\d+$/.test(v.trim())) return { err: `第 ${i + 1} 档${label}须为非负整数`, overLimit: false };
+    }
+    const vb = e.vb.trim() === "" ? 0 : Number(e.vb);
+    if (vb > 0 && m > REWARDS_VB_MAX_RANK) return { err: `含 VB 的档最大名次须 ≤ ${REWARDS_VB_MAX_RANK}`, overLimit: false };
+    if (vb > REWARDS_TIER_VB_LIMIT) overLimit = true;
+    prev = m;
+  }
+  if (Number(list[list.length - 1].maxRank) !== 1000) return { err: "末档最大名次须为 1000", overLimit: false };
+  return { err: "", overLimit };
+}
+
+function fmtUpdated(v: unknown): string {
+  if (v == null) return "未改过";
+  if (typeof v === "number") return fmtTime(v);
+  if (typeof v === "string") {
+    const t = Date.parse(v);
+    return Number.isNaN(t) ? v : fmtTime(t);
+  }
+  return "—";
+}
+
+function TierTable(props: {
+  title: string;
+  list: RewardTierEdit[];
+  onChange: (next: RewardTierEdit[]) => void;
+}) {
+  const { title, list, onChange } = props;
+  const update = (i: number, key: keyof RewardTierEdit, value: string) => {
+    onChange(list.map((t, j) => (j === i ? { ...t, [key]: value } : t)));
+  };
+  const removeTier = (i: number) => {
+    if (list.length <= 1) return;
+    const next = list.filter((_, j) => j !== i);
+    if (i > 0) next[i - 1] = { ...next[i - 1], maxRank: list[i].maxRank };
+    onChange(next);
+  };
+  const addTier = () => {
+    let widest = 0;
+    let widestWidth = 0;
+    for (let i = 0; i < list.length; i++) {
+      const from = i === 0 ? 1 : Number(list[i - 1].maxRank) + 1;
+      const to = Number(list[i].maxRank);
+      if (Number.isInteger(from) && Number.isInteger(to) && to - from + 1 > widestWidth) {
+        widest = i;
+        widestWidth = to - from + 1;
+      }
+    }
+    if (widestWidth < 2) return;
+    const from = widest === 0 ? 1 : Number(list[widest - 1].maxRank) + 1;
+    const mid = from + Math.floor(widestWidth / 2) - 1;
+    const split: RewardTierEdit = { ...list[widest], maxRank: String(mid), title: "" };
+    const next = [...list];
+    next.splice(widest, 0, split);
+    onChange(next);
+  };
+  return (
+    <Card>
+      <p className="text-[15px] font-medium">{title}</p>
+      <p className="mt-1 text-[13px] leading-5 text-muted">每轮 VB 合计：{fmtNum(tierVbTotal(list))}</p>
+      <div className="mt-3 space-y-3">
+        {list.map((t, i) => (
+          <div key={i} className="rounded-xl border border-line p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[15px] font-medium">{tierRange(list, i)}</span>
+              {list.length > 1 && (
+                <button type="button" className="text-[13px] text-muted" onClick={() => removeTier(i)}>删档</button>
+              )}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <Field label="到第几名">
+                <input className={inputClass} inputMode="numeric" value={t.maxRank} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "maxRank", e.target.value)} />
+              </Field>
+              <Field label="称号（可空）">
+                <input className={inputClass} value={t.title} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "title", e.target.value)} />
+              </Field>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <Field label="钞票">
+                <input className={inputClass} inputMode="numeric" value={t.cash} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "cash", e.target.value)} />
+              </Field>
+              <Field label="钻石">
+                <input className={inputClass} inputMode="numeric" value={t.diamond} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "diamond", e.target.value)} />
+              </Field>
+              <Field label="抽奖券">
+                <input className={inputClass} inputMode="numeric" value={t.lottery_ticket} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "lottery_ticket", e.target.value)} />
+              </Field>
+              <Field label="星光碎片">
+                <input className={inputClass} inputMode="numeric" value={t.star_shard} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "star_shard", e.target.value)} />
+              </Field>
+              <Field label="商战币">
+                <input className={inputClass} inputMode="numeric" value={t.war_coin} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "war_coin", e.target.value)} />
+              </Field>
+              <Field label="VB">
+                <input className={inputClass} inputMode="numeric" value={t.vb} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => update(i, "vb", e.target.value)} />
+              </Field>
+            </div>
+          </div>
+        ))}
+      </div>
+      <button type="button" className="mt-3 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" onClick={addTier}>加一档（拆分最宽的一档）</button>
+    </Card>
+  );
+}
+
+function RewardsTab() {
+  const flash = useAdmin((s) => s.flash);
+  const [scope, setScope] = useState("all");
+  const [pub, setPub] = useState<RewardTierEdit[]>(() => REWARDS_V6_PUBLIC.map(tierToEdit));
+  const [fri, setFri] = useState<RewardTierEdit[]>(() => REWARDS_V6_FRIENDS.map(tierToEdit));
+  const [beyondPub, setBeyondPub] = useState(String(REWARDS_V6_BEYOND_PUBLIC_CASH));
+  const [beyondFri, setBeyondFri] = useState(String(REWARDS_V6_BEYOND_FRIENDS_CASH));
+  const [defaults, setDefaults] = useState<{ pub: RewardTierEdit[]; fri: RewardTierEdit[]; beyondPub: string; beyondFri: string }>({
+    pub: REWARDS_V6_PUBLIC.map(tierToEdit),
+    fri: REWARDS_V6_FRIENDS.map(tierToEdit),
+    beyondPub: String(REWARDS_V6_BEYOND_PUBLIC_CASH),
+    beyondFri: String(REWARDS_V6_BEYOND_FRIENDS_CASH),
+  });
+  const [updatedAt, setUpdatedAt] = useState<unknown>(null);
+  const [updatedBy, setUpdatedBy] = useState<string | null>(null);
+  const [loadedFrom, setLoadedFrom] = useState<"server" | "contract" | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<{ overLimit: boolean } | null>(null);
+  const [result, setResult] = useState<{ updatedAt: unknown; updatedBy: string | null } | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const r = await apiRequest("adminGameLeaderboardRewardsGet", { timeoutMs: 15000 });
+      if (!r.ok) {
+        setErr(readErrorMessage(r.json, r.error || "读取奖励档位失败"));
+        setLoadedFrom("contract");
+        return;
+      }
+      const body = rec(r.json);
+      const rewards = body ? rec(body.rewards) : null;
+      const d = body ? rec(body.defaults) : null;
+      const parseList = (v: unknown, fallback: unknown[]): RewardTierEdit[] =>
+        Array.isArray(v) && v.length > 0 ? v.map(tierToEdit) : fallback.map(tierToEdit);
+      const parseBeyond = (v: unknown, fallback: number): string => {
+        const b = rec(v);
+        const n = b ? num(b.cash) : null;
+        return n == null ? String(fallback) : String(n);
+      };
+      const defPub = parseList(d?.public, REWARDS_V6_PUBLIC);
+      const defFri = parseList(d?.friends, REWARDS_V6_FRIENDS);
+      const defBeyond = rec(d?.beyond);
+      setDefaults({
+        pub: defPub,
+        fri: defFri,
+        beyondPub: parseBeyond(defBeyond?.public, REWARDS_V6_BEYOND_PUBLIC_CASH),
+        beyondFri: parseBeyond(defBeyond?.friends, REWARDS_V6_BEYOND_FRIENDS_CASH),
+      });
+      setPub(parseList(rewards?.public, REWARDS_V6_PUBLIC));
+      setFri(parseList(rewards?.friends, REWARDS_V6_FRIENDS));
+      const b = rec(rewards?.beyond);
+      setBeyondPub(parseBeyond(b?.public, REWARDS_V6_BEYOND_PUBLIC_CASH));
+      setBeyondFri(parseBeyond(b?.friends, REWARDS_V6_BEYOND_FRIENDS_CASH));
+      setUpdatedAt(body?.updated_at ?? null);
+      setUpdatedBy(str(body?.updated_by));
+      setLoadedFrom("server");
+    })();
+  }, []);
+
+  const needPub = scope !== "friends";
+  const needFri = scope !== "mall" && scope !== "popularity" && scope !== "income";
+  const pubTotal = tierVbTotal(pub);
+  const friTotal = tierVbTotal(fri);
+
+  const submit = () => {
+    const pubV = validateTiers(pub);
+    const friV = validateTiers(fri);
+    if (needPub && pubV.err) { setErr(pubV.err); return; }
+    if (needFri && friV.err) { setErr(friV.err); return; }
+    if (scope === "all" && (!/^\d*$/.test(beyondPub.trim()) || !/^\d*$/.test(beyondFri.trim()))) { setErr("1000 名外钞票须为非负整数"); return; }
+    setErr("");
+    setConfirm({ overLimit: (needPub && pubV.overLimit) || (needFri && friV.overLimit) });
+  };
+
+  const doSave = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    const body: Record<string, unknown> = { board: scope, idem_key: newIdemKey() };
+    if (confirm.overLimit) body.confirm_over_limit = true;
+    if (needPub) body.public = pub.map(editToTier);
+    if (needFri) body.friends = fri.map(editToTier);
+    if (scope === "all") {
+      body.beyond = {
+        public: { cash: Number(beyondPub) || 0 },
+        friends: { cash: Number(beyondFri) || 0 },
+      };
+    }
+    const r = await apiRequest("adminGameLeaderboardRewardsWrite", { method: "POST", body, timeoutMs: 15000 });
+    setBusy(false);
+    setConfirm(null);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "保存奖励档位失败")); return; }
+    const b = rec(r.json);
+    setResult({ updatedAt: b?.updated_at ?? null, updatedBy: b ? str(b.updated_by) : null });
+    setUpdatedAt(b?.updated_at ?? null);
+    setUpdatedBy(b ? str(b.updated_by) : null);
+    flash("奖励档位已保存，下一轮生效");
+  };
+
+  const restoreDefaults = () => {
+    setPub(defaults.pub.map((t) => ({ ...t })));
+    setFri(defaults.fri.map((t) => ({ ...t })));
+    setBeyondPub(defaults.beyondPub);
+    setBeyondFri(defaults.beyondFri);
+    setScope("all");
+    setErr("");
+    setResult(null);
+    flash("已填入默认值，点保存后生效");
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Card>
+        <p className="text-[15px] font-medium">排行榜奖励档位（#42 读、#43 写）</p>
+        <p className="mt-1 text-[13px] leading-5 text-muted">改后下一轮生效；进行中的轮次按开轮时的快照结算。VB 只到 50 名；单档单人 VB ≤ 100，超了要二次确认。</p>
+        {loadedFrom === "contract" && (
+          <p className="mt-1 text-[13px] leading-5 text-muted">读口未通，当前显示契约 §A17 默认值（V6）；保存会报接口不存在，等后端落地自动能用。</p>
+        )}
+        <p className="mt-1 text-[13px] leading-5 text-muted">
+          上次修改：{fmtUpdated(updatedAt)}{updatedBy ? `（${updatedBy}）` : ""}
+        </p>
+      </Card>
+      <Card>
+        <Seg value={scope} options={REWARD_SCOPES} onChange={(id) => { setScope(id); setConfirm(null); setResult(null); }} />
+        {scope !== "all" && scope !== "friends" && (
+          <p className="mt-2 text-[13px] leading-5 text-muted">商场/人气/收益三榜共用公共榜档位表，改一个 = 三榜同步改；单榜不改 1000 名外奖励。</p>
+        )}
+      </Card>
+      {needPub && <TierTable title="公共榜（商场/人气/收益榜）" list={pub} onChange={setPub} />}
+      {needFri && <TierTable title="好友榜" list={fri} onChange={setFri} />}
+      {scope === "all" && (
+        <Card>
+          <p className="text-[15px] font-medium">1000 名外奖励（只含钞票）</p>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <Field label="公共榜钞票">
+              <input className={inputClass} inputMode="numeric" value={beyondPub} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                onChange={(e) => setBeyondPub(e.target.value)} />
+            </Field>
+            <Field label="好友榜钞票">
+              <input className={inputClass} inputMode="numeric" value={beyondFri} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                onChange={(e) => setBeyondFri(e.target.value)} />
+            </Field>
+          </div>
+        </Card>
+      )}
+      {err && <p role="alert" className="text-[13px] leading-5 text-danger">{err}</p>}
+      {confirm && (
+        <Card>
+          <p className="mb-2 text-[15px] font-medium">核对奖励档位</p>
+          <p className="text-[13px] leading-5 text-muted">范围：{REWARD_SCOPES.find((s) => s.id === scope)?.label ?? scope}</p>
+          {needPub && <p className="text-[13px] leading-5 text-muted">公共榜 {pub.length} 档，每轮 VB 合计 {fmtNum(pubTotal)}</p>}
+          {needFri && <p className="text-[13px] leading-5 text-muted">好友榜 {fri.length} 档，每轮 VB 合计 {fmtNum(friTotal)}</p>}
+          {scope === "all" && <p className="text-[13px] leading-5 text-muted">1000 名外：公共榜钞票 {fmtNum(Number(beyondPub) || 0)}、好友榜钞票 {fmtNum(Number(beyondFri) || 0)}</p>}
+          {confirm.overLimit && <p className="mt-1 text-[13px] leading-5 text-danger">有档位单人 VB 超过 100，确认后将传 confirm_over_limit。</p>}
+          <p className="mt-1 text-[13px] leading-5 text-muted">保存后下一轮生效，进行中的轮次不受影响。</p>
+          <div className="mt-3 flex gap-2">
+            <PrimaryButton type="button" disabled={busy} onClick={() => void doSave()}>{busy ? "保存中…" : "确认保存"}</PrimaryButton>
+            <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setConfirm(null)}>返回修改</button>
+          </div>
+        </Card>
+      )}
+      <div className="flex gap-2">
+        <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" onClick={restoreDefaults}>恢复默认</button>
+        <PrimaryButton type="button" disabled={busy} onClick={submit}>保存</PrimaryButton>
+      </div>
+      {result && (
+        <Card>
+          <p className="text-[15px] font-medium">奖励档位已保存</p>
+          <p className="mt-1 text-[13px] leading-5 text-muted">下一轮生效；上次修改：{fmtUpdated(result.updatedAt)}{result.updatedBy ? `（${result.updatedBy}）` : ""}</p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 function PendingList() {
   return (
     <div className="space-y-3 px-4 pb-3 pt-3">
@@ -916,7 +1317,7 @@ function PendingList() {
   );
 }
 
-type GameTab = "grant" | "round" | "series" | "gift" | "other";
+type GameTab = "grant" | "round" | "rewards" | "series" | "gift" | "other";
 
 export function GameScreen() {
   const back = useAdmin((s) => s.back);
@@ -928,6 +1329,7 @@ export function GameScreen() {
         options={[
           { id: "grant", label: "发放" },
           { id: "round", label: "排行榜轮次" },
+          { id: "rewards", label: "奖励档位" },
           { id: "series", label: "系列活动" },
           { id: "gift", label: "礼包码" },
           { id: "other", label: "其他" },
@@ -936,6 +1338,7 @@ export function GameScreen() {
       />
       {tab === "grant" && <GrantForm />}
       {tab === "round" && <RoundForm />}
+      {tab === "rewards" && <RewardsTab />}
       {tab === "series" && <SeriesForm />}
       {tab === "gift" && <GiftCodeTab />}
       {tab === "other" && <PendingList />}
