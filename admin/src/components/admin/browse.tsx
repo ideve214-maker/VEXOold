@@ -6,6 +6,7 @@ import {
   CreditCard,
   Crown,
   Flag,
+  Globe,
   Hash,
   KeyRound,
   LockKeyhole,
@@ -483,6 +484,8 @@ const themeOptions: { id: ThemeMode; label: string }[] = [
   { id: "light", label: "浅色" },
 ];
 
+const OFFICIAL_WEBSITE_URL = "https://47.239.0.90/website/";
+
 export function MeScreen() {
   const go = useAdmin((s) => s.go);
   const logout = useAdmin((s) => s.logout);
@@ -518,6 +521,7 @@ export function MeScreen() {
         <RowLink icon={<LockKeyhole className="size-4" />} title="修改密码" desc="修改当前管理员的登录密码" onClick={() => go("password")} extra={<ChevronRight className="size-4 text-muted" />} />
         <RowLink icon={<KeyRound className="size-4" />} title="安全设置" desc="登录保护说明" onClick={() => go("security")} extra={<ChevronRight className="size-4 text-muted" />} />
         <RowLink icon={<ScrollText className="size-4" />} title="审计日志" onClick={() => go("audit")} extra={<ChevronRight className="size-4 text-muted" />} />
+        <RowLink icon={<Globe className="size-4" />} title="官方网站" onClick={() => { window.open(OFFICIAL_WEBSITE_URL, "_system"); }} extra={<ChevronRight className="size-4 text-muted" />} />
       </div>
       <div className="mx-5 mt-3 overflow-hidden rounded-card bg-surface px-3.5 py-3 shadow-card">
         <div className="text-[15px] font-medium">外观</div>
