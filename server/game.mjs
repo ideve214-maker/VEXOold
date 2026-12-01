@@ -1,5 +1,5 @@
 // 时尚都市 · 后端接口组（策划书 V1.3 §9.2，最终契约 V1.3；V1.4 续接 #18–#21）
-// 玩家端 21 个接口（#1–#18 + #20 排行榜 + #20b 轮次状态 + #21 邮件读/领奖）+ 管理端 2 个（vb-grant、排行榜开轮）。
+// 玩家端 25 个接口（#1–#18 + #20 排行榜 + #20b 轮次状态 + #21 邮件读/领奖 + #28–#31 系列）+ 管理端 3 个（vb-grant、排行榜开轮、系列活动管理）。
 // 零依赖，只用 node:sqlite + node:crypto。
 // 约定：钞票金额为数值（REAL 列，阶段 1 仍为整数值）；VB/钻石为整数；时间一律服务器毫秒时间戳；货币增减只在服务端事务里完成并写 game_ledger；
 // 玩家端任何路径不得使 vb / diamond 增加（服务端断言，见 applyDelta）；写接口全带 idem_key 幂等。
@@ -117,8 +117,22 @@ export function createGame(db, {now, audit}) {
     nicknameAll: db.prepare("SELECT u.id AS user_id, COALESCE(NULLIF(p.display_name, ''), u.username) AS nickname FROM users u LEFT JOIN profiles p ON p.user_id=u.id"),
     friendIds: db.prepare("SELECT CASE WHEN user_lo=? THEN user_hi ELSE user_lo END AS fid FROM friendships WHERE status='accepted' AND (user_lo=? OR user_hi=?)"),
     blockIds: db.prepare('SELECT CASE WHEN blocker_id=? THEN blocked_id ELSE blocker_id END AS bid FROM blocks WHERE blocker_id=? OR blocked_id=?'),
-    boardMallAll: db.prepare('SELECT p.user_id, COALESCE(m.mall_level,1) AS mall_level, COALESCE(m.popularity,0) AS popularity, p.cash + COALESCE(s.spent,0) AS assets FROM game_profiles p LEFT JOIN game_mall m ON m.user_id=p.user_id LEFT JOIN (SELECT user_id, COALESCE(SUM(total_upgrade_spent),0) AS spent FROM game_shops GROUP BY user_id) s ON s.user_id=p.user_id'),
+    // TEST-005：人气不再读 game_mall.popularity——该列插入写 0 后无任何路径更新，榜上恒 0。
+    // 人气实时算，口径 = 商场等级提案 §二：Σ店等级×2000 + 人才数×5000 + 艺人总魅力。
+    boardMallAll: db.prepare('SELECT p.user_id, COALESCE(m.mall_level,1) AS mall_level, (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=p.user_id) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=p.user_id) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=p.user_id) AS popularity, p.cash + COALESCE(s.spent,0) AS assets FROM game_profiles p LEFT JOIN game_mall m ON m.user_id=p.user_id LEFT JOIN (SELECT user_id, COALESCE(SUM(total_upgrade_spent),0) AS spent FROM game_shops GROUP BY user_id) s ON s.user_id=p.user_id'),
     profileIds: db.prepare('SELECT user_id FROM game_profiles'),
+    // 系列系统 V1.5（#28–#31）：碎片数以 game_materials 为准，game_series 只记卡/集齐/加成旗标
+    seriesOne: db.prepare('SELECT * FROM game_series WHERE user_id=? AND series_id=?'),
+    seriesCompleted: db.prepare('SELECT series_id FROM game_series WHERE user_id=? AND completed=1'),
+    markSeriesComplete: db.prepare('INSERT INTO game_series(user_id,series_id,fragments,card_obtained,completed,bonus_active,updated_at) VALUES(?,?,0,0,1,1,?) ON CONFLICT(user_id,series_id) DO UPDATE SET completed=1, bonus_active=1, updated_at=excluded.updated_at'),
+    markSeriesCard: db.prepare('INSERT INTO game_series(user_id,series_id,fragments,card_obtained,completed,bonus_active,updated_at) VALUES(?,?,0,1,1,1,?) ON CONFLICT(user_id,series_id) DO UPDATE SET card_obtained=1, completed=1, bonus_active=1, updated_at=excluded.updated_at'),
+    eventOne: db.prepare('SELECT * FROM game_series_events WHERE series_id=?'),
+    eventUpsert: db.prepare('INSERT INTO game_series_events(series_id,status,starts_at,ends_at,daily_cap,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET status=excluded.status, starts_at=excluded.starts_at, ends_at=excluded.ends_at, daily_cap=excluded.daily_cap, updated_at=excluded.updated_at'),
+    artistOne: db.prepare('SELECT * FROM game_artists WHERE user_id=? AND artist_key=?'),
+    artistsAll: db.prepare('SELECT * FROM game_artists WHERE user_id=? ORDER BY obtained_at'),
+    insArtist: db.prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
+    claimUpsert: db.prepare('INSERT INTO game_series_event_claims(user_id,series_id,day_key,task_key,claims) VALUES(?,?,?,?,1) ON CONFLICT(user_id,series_id,day_key,task_key) DO UPDATE SET claims=claims+1'),
+    claimsToday: db.prepare('SELECT COALESCE(SUM(claims),0) AS n FROM game_series_event_claims WHERE user_id=? AND series_id=? AND day_key=?'),
   };
 
   let txDepth = 0;
@@ -519,7 +533,7 @@ export function createGame(db, {now, audit}) {
   // 设备加成（每级 +20%/3）+ 派工加成（资质 × 星级 × 0.02%，对口全额/不对口一半；休假伙伴不加成）。
   // 每日收益加成上限（资质 × 星级 × 店等级 × 1,000 钞票/天）按费率折算进 eps：上限 ÷ 86400 秒，卖满 24 小时恰好触顶。
   // 年卡离线 +20% 与收益 ×2 都不进这个池：离线结算时单独乘系数，见 settleOffline；进货成本按本函数的基础收益算（OQ-16）。
-  function epsOf(shopRow, itemsByShop, staffByShop) {
+  function epsOf(shopRow, itemsByShop, staffByShop, completedSeries) {
     const cfg = CFG.shops[shopRow.shop_key];
     const base = cfg.baseCashPerMin * growthMultiplier(shopRow.level) / 60;
     const itemLv = (itemsByShop[shopRow.shop_key] || []).reduce((s, r) => s + r.level, 0);
@@ -533,7 +547,9 @@ export function createGame(db, {now, audit}) {
       const match = def.shop === shopRow.shop_key;
       const frac = t.aptitude * s.star * (match ? CFG.staffBonusRate : CFG.staffBonusMismatchRate);
       const capRate = (t.aptitude * s.star * shopRow.level * 1000) / 86400;
-      bonus += Math.min(frac, capRate / base);
+      // 系列集齐加成（系列 V1.2 §五）：该系集齐后，该系每人专精加成 ×(1+seriesBonusRate)，进 +300% 池
+      const seriesMult = def.series && completedSeries && completedSeries.has(def.series) ? 1 + CFG.seriesBonusRate : 1;
+      bonus += Math.min(frac, capRate / base) * seriesMult;
     }
     bonus = Math.min(bonus, CFG.bonusCap);
     return base * (1 + bonus);
@@ -546,7 +562,8 @@ export function createGame(db, {now, audit}) {
     for (const r of q.staff.all(userId)) {
       if (r.assigned_shop_key) (staffByShop[r.assigned_shop_key] = staffByShop[r.assigned_shop_key] || []).push(r);
     }
-    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop)}));
+    const completedSeries = new Set(q.seriesCompleted.all(userId).map(r => r.series_id));
+    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, completedSeries)}));
     return {shops, epsByShop, epsTotal: epsByShop.reduce((a, b) => a + b.eps, 0)};
   }
   // 卡特权读取：双卡并行，各取生效卡里最大的（离线上限 / 双倍次数 / 气泡上限均取两卡中高的）。
@@ -721,30 +738,46 @@ export function createGame(db, {now, audit}) {
     for (const r of rows) if (r >= level) return {level: r, text: CFG.identityThresholds.unlocks[r]};
     return null;
   }
+  // 赚速门（表②，用户 2026-12-02 认，100% 口径）：升到 L 级的门槛 = (10/60) × 1.1^(L−2) × shops(L−1)。
+  // shops(L) = 身份 L 级时已解锁店数（identityShopUnlockLevels 梯子）。门按公式精确值算；
+  // income_threshold_next 给前端的是 2 位小数显示值（与表②全表一致，测试逐行核对过）。
+  function shopsAtLevel(level) {
+    let n = 0;
+    for (const u of CFG.identityShopUnlockLevels) if (u <= level) n++;
+    return n;
+  }
+  function rateThreshold(level) {
+    if (level < 2 || level > CFG.maxLevel) return null;
+    return (10 / 60) * Math.pow(1.1, level - 2) * shopsAtLevel(level - 1);
+  }
   function identityInfo(p) {
     const level = p.level, earned = p.total_earned || 0;
+    const eps = loadEconomy(p.user_id).epsTotal; // 当前全店合计每秒收入（含加成后的实际值）
+    const eps4 = Math.round(eps * 10000) / 10000;
     if (level >= CFG.maxLevel) {
       return {level, exp: p.exp, total_earned: earned, next_level: null,
-        exp_threshold_next: null, exp_gap: 0, income_threshold_next: null, income_gap: 0,
+        exp_threshold_next: null, exp_gap: 0, income_threshold_next: null, income_gap: 0, income_per_sec: eps4,
         next_unlock: null, unlock_at_level: CFG.identityThresholds.unlocks[level] || null};
     }
     // exp_threshold_next = 下一级的单级费用（扣费制：当前阅历池够费用就升，余数留到下一级）。
-    // 收入门是赚速门（用户定），赚速表策划未出——本轮 income_threshold_next 为 null、income_gap 为 0，表到了再填。
-    const nl = level + 1, cost = levelCost(nl);
+    // 双达标：阅历够费用且赚速够门槛才能升；income_gap 是还差的赚速（4 位小数），income_per_sec 是当前赚速。
+    const nl = level + 1, cost = levelCost(nl), rate = rateThreshold(nl);
     return {level, exp: p.exp, total_earned: earned, next_level: nl,
       exp_threshold_next: cost, exp_gap: Math.max(0, cost - p.exp),
-      income_threshold_next: null, income_gap: 0,
+      income_threshold_next: Math.round(rate * 100) / 100, income_gap: Math.round(Math.max(0, rate - eps) * 10000) / 10000, income_per_sec: eps4,
       next_unlock: nextUnlock(nl), unlock_at_level: CFG.identityThresholds.unlocks[level] || null};
   }
-  // 升级扣费（用户 2026-12-01 23:24 定）：阅历够下一级费用就升，扣掉该级费用，多余留到下一级；一次可连升多级。
-  // 收入门是赚速门（用户同日定），赚速表未出——本轮先不设收入门；total_earned 只记数、不参与升级。
+  // 升级双达标（用户 2026-12-01 23:24 定 + 表①② 2026-12-02 认）：阅历够下一级费用且赚速够下一级门槛才能升，
+  // 扣掉该级费用，多余留到下一级；一次可连升多级。只满足一项时停在当前级，阅历不扣（等赚速上来再升）。
   // 等级只升不降（直接写库的高等级不受影响）。跨过的等级逐个发解锁奖励：
   // 称号（30 级「百货传奇」/ 100 级「百货传奇·满级」，走 title: 材料）与换装（30 级第 6 套，记 outfit:6 材料）。
   function computeLevelUp(userId, currentLevel, exp) {
     let level = currentLevel, remaining = exp;
+    const eps = loadEconomy(userId).epsTotal; // 升级期间赚速不变，一次算好
     while (level < CFG.maxLevel) {
       const cost = levelCost(level + 1);
       if (remaining < cost) break;
+      if (eps + 1e-9 < rateThreshold(level + 1)) break; // 赚速不够：停住，阅历不扣
       remaining -= cost;
       level++;
       const title = CFG.identityThresholds.titles[level];
@@ -765,7 +798,7 @@ export function createGame(db, {now, audit}) {
     return p;
   }
   // 累计收入（只记数：收钱 + 离线 + 小游戏 + 事件 + 任务的正向钞票；卖店/结算不计）。
-  // 收入门已改成赚速门（用户 2026-12-01 23:24 定），赚速表未出——入账不再触发升级，只累计 total_earned。
+  // 收入门是赚速门（用户 2026-12-01 23:24 定；表② 2026-12-02 落地，见 computeLevelUp）——入账不触发升级，只累计 total_earned。
   function addEarned(userId, amount) {
     if (!amount || amount <= 0) return;
     q.addEarned.run(amount, userId);
@@ -1079,7 +1112,7 @@ export function createGame(db, {now, audit}) {
       const tickets = q.material.get(user.id, 'lottery_ticket');
       if (!tickets || tickets.count < count) fail(400, 'INSUFFICIENT_TICKET', '抽奖券不足');
       addMaterial(user.id, 'lottery_ticket', -count);
-      const pool = CFG.staff;
+      const pool = CFG.staff.filter(s => !s.series); // #8 只抽原 20 人（OQ-06 总权重 88）；系列成员不进抽奖池
       const totalW = pool.reduce((a, s) => a + tierDef(s.tier).drawWeight, 0);
       const t = now();
       const results = [];
@@ -1314,12 +1347,12 @@ export function createGame(db, {now, audit}) {
         grantMaterials(user.id, card.perks.instantReward.materials);
       }
       if (card.perks.title) grantTitle(user.id, card.perks.title);
-      // 年卡开卡赠：每次购买年卡赠随机未拥有伙伴 ×1（20 名全 roster 里抽；已全拥有则转星光碎片 ×30，卡方案 V1.1 §4）
+      // 年卡开卡赠：每次购买年卡赠随机未拥有伙伴 ×1（20 名原 roster 里抽，系列成员不进赠礼池；已全拥有则转星光碎片 ×30，卡方案 V1.1 §4）
       let giftStaff = null;
       let giftStarShards = 0;
       if (type === 'yearly') {
         const owned = new Set(q.staff.all(user.id).map(s => s.staff_key));
-        const unowned = CFG.staff.filter(s => !owned.has(s.key));
+        const unowned = CFG.staff.filter(s => !s.series && !owned.has(s.key));
         if (unowned.length) {
           const picked = unowned[randomInt(unowned.length)];
           giftStaff = {staff_key: picked.key, name: picked.name, tier: picked.tier, tier_name: tierDef(picked.tier).name};
@@ -1602,7 +1635,7 @@ export function createGame(db, {now, audit}) {
       }
     }
     if (!isFriends) return {...CFG.leaderboardRewards.publicBeyond};
-    return null;
+    return {...CFG.leaderboardRewards.friendsBeyond};
   }
   const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币'};
   function rewardText(reward) {
@@ -1769,6 +1802,179 @@ export function createGame(db, {now, audit}) {
     });
   }
 
+  // ---- 系列系统 V1.5（#28–#31，系列 V1.2 + 契约 V1.5 §A10–§A13）----
+  // 材料键：星光碎片 starlight_fragment、魅力碎片 charm_fragment、
+  // 系列碎片 series_fragment:<series_id>（ID 101033–101046 见 seriesConfig.fragmentId）、系列卡 series_card:<series_id>。
+  // 碎片数以 game_materials 为准（背包同一份数据）；game_series 只记卡/集齐/加成旗标。
+  const seriesFragKey = s => `series_fragment:${s}`;
+  const seriesCardKey = s => `series_card:${s}`;
+  const seriesDef = id => CFG.seriesConfig.find(s => s.id === id);
+  const artistDef = key => CFG.artistRoster.find(a => a.key === key);
+  const matCount = (userId, key) => { const r = q.material.get(userId, key); return r ? r.count : 0; };
+
+  // 集齐刷新：某系 4 人全拥有 → completed=1、bonus_active=1（集齐与卡无关，卡是另收的收藏品）。
+  // 人才集齐加成当场进 eps（见 epsOf）；艺人集齐加成是魅力 ×1.1，艺人系统读数时算（本批无艺人读口）。
+  function refreshSeriesCompletion(userId) {
+    const t = now();
+    for (const s of CFG.seriesConfig) {
+      const owned = s.members.every(m => m.kind === 'staff' ? q.staffOne.get(userId, m.key) : q.artistOne.get(userId, m.key));
+      if (owned) q.markSeriesComplete.run(userId, s.id, t);
+    }
+  }
+
+  // #28 系列一览 + 进度（纯读，不建档）。exchange 块是附加字段：#31 可换目录（价格 + 是否已拥有），前端渲染兑换列表用。
+  function seriesList(user) {
+    const series = CFG.seriesConfig.map(s => {
+      const members = s.members.map(m => {
+        const owned = m.kind === 'staff' ? !!q.staffOne.get(user.id, m.key) : !!q.artistOne.get(user.id, m.key);
+        return m.kind === 'staff'
+          ? {staff_key: m.key, name: m.name, tier: m.tier, obtained: owned}
+          : {artist_key: m.key, name: m.name, tier: m.tier, obtained: owned};
+      });
+      const completed = members.every(m => m.obtained);
+      // 集齐加成读口（契约 §A10）：人才系 ability（能力 ×1.1，已生效）、艺人系 charm（魅力 ×1.1，未生效 effective: false，等艺人系统落地）。
+      const bonusKind = s.members[0].kind === 'staff' ? 'ability' : 'charm';
+      return {series_id: s.id, name: s.name, fragment_id: s.fragmentId, members,
+        fragments: matCount(user.id, seriesFragKey(s.id)), fragments_needed: CFG.seriesFragmentsPerCard,
+        completed, bonus_active: completed,
+        bonus: {type: bonusKind, multiplier: 1.1, active: completed, effective: bonusKind === 'ability' ? completed : false}};
+    });
+    const starlight = CFG.staff.map(d => ({target_key: d.key, kind: 'staff', name: d.name, tier: d.tier,
+      price: CFG.cardExchange.starlight[d.tier], owned: !!q.staffOne.get(user.id, d.key)}));
+    const charm = CFG.artistRoster.filter(a => !a.fixedCard).map(a => ({target_key: a.key, kind: 'artist', name: a.name, tier: a.tier,
+      price: CFG.cardExchange.charm[a.tier], owned: !!q.artistOne.get(user.id, a.key)}));
+    return {series, exchange: {starlight, charm}};
+  }
+
+  // #29 系列卡兑换：20 张本系碎片 → 1 张系列卡 + 该系 4 人（已有的人按扭蛋 V3 §八等价补偿：人才→星光碎片按档价、艺人→魅力碎片按档价）。
+  // 每系终身 1 张：重复换（不同 idem_key）返回首次结果 + idempotent: true，不扣碎片、不重复发人。
+  function seriesExchange(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const seriesId = reqStr(b, 'series_id');
+    const def = seriesDef(seriesId);
+    if (!def) fail(400, 'BAD_SERIES', '未知系列');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const row = q.seriesOne.get(user.id, seriesId);
+      if (row && row.card_obtained) {
+        return {series_id: seriesId, card_obtained: true, members_obtained: def.members.map(m => m.key),
+          fragments_left: matCount(user.id, seriesFragKey(seriesId)), bonus_active: true, idempotent: true};
+      }
+      if (matCount(user.id, seriesFragKey(seriesId)) < CFG.seriesFragmentsPerCard) fail(400, 'SERIES_FRAGMENTS_SHORT', '本系碎片不足 20 张');
+      addMaterial(user.id, seriesFragKey(seriesId), -CFG.seriesFragmentsPerCard);
+      const t = now();
+      const membersNew = [];
+      let compStar = 0, compCharm = 0;
+      for (const m of def.members) {
+        if (m.kind === 'staff') {
+          if (q.staffOne.get(user.id, m.key)) compStar += CFG.cardExchange.starlight[m.tier];
+          else { q.insStaff.run(user.id, m.key, 1, null, t, 'series'); membersNew.push(m.key); }
+        } else {
+          if (q.artistOne.get(user.id, m.key)) compCharm += CFG.cardExchange.charm[m.tier];
+          else { q.insArtist.run(user.id, m.key, m.tier, CFG.artistCharmAtTier[m.tier], 'series', t); membersNew.push(m.key); }
+        }
+      }
+      if (compStar) addMaterial(user.id, 'starlight_fragment', compStar);
+      if (compCharm) addMaterial(user.id, 'charm_fragment', compCharm);
+      addMaterial(user.id, seriesCardKey(seriesId), 1);
+      q.markSeriesCard.run(user.id, seriesId, t);
+      recordLedger(user.id, 'series_exchange', seriesId, idemKey);
+      const compensation = {};
+      if (compStar) compensation.starlight_fragment = compStar;
+      if (compCharm) compensation.charm_fragment = compCharm;
+      return {series_id: seriesId, card_obtained: true, members_obtained: def.members.map(m => m.key),
+        members_new: membersNew, compensation, fragments_left: matCount(user.id, seriesFragKey(seriesId)), bonus_active: true};
+    }, () => {
+      const row = q.seriesOne.get(user.id, seriesId);
+      return {series_id: seriesId, card_obtained: !!(row && row.card_obtained), members_obtained: def.members.map(m => m.key),
+        fragments_left: matCount(user.id, seriesFragKey(seriesId)), bonus_active: !!(row && row.bonus_active)};
+    });
+  }
+
+  // #30 系列专属活动领奖：活动须在开（game_series_events，管理端开），每次领 1 张本系碎片，每天上限 daily_cap（默认 3 张）。
+  // 任务目录未定（活动提案出）：task_key 有就记下来（按天按任务计数），无就按当日领取记；当前每次领奖 = 完成 1 次当日任务。
+  function seriesEventClaim(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const seriesId = reqStr(b, 'series_id');
+    const taskKey = b.task_key == null ? '' : String(b.task_key);
+    const def = seriesDef(seriesId);
+    if (!def) fail(400, 'BAD_SERIES', '未知系列');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const ev = q.eventOne.get(seriesId);
+      const t = now();
+      const open = ev && ev.status === 'active' && (ev.starts_at == null || t >= ev.starts_at) && (ev.ends_at == null || t <= ev.ends_at);
+      if (!open) fail(400, 'SERIES_EVENT_CLOSED', '该系列活动未开启');
+      const cap = ev.daily_cap || CFG.seriesEventDefaultDailyCap;
+      const today = dayKey(t);
+      const used = q.claimsToday.get(user.id, seriesId, today).n;
+      if (used >= cap) fail(400, 'SERIES_EVENT_DAILY_CAP', '今日该系列碎片已领满');
+      q.claimUpsert.run(user.id, seriesId, today, taskKey);
+      addMaterial(user.id, seriesFragKey(seriesId), 1);
+      recordLedger(user.id, 'series_event_claim', `${seriesId}:${taskKey || 'daily'}`, idemKey);
+      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true};
+    }, () => {
+      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, idempotent: true};
+    });
+  }
+
+  // #31 星光卡/魅力卡个人兑换：碎片 → 1 名人才/艺人（每人限换 1 次）。
+  // 覆盖：56 新角色 + 补充渠道（Q6 已确认）：全部 52 名人才（20 现有 + 32 新）走星光卡；
+  // 艺人走魅力卡，但人资卡固定人表 4 人（慕星澜/宋清漪/薛宴礼/谢星玥）除外 → 41 名（24 新 + 17 现有）。
+  // 已拥有的人重复换：不扣碎片，返回 idempotent: true + already_owned: true。
+  function cardsExchange(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const card = reqStr(b, 'card');
+    const targetKey = reqStr(b, 'target_key');
+    if (card !== 'starlight' && card !== 'charm') fail(400, 'BAD_PARAM', 'card 须为 starlight 或 charm');
+    const staffD = staffDef(targetKey);
+    const artistD = artistDef(targetKey);
+    if (card === 'starlight') {
+      if (!staffD) fail(400, 'BAD_TARGET', '没有该人才');
+    } else {
+      if (!artistD) fail(400, 'BAD_TARGET', '没有该艺人');
+      if (artistD.fixedCard) fail(400, 'NOT_EXCHANGEABLE', '该艺人走人资卡固定人表，不走魅力卡兑换');
+    }
+    const kind = card === 'starlight' ? 'staff' : 'artist';
+    const tier = card === 'starlight' ? staffD.tier : artistD.tier;
+    const price = card === 'starlight' ? CFG.cardExchange.starlight[tier] : CFG.cardExchange.charm[tier];
+    const fragKey = card === 'starlight' ? 'starlight_fragment' : 'charm_fragment';
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const owned = kind === 'staff' ? q.staffOne.get(user.id, targetKey) : q.artistOne.get(user.id, targetKey);
+      if (owned) return {target_key: targetKey, kind, tier, fragments_left: matCount(user.id, fragKey), idempotent: true, already_owned: true};
+      if (matCount(user.id, fragKey) < price) fail(400, 'CARD_FRAGMENTS_SHORT', '碎片不足');
+      addMaterial(user.id, fragKey, -price);
+      const t = now();
+      if (kind === 'staff') q.insStaff.run(user.id, targetKey, 1, null, t, 'card');
+      else q.insArtist.run(user.id, targetKey, tier, CFG.artistCharmAtTier[tier], 'card', t);
+      refreshSeriesCompletion(user.id);
+      recordLedger(user.id, 'cards_exchange', `${card}:${targetKey}`, idemKey);
+      return {target_key: targetKey, kind, tier, fragments_left: matCount(user.id, fragKey)};
+    }, () => {
+      const owned = kind === 'staff' ? q.staffOne.get(user.id, targetKey) : q.artistOne.get(user.id, targetKey);
+      return {target_key: targetKey, kind, tier, fragments_left: matCount(user.id, fragKey), idempotent: !!owned};
+    });
+  }
+
+  // 管理端：系列专属活动开关（契约未定管理端点，#30 要能开活动才跑得起来，先按开轮先例补一个）。
+  function seriesEventAdmin(admin, b = {}, ip = '') {
+    const seriesId = reqStr(b, 'series_id');
+    if (!seriesDef(seriesId)) fail(400, 'BAD_SERIES', '未知系列');
+    const status = b.status == null ? 'upcoming' : String(b.status);
+    if (!['upcoming', 'active', 'ended'].includes(status)) fail(400, 'BAD_PARAM', 'status 须为 upcoming/active/ended');
+    // 契约 §A14：不传 starts_at 从调用时起算，不传 ends_at 按活动默认 7 天算。
+    const startsAt = b.starts_at == null ? now() : Number(b.starts_at);
+    const endsAt = b.ends_at == null ? startsAt + 7 * 86400 * 1000 : Number(b.ends_at);
+    const cap = b.daily_cap == null ? CFG.seriesEventDefaultDailyCap : Number(b.daily_cap);
+    if (!Number.isInteger(cap) || cap < 1 || cap > 10) fail(400, 'BAD_PARAM', 'daily_cap 须为 1-10 的整数');
+    if (startsAt != null && endsAt != null && endsAt <= startsAt) fail(400, 'BAD_PARAM', 'ends_at 须晚于 starts_at');
+    const t = now();
+    q.eventUpsert.run(seriesId, status, startsAt, endsAt, cap, t, t);
+    if (audit) audit(admin.id, 'admin.game.series.event', seriesId, ip, {status, starts_at: startsAt, ends_at: endsAt, daily_cap: cap});
+    return {series_id: seriesId, status, starts_at: startsAt, ends_at: endsAt, daily_cap: cap};
+  }
+
   // ---- 22. 我的纪录 ----
   function records(user) {
     ensureProfile(user.id);
@@ -1793,6 +1999,7 @@ export function createGame(db, {now, audit}) {
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
+    seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
     _sessions: sessions, _config: CFG,
   };
 }
