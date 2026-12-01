@@ -34,6 +34,9 @@ export const CREATE_BATCH = 20;
 // fix12：候选帖抽样上限。browseCand / actCand 先随机抽这么多个候选 id，再只对
 // 它们做 NOT EXISTS 查重（旧写法对 48 小时内全部候选帖逐条查重再全量排序，
 // 冷缓存时单次调用约 0.6s，快速通道每 5 秒 50 个账号轮着调，直接堵死事件循环）。
+// fix14：抽样本来也用 ORDER BY RANDOM() LIMIT 200——要对 48 小时内全部候选帖
+// （~2.4 万条）逐条算随机数再全量排序，每动作一次，磁盘直接打满（98% 利用率，
+// 登录排队 10 秒以上超时）；现改成 rowid 探针抽样（见 samplePostIds），只读命中的行。
 export const CAND_SAMPLE = 200;
 export const AVATAR_ROUTE_RE = /^\/api\/admin\/ai\/personas\/accounts\/(\d+)\/avatar$/;
 export const avatarPathOf = userId => `/api/admin/ai/personas/accounts/${userId}/avatar`;
@@ -142,15 +145,30 @@ export function createAiPersonas(db, deps = {}) {
     userCounts: db.prepare("SELECT kind, COUNT(*) n FROM ai_persona_actions WHERE user_id=? AND ok=1 GROUP BY kind"),
     profileOf: db.prepare('SELECT p.display_name, p.bio, p.avatar_image, u.username FROM users u LEFT JOIN profiles p ON p.user_id=u.id WHERE u.id=?'),
     // 浏览候选：48 小时内、公开、未删未隐藏、不是自己发的、自己还没看过；真人发的优先。
-    // fix12：先随机抽 CAND_SAMPLE 个候选 id，再只对它们做 NOT EXISTS 查重（见 CAND_SAMPLE）。
-    // 抽不到（已看完）本轮返回空，下轮重新抽；真人优先的排序保持不变。
-    browseCand: db.prepare(`SELECT p.* FROM posts p
-      WHERE p.id IN (SELECT id FROM posts
-        WHERE deleted_at IS NULL AND COALESCE(admin_hidden,0)=0 AND COALESCE(audience,'public')='public'
-          AND created_at>=? AND author_id<>?
-        ORDER BY RANDOM() LIMIT ${CAND_SAMPLE})
-        AND NOT EXISTS (SELECT 1 FROM post_views v WHERE v.post_id=p.id AND v.user_id=?)
-      ORDER BY (p.author_id IN (SELECT user_id FROM ai_personas)) ASC, RANDOM() LIMIT 1`),
+    // fix14：候选 id 改由 samplePostIds 用 rowid 探针抽（见下），外层查重与
+    // 真人优先的排序保持不变；抽不到（已看完）本轮返回空，下轮重新抽。
+    // rowid 上下界（posts 是 rowid 表，id 是 TEXT 主键，rowid 仍连续递增）：
+    postRowidRange: db.prepare('SELECT MIN(rowid) AS lo, MAX(rowid) AS hi FROM posts'),
+    // 探针：从随机起点往后取最多 16 行（只有 rowid 条件，必走 rowid 索引，不扫表；
+    // 注意：探针里不能带 deleted_at / created_at 等过滤条件，否则优化器会改走
+    // idx_posts_feed 全窗口扫描再临时排序——线上实测验证过。过滤条件在 JS 里判，
+    // 见 samplePostIds）。一次取 16 行是为摊薄单次调用开销（单行探针每动作
+    // 约 800 次调用、20ms，窗口版约 25 次调用、2ms；窗口小，抽样不扎堆）。
+    probeWindow: db.prepare('SELECT rowid, id, deleted_at, admin_hidden, audience, created_at, author_id FROM posts WHERE rowid>=? ORDER BY rowid LIMIT 16'),
+    // fix14b：查重单点查（pickBrowseCand/pickActCand 逐个候选懒查用，见下）。
+    // 不要在外层 SQL 里对 200 个候选逐个做 NOT EXISTS：post_views 160 万行、
+    // ai_persona_actions 250 万行，索引都不在缓存里，每动作 200 次点查读盘
+    // 约 7MB/s，磁盘打满、健康检查排队 10~19 秒；懒查通常 1~2 次就命中。
+    hasViewed: db.prepare('SELECT 1 FROM post_views WHERE post_id=? AND user_id=? LIMIT 1'),
+    // fix14c：didOnce 的覆盖 kind 版。原来的 didOnce（user_id + kind + target + ok=1，
+    // kind 是参数）优化器不走 idx_aipa_once 点查——因为 kind 是参数，优化器证不出
+    // 部分索引的 kind IN (...) 前提，改走 idx_aipa_target (target, kind) 范围扫，
+    // 且该索引不含 user_id/ok，每条匹配行还要回表查一次；热门帖 258 个赞时一次
+    // didOnce 要 240ms（线上实测）。补上 kind IN (...) 后优化器能证出前提，
+    // 走 idx_aipa_once (user_id, kind, target) 点查（覆盖索引，不回表），热门帖
+    // 0.006~0.009s。只对部分索引覆盖的 kind 用（见 DID_ONCE_COVERED），其余 kind
+    // （comment/vote/join_activity 等不在部分索引里）仍用原来的 didOnce。
+    didOnceCovered: db.prepare("SELECT 1 FROM ai_persona_actions WHERE user_id=? AND kind=? AND target=? AND ok=1 AND kind IN ('browse','like','favorite','repost','join_group')"),
     aiCommentsOn: db.prepare('SELECT COUNT(*) n FROM post_comments c WHERE c.post_id=? AND c.deleted_at IS NULL AND c.author_id IN (SELECT user_id FROM ai_personas)'),
     commentedAuthor: db.prepare(`SELECT 1 FROM ai_persona_actions a JOIN posts p ON a.target='post:'||p.id
       WHERE a.user_id=? AND a.kind='comment' AND a.ok=1 AND a.at>=? AND p.author_id=? LIMIT 1`),
@@ -173,14 +191,7 @@ export function createAiPersonas(db, deps = {}) {
     textChannel: db.prepare("SELECT * FROM community_channels WHERE community_id=? AND kind='text' AND deleted_at IS NULL ORDER BY is_default DESC, RANDOM() LIMIT 1"),
     channelRecent: db.prepare('SELECT author_id, text FROM community_messages WHERE channel_id=? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 10'),
     // 管理端指定动作（如「手动点赞」）时：看过的帖子也可以，只排除已经做过这个动作的。
-    // fix12：和 browseCand 一样先抽样再查重（见 CAND_SAMPLE），免得对全部候选帖逐条查重堵住事件循环。
-    actCand: db.prepare(`SELECT p.* FROM posts p
-      WHERE p.id IN (SELECT id FROM posts
-        WHERE deleted_at IS NULL AND COALESCE(admin_hidden,0)=0 AND COALESCE(audience,'public')='public'
-          AND created_at>=? AND author_id<>?
-        ORDER BY RANDOM() LIMIT ${CAND_SAMPLE})
-        AND NOT EXISTS (SELECT 1 FROM ai_persona_actions a WHERE a.user_id=? AND a.kind=? AND a.target='post:'||p.id AND a.ok=1)
-      ORDER BY (p.author_id IN (SELECT user_id FROM ai_personas)) ASC, RANDOM() LIMIT 1`),
+    // fix14：和 browseCand 一样，候选 id 由 samplePostIds 用 rowid 探针抽（见下）。
     myPosts: db.prepare('SELECT id FROM posts WHERE author_id=? AND deleted_at IS NULL'),
     // 转帖节流（R2-9a）：上次转帖时间、今天已转帖条数（ai_persona_actions 日志）。
     lastRepostAt: db.prepare("SELECT MAX(at) m FROM ai_persona_actions WHERE user_id=? AND kind='repost' AND ok=1"),
@@ -215,6 +226,96 @@ export function createAiPersonas(db, deps = {}) {
   const hasMuted = (() => { try { db.prepare('SELECT muted_until FROM community_members LIMIT 1').get(); return true; } catch { return false; } })();
   if (!hasMuted) q.myGroups = db.prepare(`SELECT c.* FROM communities c JOIN community_members m ON m.community_id=c.id
       WHERE m.user_id=? AND m.status='active' AND c.visibility='public' AND c.deleted_at IS NULL AND c.taken_down_at IS NULL AND ?>=0 ORDER BY RANDOM() LIMIT 1`);
+
+  // fix14：候选帖随机抽样（rowid 探针，替代 ORDER BY RANDOM() 全表扫）。
+  // 旧写法每动作都要对 48 小时窗口（~2.4 万条帖）逐条算随机数再全量排序，
+  // 快速通道每 5 秒 50 个账号轮着调，2GB 机器磁盘直接打满（98% 利用率，登录超时）。
+  // 新写法：先取 rowid 上下界（O(1)，走 rowid 索引），再随机取起点、往后取一小窗
+  // （16 行）帖子，过滤后去重收集；探针数与总行读取数都有界（见下），
+  // 去重后最多 CAND_SAMPLE 个。
+  // 采样是近似均匀（起点均匀、行后空洞越大权重略高，帖子 rowid 连续时可忽略），
+  // 对“随机挑一篇帖子浏览/点赞”这个用途足够；过滤条件与旧写法完全一致。
+  // 探针 SQL 里故意不带过滤条件：线上实测，带上 deleted_at / created_at 后优化器
+  // 会改走 idx_posts_feed 全窗口扫描再临时排序（和旧写法一样慢）；只有纯 rowid
+  // 查询才稳定走 INTEGER PRIMARY KEY。过滤改在 JS 里判（下面循环内）。
+  // 一次取 16 行是为摊薄单次调用开销（单行探针每动作约 800 次调用、20ms，
+  // 窗口版约 25 次调用、2ms；窗口小，抽样不扎堆）。
+  // 注意抽样用 Math.random() 而不用注入的 random()：测试里 random 被 stub 成常量，
+  // 探针会坍缩到同一点；抽样本来就要真随机，和原来 SQL 的 RANDOM() 一个性质。
+  // （文件里其余 ORDER BY RANDOM() 都已过一遍：外层挑 1 条只对 ≤200 个候选排序；
+  // joinCand 扫 5 个小组、myGroups 是本人的组、textChannel ≤13 个频道、
+  // officialCand 只有 2 个官方号、aiCand 虽扫 1 万个 AI 账号但关注有 5 次/天上限
+  // 且 25% 概率门，频率很低——都不在热路径上，保持原样。）
+  function samplePostIds(since, excludeAuthor, limit = CAND_SAMPLE) {
+    const range = q.postRowidRange.get();
+    if (!range || range.lo == null || range.hi == null) return [];
+    const span = range.hi - range.lo + 1;
+    const ids = new Set();
+    // 总行读取预算：窗口稀疏时探针会读很多行，预算封顶避免逐行扫全表。
+    let budget = limit * 10;
+    const maxProbes = limit * 3;
+    for (let i = 0; i < maxProbes && ids.size < limit && budget > 0; i++) {
+      const start = range.lo + Math.floor(Math.random() * span);
+      const rows = q.probeWindow.all(start);
+      for (const row of rows) {
+        if (budget-- <= 0) break;
+        if (row.deleted_at != null) continue;
+        if (row.admin_hidden) continue;
+        if ((row.audience ?? 'public') !== 'public') continue;
+        if (row.created_at < since) continue;
+        if (row.author_id === excludeAuthor) continue;
+        ids.add(row.id);
+        if (ids.size >= limit) break;
+      }
+    }
+    return [...ids];
+  }
+
+  // fix14c：单次动作去重查。idx_aipa_once 是部分唯一索引
+  // (user_id, kind, target) WHERE kind IN ('browse','like','favorite','repost','join_group') AND ok=1，
+  // 覆盖的 kind 走它点查（见 q.didOnceCovered），其余 kind（comment/vote/join_activity…）
+  // 不在部分索引里，仍走原来的 didOnce（idx_aipa_target 范围扫）——不能对它们用
+  // didOnceCovered，否则查不到已做过的动作，会重复做。
+  const DID_ONCE_COVERED = new Set(['browse', 'like', 'favorite', 'repost', 'join_group']);
+  function didOnce(userId, kind, target) {
+    return !!(DID_ONCE_COVERED.has(kind) ? q.didOnceCovered.get(userId, kind, target) : q.didOnce.get(userId, kind, target));
+  }
+
+  // 浏览候选：从抽样里挑一篇自己还没看过的，真人发的优先。
+  // fix14b：先在 SQL 里只排好序（真人优先、组内随机），再逐个懒查是否看过——
+  // 不要在 SQL 里对 200 个候选逐个做 NOT EXISTS：post_views 160 万行，
+  // 索引不在 2GB 机器的缓存里，每动作 200 次点查读盘约 7MB/s，磁盘打满、
+  // 健康检查排队 10~19 秒（fix14 只修了内层抽样，外层查重仍是瓶颈）。
+  // 账号一般只看过 48 小时内帖子的一小部分，第 1~2 个候选通常就是没看过的，
+  // 懒查只需 1~2 次点查；最坏（全看过）才查满 200 次，和原来一样，语义不变。
+  function pickBrowseCand(since, userId) {
+    const ids = samplePostIds(since, userId);
+    if (!ids.length) return undefined;
+    const placeholders = ids.map(() => '?').join(',');
+    const ordered = db.prepare(`SELECT p.id FROM posts p
+      WHERE p.id IN (${placeholders})
+      ORDER BY (p.author_id IN (SELECT user_id FROM ai_personas)) ASC, RANDOM()`).all(...ids);
+    for (const row of ordered) {
+      if (!q.hasViewed.get(row.id, userId)) return q.postById.get(row.id);
+    }
+    return undefined;
+  }
+
+  // 指定动作候选：从抽样里挑一篇自己还没做过这个动作的，真人发的优先。
+  // fix14b：同 pickBrowseCand，查重改懒查（didOnce 就是原来的 NOT EXISTS 条件，
+  // user_id + kind + target='post:'+id + ok=1，走 idx_aipa_once 点查）。
+  function pickActCand(since, userId, kind) {
+    const ids = samplePostIds(since, userId);
+    if (!ids.length) return undefined;
+    const placeholders = ids.map(() => '?').join(',');
+    const ordered = db.prepare(`SELECT p.id FROM posts p
+      WHERE p.id IN (${placeholders})
+      ORDER BY (p.author_id IN (SELECT user_id FROM ai_personas)) ASC, RANDOM()`).all(...ids);
+    for (const row of ordered) {
+      if (!didOnce(userId, kind, 'post:' + row.id)) return q.postById.get(row.id);
+    }
+    return undefined;
+  }
 
   // ---------- 设置 ----------
   function settings() {
@@ -497,7 +598,7 @@ export function createAiPersonas(db, deps = {}) {
   function log(userId, kind, target, {refId = null, ok = true, error = null, model = null, tokens = null} = {}) {
     q.insAct.run(userId, kind, target, refId, ok ? 1 : 0, error ? String(error).slice(0, 300) : null, model, tokens, now());
   }
-  const did = (userId, kind, target) => !!q.didOnce.get(userId, kind, target);
+  const did = (userId, kind, target) => didOnce(userId, kind, target);
   const modelOf = s => (s.model ? s.model : undefined);   // 空 = 跟全站设置
 
   // 手动跑一轮的两种模式（管理端「手动跑一轮」下拉框）：ai = 只做要调 AI 的动作；fast = 不调 AI，只做浏览 / 点赞 / 收藏 / 转帖 / 入组 / 投票 / 参加活动。
@@ -723,7 +824,7 @@ export function createAiPersonas(db, deps = {}) {
    *  only='browse' 时浏览就是被指定的动作，only='fast' / null 时浏览是按概率跑的正经动作，都保持原样。 */
   async function doBrowse(row, user, s, f, only) {
     const since = now() - 48 * 3600e3;
-    const post = only ? q.actCand.get(since, row.user_id, row.user_id, only) : q.browseCand.get(since, row.user_id, row.user_id);
+    const post = only ? pickActCand(since, row.user_id, only) : pickBrowseCand(since, row.user_id);
     // 手动强制单动作：view 只用来找目标，不算一次浏览动作
     const targetFinding = !!only && only !== 'fast' && only !== 'browse';
     if (!post) return targetFinding ? [] : [{kind: 'browse', ok: false, reason: 'no_posts'}];
@@ -924,7 +1025,7 @@ export function createAiPersonas(db, deps = {}) {
       if (res && res.ok) q.setReplied.run(target.created_at, row.user_id);
       // 没回上（AI 失败等）不推进 replied_until，下次还从这条开始
     } else {
-      const post = q.actCand.get(now() - 48 * 3600e3, row.user_id, row.user_id, 'comment');
+      const post = pickActCand(now() - 48 * 3600e3, row.user_id, 'comment');
       if (post) res = await doComment(row, user, s, post);
     }
     q.setNextComment.run(now() + jitter(f.commentIntervalMinutes), row.user_id);
