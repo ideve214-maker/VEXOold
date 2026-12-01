@@ -394,6 +394,17 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     } catch (e) { if (e instanceof HttpError || e instanceof ApiError) throw e; }
     throw bad('UNAUTHORIZED', '登录已过期，请重新登录', 401);
   }
+  // 游戏端鉴权：登录 + 封禁拦截（G6：封禁后调任何 /api/game/* 返回 403 ACCOUNT_BANNED，带原因与解封时间；只拦游戏口，VEXO 登录本身不受影响）
+  function gameAuth(req) {
+    const s = auth(req);
+    const ban = game.checkBan(s.user.id);
+    if (ban) {
+      const e = bad('ACCOUNT_BANNED', `账号已被封禁${ban.reason ? '：' + ban.reason : ''}${ban.banned_until ? '，解封时间 ' + new Date(ban.banned_until).toLocaleString('zh-CN') : '（永久封禁）'}`, 403);
+      e.extra = {reason: ban.reason, banned_until: ban.banned_until};
+      throw e;
+    }
+    return s;
+  }
 
   function legalDoc(kind) {
     return loadLegal(kind, process.env);
@@ -1972,38 +1983,73 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       return verInfo;
     },
     // 时尚都市小游戏（契约 V1.1）：玩家端 16 + 管理端 1 = 17 个接口
-    'GET /api/game/profile'(req) { const {user} = auth(req); return game.profile(user); },
-    'GET /api/game/state'(req) { const {user} = auth(req); return game.state(user); },
-    'POST /api/game/collect'(req, b) { const {user} = auth(req); return game.collect(user, b || {}); },
-    'POST /api/game/shop/upgrade'(req, b) { const {user} = auth(req); return game.shopUpgrade(user, b || {}); },
-    'POST /api/game/shop/unlock'(req, b) { const {user} = auth(req); return game.shopUnlock(user, b || {}); },
-    'POST /api/game/staff/assign'(req, b) { const {user} = auth(req); return game.staffAssign(user, b || {}); },
-    'POST /api/game/staff/starup'(req, b) { const {user} = auth(req); return game.staffStarup(user, b || {}); },
-    'POST /api/game/staff/draw'(req, b) { const {user} = auth(req); return game.staffDraw(user, b || {}); },
-    'POST /api/game/minigame/start'(req, b) { const {user} = auth(req); return game.minigameStart(user, b || {}); },
-    'POST /api/game/minigame/finish'(req, b) { const {user} = auth(req); return game.minigameFinish(user, b || {}); },
-    'GET /api/game/event/trigger'(req) { const {user} = auth(req); return game.eventTrigger(user); },
-    'POST /api/game/event/resolve'(req, b) { const {user} = auth(req); return game.eventResolve(user, b || {}); },
-    'POST /api/game/task/claim'(req, b) { const {user} = auth(req); return game.taskClaim(user, b || {}); },
-    'GET /api/game/store'(req) { const {user} = auth(req); return game.store(user); },
-    'POST /api/game/store/buy'(req, b) { const {user} = auth(req); return game.storeBuy(user, b || {}); },
-    'POST /api/game/shop/open-blindbox'(req, b) { const {user} = auth(req); return game.openBlindbox(user, b || {}); },
-    'POST /api/game/shop/restock'(req, b) { const {user} = auth(req); return game.shopRestock(user, b || {}); },
-    'GET /api/game/settlement'(req) { const {user} = auth(req); return game.settlementRead(user); },
-    'POST /api/game/shop/sell'(req, b) { const {user} = auth(req); return game.shopSell(user, b || {}); },
-    'POST /api/game/staff/resume'(req, b) { const {user} = auth(req); return game.staffResume(user, b || {}); },
-    'GET /api/game/leaderboard'(req) { const {user} = auth(req); return game.leaderboard(user, req.query || {}); },
-    'GET /api/game/leaderboard/round'(req) { const {user} = auth(req); return game.leaderboardRound(user); },
-    'GET /api/game/mail'(req) { const {user} = auth(req); return game.mailRead(user); },
-    'POST /api/game/mail/claim'(req, b) { const {user} = auth(req); return game.mailClaim(user, b || {}); },
+    'GET /api/game/profile'(req) { const {user} = gameAuth(req); return game.profile(user); },
+    'GET /api/game/state'(req) { const {user} = gameAuth(req); return game.state(user); },
+    'GET /api/game/backpack'(req) { const {user} = gameAuth(req); return game.backpack(user); },
+    'GET /api/game/levels'(req) { const {user} = gameAuth(req); return game.levels(user); },
+    'GET /api/game/mall'(req) { const {user} = gameAuth(req); return game.mall(user); },
+    'POST /api/game/levels/collect'(req, b) { const {user} = gameAuth(req); return game.levelsCollect(user, b || {}); },
+    'POST /api/game/collect'(req, b) { const {user} = gameAuth(req); return game.collect(user, b || {}); },
+    'POST /api/game/shop/upgrade'(req, b) { const {user} = gameAuth(req); return game.shopUpgrade(user, b || {}); },
+    'POST /api/game/shop/unlock'(req, b) { const {user} = gameAuth(req); return game.shopUnlock(user, b || {}); },
+    'POST /api/game/staff/assign'(req, b) { const {user} = gameAuth(req); return game.staffAssign(user, b || {}); },
+    'POST /api/game/staff/starup'(req, b) { const {user} = gameAuth(req); return game.staffStarup(user, b || {}); },
+    'POST /api/game/staff/skill/upgrade'(req, b) { const {user} = gameAuth(req); return game.staffSkillUpgrade(user, b || {}); },
+    'POST /api/game/staff/draw'(req, b) { const {user} = gameAuth(req); return game.staffDraw(user, b || {}); },
+    'POST /api/game/minigame/start'(req, b) { const {user} = gameAuth(req); return game.minigameStart(user, b || {}); },
+    'POST /api/game/minigame/finish'(req, b) { const {user} = gameAuth(req); return game.minigameFinish(user, b || {}); },
+    'GET /api/game/event/trigger'(req) { const {user} = gameAuth(req); return game.eventTrigger(user); },
+    'POST /api/game/event/resolve'(req, b) { const {user} = gameAuth(req); return game.eventResolve(user, b || {}); },
+    'POST /api/game/task/claim'(req, b) { const {user} = gameAuth(req); return game.taskClaim(user, b || {}); },
+    'GET /api/game/store'(req) { const {user} = gameAuth(req); return game.store(user); },
+    'POST /api/game/store/buy'(req, b) { const {user} = gameAuth(req); return game.storeBuy(user, b || {}); },
+    'POST /api/game/shop/open-blindbox'(req, b) { const {user} = gameAuth(req); return game.openBlindbox(user, b || {}); },
+    'POST /api/game/shop/restock'(req, b) { const {user} = gameAuth(req); return game.shopRestock(user, b || {}); },
+    'GET /api/game/settlement'(req) { const {user} = gameAuth(req); return game.settlementRead(user); },
+    'POST /api/game/shop/sell'(req, b) { const {user} = gameAuth(req); return game.shopSell(user, b || {}); },
+    'POST /api/game/staff/resume'(req, b) { const {user} = gameAuth(req); return game.staffResume(user, b || {}); },
+    'GET /api/game/leaderboard'(req) { const {user} = gameAuth(req); return game.leaderboard(user, req.query || {}); },
+    'GET /api/game/leaderboard/round'(req) { const {user} = gameAuth(req); return game.leaderboardRound(user); },
+    'GET /api/game/mail'(req) { const {user} = gameAuth(req); return game.mailRead(user); },
+    'POST /api/game/mail/claim'(req, b) { const {user} = gameAuth(req); return game.mailClaim(user, b || {}); },
     'POST /api/admin/game/vb-grant'(req, b) { const {admin} = adminAuth(req); return game.vbGrant(admin, b || {}, ip(req)); },
     'POST /api/admin/game/leaderboard/start-round'(req, b) { const {admin} = adminAuth(req); return game.leaderboardStartRound(admin, b || {}, ip(req)); },
-    'GET /api/game/series'(req) { const {user} = auth(req); return game.seriesList(user); },
-    'POST /api/game/series/exchange'(req, b) { const {user} = auth(req); return game.seriesExchange(user, b || {}); },
-    'POST /api/game/series/event/claim'(req, b) { const {user} = auth(req); return game.seriesEventClaim(user, b || {}); },
-    'POST /api/game/cards/exchange'(req, b) { const {user} = auth(req); return game.cardsExchange(user, b || {}); },
+    'GET /api/game/series'(req) { const {user} = gameAuth(req); return game.seriesList(user); },
+    'GET /api/game/film'(req) { const {user} = gameAuth(req); return game.film(user); },
+    'POST /api/game/film/shoot'(req, b) { const {user} = gameAuth(req); return game.filmShoot(user, b || {}); },
+    'POST /api/game/film/promote'(req, b) { const {user} = gameAuth(req); return game.filmPromote(user, b || {}); },
+    'POST /api/game/series/exchange'(req, b) { const {user} = gameAuth(req); return game.seriesExchange(user, b || {}); },
+    'POST /api/game/series/event/claim'(req, b) { const {user} = gameAuth(req); return game.seriesEventClaim(user, b || {}); },
+    'POST /api/game/cards/exchange'(req, b) { const {user} = gameAuth(req); return game.cardsExchange(user, b || {}); },
     'POST /api/admin/game/series/event'(req, b) { const {admin} = adminAuth(req); return game.seriesEventAdmin(admin, b || {}, ip(req)); },
-    'GET /api/game/records'(req) { const {user} = auth(req); return game.records(user); },
+    // 时尚都市小游戏 · 管理端接口 #34–#59 + 礼包码 #37–#40（2026-12-02）
+    'GET /api/admin/game/leaderboard/rounds'(req) { const {admin} = adminAuth(req); return game.roundsList(admin, req.query || {}); },
+    'GET /api/admin/game/leaderboard/rounds/:id'(req) { const {admin} = adminAuth(req); return game.roundsDetail(admin, req.params.id); },
+    'POST /api/admin/game/leaderboard/rounds/:id/settle'(req, b) { const {admin} = adminAuth(req); return game.roundsSettle(admin, req.params.id, b || {}, ip(req)); },
+    'GET /api/admin/game/grants'(req) { const {admin} = adminAuth(req); return game.grantsList(admin, req.query || {}); },
+    'GET /api/admin/game/leaderboard/rewards'(req) { const {admin} = adminAuth(req); return game.rewardsRead(admin); },
+    'POST /api/admin/game/leaderboard/rewards'(req, b) { const {admin} = adminAuth(req); return game.rewardsWrite(admin, b || {}, ip(req)); },
+    'GET /api/admin/game/dashboard'(req) { const {admin} = adminAuth(req); return game.dashboard(admin, req.query || {}); },
+    'GET /api/admin/game/config'(req) { const {admin} = adminAuth(req); return game.configRead(admin, req.query || {}); },
+    'POST /api/admin/game/config'(req, b) { const {admin} = adminAuth(req); return game.configWrite(admin, b || {}, ip(req)); },
+    'POST /api/admin/game/grant-items'(req, b) { const {admin} = adminAuth(req); return game.grantItems(admin, b || {}, ip(req)); },
+    'POST /api/admin/game/mail/send'(req, b) { const {admin} = adminAuth(req); return game.adminMailSend(admin, b || {}, ip(req)); },
+    'POST /api/admin/game/announcements'(req, b) { const {admin} = adminAuth(req); return game.announcementCreate(admin, b || {}, ip(req)); },
+    'GET /api/admin/game/announcements'(req) { const {admin} = adminAuth(req); return game.announcementsList(admin, req.query || {}); },
+    'POST /api/admin/game/announcements/:id'(req, b) { const {admin} = adminAuth(req); return game.announcementUpdate(admin, req.params.id, b || {}, ip(req)); },
+    'POST /api/admin/game/announcements/:id/retract'(req, b) { const {admin} = adminAuth(req); return game.announcementRetract(admin, req.params.id, b || {}, ip(req)); },
+    'GET /api/admin/game/players'(req) { const {admin} = adminAuth(req); return game.playersList(admin, req.query || {}); },
+    'GET /api/admin/game/players/:id'(req) { const {admin} = adminAuth(req); return game.playersDetail(admin, req.params.id); },
+    'POST /api/admin/game/players/:id/ban'(req, b) { const {admin} = adminAuth(req); return game.playerBan(admin, req.params.id, b || {}, ip(req)); },
+    'POST /api/admin/game/players/:id/unban'(req, b) { const {admin} = adminAuth(req); return game.playerUnban(admin, req.params.id, b || {}, ip(req)); },
+    'GET /api/admin/game/ai-accounts'(req) { const {admin} = adminAuth(req); return game.aiAccounts(admin, req.query || {}); },
+    'GET /api/admin/game/logs'(req) { const {admin} = adminAuth(req); return game.adminLogs(admin, req.query || {}); },
+    'POST /api/admin/game/gift-codes'(req, b) { const {admin} = adminAuth(req); return game.giftCodeCreate(admin, b || {}, ip(req)); },
+    'GET /api/admin/game/gift-codes'(req) { const {admin} = adminAuth(req); return game.giftCodesList(admin, req.query || {}, ip(req)); },
+    'GET /api/admin/game/gift-codes/:code'(req) { const {admin} = adminAuth(req); return game.giftCodeDetail(admin, req.params.code, req.query || {}); },
+    'POST /api/admin/game/gift-codes/:code/invalidate'(req, b) { const {admin} = adminAuth(req); return game.giftCodeInvalidate(admin, req.params.code, b || {}, ip(req)); },
+    'GET /api/game/announcements'(req) { const {user} = gameAuth(req); return game.announcementsPlayer(user); },
+    'GET /api/game/records'(req) { const {user} = gameAuth(req); return game.records(user); },
     async 'GET /api/tldr'(req) {
       auth(req);
       try { return await tldr.handle(req.query || {}); }
