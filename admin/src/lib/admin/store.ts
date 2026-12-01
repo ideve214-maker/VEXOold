@@ -86,7 +86,8 @@ export type PageName =
   | "aiquota"
   | "v2"
   | "servermon"
-  | "musereports";
+  | "musereports"
+  | "game";
 
 export type Nav = { name: PageName; userId?: string; channelId?: string };
 

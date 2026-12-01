@@ -38,6 +38,12 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminUserResetPassword: "/api/admin/users/:id/reset-password",
   adminVipGrant: "/api/admin/vip/grant",
   adminVipRevoke: "/api/admin/vip/revoke",
+  /** 时尚都市游戏管理：VB/钻石官方发放（契约 #16） */
+  adminGameVbGrant: "/api/admin/game/vb-grant",
+  /** 时尚都市游戏管理：排行榜开轮（4 天一轮） */
+  adminGameLeaderboardStartRound: "/api/admin/game/leaderboard/start-round",
+  /** 时尚都市游戏管理：系列活动开/关 + 每日上限 */
+  adminGameSeriesEvent: "/api/admin/game/series/event",
   adminReports: "/api/admin/reports",
   adminContent: "/api/admin/content",
   adminAudit: "/api/admin/audit",

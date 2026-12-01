@@ -22,6 +22,7 @@ import { AdsScreen } from "./ads";
 import { AiPersonasScreen } from "./ai-personas";
 import { MuseReportsScreen } from "./muse-reports";
 import { AiProvidersScreen } from "./ai-quota";
+import { GameScreen } from "./game";
 import { AiReportScreen, NotifyScreen, TagsScreen, V2Screen } from "./ops2";
 import { ServerMonitorScreen } from "./server-monitor";
 import { AutoUpdateWatcher } from "./update-check";
@@ -151,6 +152,7 @@ export function AdminApp() {
       {name === "blockwords" && <BlockwordsScreen />}
       {name === "marketing" && <MarketingScreen />}
       {name === "musereports" && <MuseReportsScreen />}
+      {name === "game" && <GameScreen />}
       {name === "servermon" && <ServerMonitorScreen />}
       {name === "poststats" && <PostStatsScreen />}
       {name === "boost" && <BoostScreen />}

@@ -37,6 +37,7 @@ export const PAGE_NAMES = [
   "v2",
   "servermon",
   "musereports",
+  "game",
 ] as const;
 
 export type HashPageName = (typeof PAGE_NAMES)[number];

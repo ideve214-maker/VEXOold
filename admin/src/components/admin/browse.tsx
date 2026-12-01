@@ -12,6 +12,7 @@ import {
   LockKeyhole,
   LogOut,
   Flame,
+  Gamepad2,
   Megaphone,
   MessagesSquare,
   ScrollText,
@@ -68,17 +69,19 @@ const modules: { name: PageName; label: string; desc: string; icon: typeof Users
   { name: "aireport", label: "AI 日报", desc: "每天的运营汇总", icon: FileText },
   { name: "aiquota", label: "AI 接口", desc: "剩余额度、切换 AI 服务商", icon: Gauge },
   { name: "musereports", label: "向慕斯报问题", desc: "报问题、看慕斯回复", icon: MessageCircleQuestion },
+  { name: "game", label: "游戏管理", desc: "VB/钻石发放、排行榜轮次", icon: Gamepad2 },
   { name: "servermon", label: "服务器状态", desc: "内存、防火墙、服务", icon: Server },
   { name: "audit", label: "操作日志", desc: "操作可追溯", icon: ScrollText },
   { name: "settings", label: "系统设置", desc: "开关与服务器", icon: Settings },
 ];
 
-/** 5 个大类，每类一组图标入口；AI 助手单独放在最上面。 */
+/** 6 个大类，每类一组图标入口；AI 助手单独放在最上面。 */
 const groups: { title: string; names: PageName[] }[] = [
   { title: "用户", names: ["users", "vip", "tags", "notify"] },
   { title: "内容与社区", names: ["content", "communities", "hot", "v2", "announce"] },
   { title: "审核与安全", names: ["reports", "appeals", "payments", "blockwords", "events", "security"] },
   { title: "运营营销", names: ["marketing", "poststats", "boost", "personas", "ads"] },
+  { title: "游戏", names: ["game"] },
   { title: "系统", names: ["stats", "aireport", "aiquota", "audit", "settings", "musereports", "servermon"] },
 ];
 
@@ -391,7 +394,7 @@ export function ManageScreen() {
       <header className="nova-sticky-bar nova-bar relative z-30 shrink-0 border-b border-line" data-nova-chrome="top">
         <div className="flex min-h-11 flex-col justify-center px-5 py-2.5">
           <h1 className="text-[17px] font-semibold leading-tight">管理</h1>
-          <p className="text-[13px] leading-4 text-muted">5 个大类</p>
+          <p className="text-[13px] leading-4 text-muted">6 个大类</p>
         </div>
       </header>
       <div className="nova-scroll min-h-0 flex-1" data-nova-content-scroll>
