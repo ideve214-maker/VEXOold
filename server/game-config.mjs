@@ -270,6 +270,37 @@ export const GAME_CONFIG = {
     {sku: 'boost_tax_free', name: '免税卡', priceVb: 15},
     {sku: 'boost_protection', name: '破产保护卡', priceVb: 50},
   ],
+  // 排行榜（契约 V1.4 §A2/§E3，已批；用户 2026-12-01 23:19 定 4 天一轮 + 官方排期，轮次由管理端开）：
+  // 榜：mall 商场（商场等级，同级按总资产）/ popularity 人气（商场人气值）/ income 收益（全部店铺每秒总收入）/ friends 好友（只排好友，按人气值）。
+  // 总资产口径（策划未定义，后端定）：钞票 + 各店累计升级投入（game_shops.total_upgrade_spent 之和）。
+  // 奖励档按 1224 排法共享名次 + 共享奖励；公共榜 100 名外钞票 10,000；好友榜 50 名外无奖励。
+  // 商战币材料键 war_coin（新键；背包/前端同步时用同一键）。称号「商场之星」自发奖起 7 天有效（LB-06）。
+  // VB 数额按 VB 统一方案 V3（主聊 2026-12-02 01:48 批）：公共榜 100/60/30/10/2，51–100 名 VB ×1（档位与钻石对齐到 100 名）；
+  // 好友榜同档 100/60/30/10/2，51–100 名 VB ×1（只有 VB，无钻石/券/商战币）。每轮发行量 2,819–3,179 VB（4 榜全开）。
+  leaderboardBoards: ['mall', 'popularity', 'income', 'friends'],
+  leaderboardBoardNames: {mall: '商场榜', popularity: '人气榜', income: '收益榜', friends: '好友榜'},
+  leaderboardRoundDays: 4,
+  leaderboardTopN: 100,
+  leaderboardTitleDays: 7,
+  leaderboardRewards: {
+    public: [
+      {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, title: '商场之星'},
+      {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60},
+      {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30},
+      {maxRank: 20, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 10},
+      {maxRank: 50, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 2},
+      {maxRank: 100, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 1},
+    ],
+    publicBeyond: {cash: 10000},
+    friends: [
+      {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100},
+      {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60},
+      {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30},
+      {maxRank: 20, vb: 10},
+      {maxRank: 50, vb: 2},
+      {maxRank: 100, vb: 1},
+    ],
+  },
   // 盲盒开盒（盲盒设计 files/blindbox-opening-design.md；主聊 2026-12-01 04:00 裁决写进契约 V1.3）：
   // 8 个系列，每系列 3 件奖品（普通 2 件各 45% + 稀有 1 件 8%）+ 神秘 4 件全系列共享（2%，各 0.5%）。
   // 盒子价是钞票：星愿 2000 / 梦幻 3000 / 海洋 4000 / 太空 6000（附录 A 有）；森林 5000 / 糖果 3500 / 星空 5500 / 萌宠 4500（建议值，阶段 4 校准）。
