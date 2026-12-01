@@ -1,14 +1,17 @@
-import { useState } from "react";
-import { apiRequest, readErrorMessage } from "@/lib/admin/backend";
+import { useEffect, useState } from "react";
+import { apiBinary, apiRequest, readErrorMessage } from "@/lib/admin/backend";
 import { useAdmin } from "@/lib/admin/store";
 import { Card } from "./marketing";
 import { Field, inputClass, PrimaryButton, Screen, Seg } from "./ui";
 
-/** 时尚都市游戏管理：管理页内入口。先接已实现的 3 个管理端接口。 */
+/** 时尚都市游戏管理：管理页内入口。礼包码 #37–#40 按契约 V1.5 §A15 接；后端未实现前调了会报接口不存在。 */
 
 const GRANT_MAX = 100000;
 const ROUND_DAYS_DEFAULT = 4;
 const SERIES_CAP_DEFAULT = 3;
+const GIFT_DIAMOND_LIMIT = 500;
+const GIFT_VB_LIMIT = 50;
+const GIFT_PAGE_LIMIT = 50;
 
 const BOARDS = [
   { id: "mall", label: "商场榜" },
@@ -42,7 +45,6 @@ const SERIES_STATUS = [
 ] as const;
 
 const PENDING = [
-  "礼包码",
   "数据看板",
   "数值配置",
   "排行榜奖励配置",
@@ -51,6 +53,50 @@ const PENDING = [
   "公告",
   "给道具与补偿",
 ] as const;
+
+const GIFT_STATUS = [
+  { id: "", label: "全部" },
+  { id: "active", label: "生效中" },
+  { id: "invalidated", label: "已作废" },
+  { id: "expired", label: "已过期" },
+] as const;
+
+function giftStatusLabel(s: string | null): string {
+  if (s === "active") return "生效中";
+  if (s === "invalidated") return "已作废";
+  if (s === "expired") return "已过期";
+  return s ?? "—";
+}
+
+function fmtRewards(v: unknown): string {
+  const r = rec(v);
+  if (!r) return "—";
+  const parts: string[] = [];
+  const cash = num(r.cash);
+  if (cash != null && cash > 0) parts.push(`钞票 ×${fmtNum(cash)}`);
+  const diamond = num(r.diamond);
+  if (diamond != null && diamond > 0) parts.push(`钻石 ×${fmtNum(diamond)}`);
+  const vb = num(r.vb);
+  if (vb != null && vb > 0) parts.push(`VB ×${fmtNum(vb)}`);
+  const mats = rec(r.materials);
+  if (mats) {
+    for (const [k, q] of Object.entries(mats)) {
+      const n = num(q);
+      if (n != null && n > 0) parts.push(`${k} ×${fmtNum(n)}`);
+    }
+  }
+  return parts.length > 0 ? parts.join("、") : "—";
+}
+
+function fmtExpiry(ms: number | null): string {
+  return ms == null ? "永不过期" : fmtTime(ms);
+}
+
+/** 6 或 8 位，大写字母 + 数字，字母不含 O、I、L。 */
+function validGiftCode(code: string): boolean {
+  if (code.length !== 6 && code.length !== 8) return false;
+  return /^[0-9A-Z]+$/.test(code) && !/[OIL]/.test(code);
+}
 
 function rec(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -389,6 +435,469 @@ function SeriesForm() {
   );
 }
 
+type GiftMaterialRow = { key: string; qty: string };
+
+type GiftCreateConfirm = {
+  code: string;
+  rewards: { cash?: number; diamond?: number; vb?: number; materials?: Record<string, number> };
+  maxUses: number | null;
+  perUserLimit: number;
+  expiresAt: number | null;
+  note: string;
+  overLimit: boolean;
+};
+
+function GiftCodeForm({ onCreated }: { onCreated: () => void }) {
+  const flash = useAdmin((s) => s.flash);
+  const [code, setCode] = useState("");
+  const [cash, setCash] = useState("");
+  const [diamond, setDiamond] = useState("");
+  const [vb, setVb] = useState("");
+  const [materials, setMaterials] = useState<GiftMaterialRow[]>([]);
+  const [maxUses, setMaxUses] = useState("");
+  const [perUserLimit, setPerUserLimit] = useState("1");
+  const [expiresAt, setExpiresAt] = useState("");
+  const [note, setNote] = useState("");
+  const [confirm, setConfirm] = useState<GiftCreateConfirm | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [result, setResult] = useState<{ code: string; status: string | null } | null>(null);
+
+  const parseNonNegInt = (v: string): number | null => {
+    if (v.trim() === "") return 0;
+    if (!/^\d+$/.test(v.trim())) return null;
+    const n = Number(v);
+    return Number.isInteger(n) ? n : null;
+  };
+
+  const submit = () => {
+    const c = code.trim().toUpperCase();
+    if (c !== "" && !validGiftCode(c)) { setErr("礼包码须为 6 位或 8 位，字母不含 O、I、L"); return; }
+    const cashN = parseNonNegInt(cash);
+    const diamondN = parseNonNegInt(diamond);
+    const vbN = parseNonNegInt(vb);
+    if (cashN == null || diamondN == null || vbN == null) { setErr("钞票、钻石、VB 须为非负整数"); return; }
+    const mats: Record<string, number> = {};
+    const seen = new Set<string>();
+    for (const row of materials) {
+      const k = row.key.trim();
+      if (k === "" && row.qty.trim() === "") continue;
+      if (k === "") { setErr("材料键不能为空"); return; }
+      if (!/^\d+$/.test(row.qty.trim()) || Number(row.qty) <= 0) { setErr("材料数量须为正整数"); return; }
+      if (seen.has(k)) { setErr("材料键重复"); return; }
+      seen.add(k);
+      mats[k] = Number(row.qty);
+    }
+    if (cashN === 0 && diamondN === 0 && vbN === 0 && Object.keys(mats).length === 0) { setErr("至少填一种奖励"); return; }
+    let maxN: number | null = null;
+    if (maxUses.trim() !== "") {
+      if (!/^\d+$/.test(maxUses.trim()) || Number(maxUses) <= 0) { setErr("总兑换上限须为正整数"); return; }
+      maxN = Number(maxUses);
+    }
+    if (!/^\d+$/.test(perUserLimit.trim()) || Number(perUserLimit) <= 0) { setErr("每人限兑次数须为正整数"); return; }
+    const exp = toMs(expiresAt);
+    if (expiresAt && exp == null) { setErr("过期时间格式不正确"); return; }
+    if (note.length > 200) { setErr("备注最多 200 字"); return; }
+    const rewards: GiftCreateConfirm["rewards"] = {};
+    if (cashN > 0) rewards.cash = cashN;
+    if (diamondN > 0) rewards.diamond = diamondN;
+    if (vbN > 0) rewards.vb = vbN;
+    if (Object.keys(mats).length > 0) rewards.materials = mats;
+    setErr("");
+    setConfirm({
+      code: c,
+      rewards,
+      maxUses: maxN,
+      perUserLimit: Number(perUserLimit),
+      expiresAt: exp,
+      note,
+      overLimit: diamondN > GIFT_DIAMOND_LIMIT || vbN > GIFT_VB_LIMIT,
+    });
+  };
+
+  const doCreate = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    const body: Record<string, unknown> = {
+      rewards: confirm.rewards,
+      per_user_limit: confirm.perUserLimit,
+      idem_key: newIdemKey(),
+    };
+    if (confirm.code !== "") body.code = confirm.code;
+    if (confirm.maxUses != null) body.max_uses = confirm.maxUses;
+    if (confirm.expiresAt != null) body.expires_at = confirm.expiresAt;
+    if (confirm.note !== "") body.note = confirm.note;
+    if (confirm.overLimit) body.confirm_over_limit = true;
+    const r = await apiRequest("adminGameGiftCodeCreate", { method: "POST", body, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "创建失败")); return; }
+    const b = rec(r.json);
+    setResult({ code: str(b?.code) ?? confirm.code, status: str(b?.status) });
+    setConfirm(null);
+    setCode("");
+    setCash("");
+    setDiamond("");
+    setVb("");
+    setMaterials([]);
+    setMaxUses("");
+    setExpiresAt("");
+    setNote("");
+    flash("礼包码已创建");
+    onCreated();
+  };
+
+  const setMat = (i: number, patch: Partial<GiftMaterialRow>) => {
+    setMaterials((prev) => prev.map((row, j) => (j === i ? { ...row, ...patch } : row)));
+    setErr("");
+    setResult(null);
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Card>
+        <p className="text-[13px] leading-5 text-muted">6 位是通用码（永不过期），8 位是限时码（有过期）。不填码由服务端生成。单码单人钻石最多 500、VB 最多 50，超了要二次确认。</p>
+        <form
+          onSubmit={(e) => { e.preventDefault(); void submit(); }}
+        >
+          <Field label="礼包码（不填由服务端生成）">
+            <input className={inputClass} type="text" value={code} maxLength={8} autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+              placeholder="6 或 8 位，字母不含 O、I、L" enterKeyHint="next" onChange={(e) => { setCode(e.target.value.toUpperCase()); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label="钞票">
+            <input className={inputClass} type="text" inputMode="numeric" value={cash} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="不填为 0" enterKeyHint="next" onChange={(e) => { setCash(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label={`钻石（单码单人最多 ${GIFT_DIAMOND_LIMIT}）`}>
+            <input className={inputClass} type="text" inputMode="numeric" value={diamond} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="不填为 0" enterKeyHint="next" onChange={(e) => { setDiamond(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label={`VB（单码单人最多 ${GIFT_VB_LIMIT}）`}>
+            <input className={inputClass} type="text" inputMode="numeric" value={vb} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="不填为 0" enterKeyHint="next" onChange={(e) => { setVb(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label="材料（键与背包同口径，如 lottery_ticket）">
+            {materials.map((row, i) => (
+              <div key={i} className="mb-2 flex gap-2">
+                <input className={inputClass} type="text" value={row.key} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  placeholder="材料键" onChange={(e) => setMat(i, { key: e.target.value })} />
+                <input className={`${inputClass} w-24 shrink-0`} type="text" inputMode="numeric" value={row.qty} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  placeholder="数量" onChange={(e) => setMat(i, { qty: e.target.value })} />
+                <button type="button" className="h-11 w-11 shrink-0 rounded-full bg-subtle text-[15px] font-semibold" onClick={() => setMaterials((prev) => prev.filter((_, j) => j !== i))}>×</button>
+              </div>
+            ))}
+            {materials.length < 5 && (
+              <button type="button" className="h-9 rounded-full bg-subtle px-3 text-[13px] font-semibold" onClick={() => setMaterials((prev) => [...prev, { key: "", qty: "" }])}>+ 加一种材料</button>
+            )}
+          </Field>
+          <Field label="总兑换上限（不填为不限）">
+            <input className={inputClass} type="text" inputMode="numeric" value={maxUses} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="全服总兑换次数" enterKeyHint="next" onChange={(e) => { setMaxUses(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label="每人限兑次数">
+            <input className={inputClass} type="text" inputMode="numeric" value={perUserLimit} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              enterKeyHint="next" onChange={(e) => { setPerUserLimit(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label="过期时间（不填为永不过期）">
+            <input className={inputClass} type="datetime-local" value={expiresAt}
+              onChange={(e) => { setExpiresAt(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label="备注（可选，最多 200 字）">
+            <input className={inputClass} type="text" value={note} maxLength={200} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="建码原因" enterKeyHint="done" onChange={(e) => { setNote(e.target.value); setErr(""); }} />
+          </Field>
+          {err && <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>}
+          <PrimaryButton type="submit" disabled={busy}>{busy ? "正在创建…" : "下一步：核对"}</PrimaryButton>
+        </form>
+      </Card>
+      {confirm && (
+        <Card>
+          <p className="mb-2 text-[15px] font-medium">核对礼包码</p>
+          <p className="text-[13px] leading-5 text-muted">礼包码：{confirm.code !== "" ? confirm.code : "服务端生成"}</p>
+          <p className="text-[13px] leading-5 text-muted">奖励：{fmtRewards(confirm.rewards)}</p>
+          <p className="text-[13px] leading-5 text-muted">总兑换上限：{confirm.maxUses != null ? fmtNum(confirm.maxUses) : "不限"}</p>
+          <p className="text-[13px] leading-5 text-muted">每人限兑：{confirm.perUserLimit} 次</p>
+          <p className="text-[13px] leading-5 text-muted">过期：{fmtExpiry(confirm.expiresAt)}</p>
+          {confirm.note && <p className="text-[13px] leading-5 text-muted">备注：{confirm.note}</p>}
+          {confirm.code.length === 8 && confirm.expiresAt == null && (
+            <p className="text-[13px] leading-5 text-muted">8 位码不填过期时间，服务端默认 +30 天。</p>
+          )}
+          {confirm.code === "" && confirm.expiresAt != null && (
+            <p className="text-[13px] leading-5 text-muted">不填码且填了过期时间，服务端生成 8 位限时码。</p>
+          )}
+          {confirm.code === "" && confirm.expiresAt == null && (
+            <p className="text-[13px] leading-5 text-muted">不填码且不填过期时间，服务端生成 6 位通用码。</p>
+          )}
+          {confirm.overLimit && (
+            <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">钻石或 VB 超过单码单人上限（钻石 {GIFT_DIAMOND_LIMIT}、VB {GIFT_VB_LIMIT}）。确认后会传 confirm_over_limit，服务端放行并记审计。</p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <PrimaryButton type="button" disabled={busy} onClick={() => void doCreate()}>{busy ? "正在创建…" : confirm.overLimit ? "确认创建（超限放行）" : "确认创建"}</PrimaryButton>
+            <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setConfirm(null)}>返回修改</button>
+          </div>
+        </Card>
+      )}
+      {result && (
+        <Card>
+          <p className="text-[15px] font-medium">礼包码已创建：{result.code}</p>
+          {result.status && <p className="mt-1 text-[13px] leading-5 text-muted">状态：{giftStatusLabel(result.status)}</p>}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+type GiftCodeRow = {
+  code: string;
+  rewards: unknown;
+  maxUses: number | null;
+  usedCount: number | null;
+  perUserLimit: number | null;
+  expiresAt: number | null;
+  status: string | null;
+};
+
+function GiftCodeList({ listKey, onSelect }: { listKey: number; onSelect: (code: string) => void }) {
+  const [status, setStatus] = useState("");
+  const [q, setQ] = useState("");
+  const [applied, setApplied] = useState<{ status: string; q: string }>({ status: "", q: "" });
+  const [offset, setOffset] = useState(0);
+  const [rows, setRows] = useState<GiftCodeRow[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async (f: { status: string; q: string }, off: number) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameGiftCodeList", {
+      query: { status: f.status, q: f.q, limit: GIFT_PAGE_LIMIT, offset: off },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const body = rec(r.json);
+    const list = body && Array.isArray(body.codes) ? body.codes : [];
+    setRows(list.map((item) => {
+      const it = rec(item);
+      return {
+        code: it ? str(it.code) ?? "" : "",
+        rewards: it?.rewards ?? null,
+        maxUses: it ? num(it.max_uses) : null,
+        usedCount: it ? num(it.used_count) : null,
+        perUserLimit: it ? num(it.per_user_limit) : null,
+        expiresAt: it ? num(it.expires_at) : null,
+        status: it ? str(it.status) : null,
+      };
+    }).filter((row) => row.code !== ""));
+    setTotal(body ? num(body.total) : null);
+  };
+
+  useEffect(() => {
+    void load(applied, offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applied, offset, listKey]);
+
+  const search = () => {
+    setApplied({ status, q: q.trim() });
+    setOffset(0);
+  };
+
+  const doExport = async () => {
+    setBusy(true);
+    setErr("");
+    const r = await apiBinary("adminGameGiftCodeList", {
+      query: { status: applied.status, q: applied.q, format: "csv" },
+      timeoutMs: 30000,
+    });
+    setBusy(false);
+    if (!r.ok || !r.blob) { setErr(r.error || "导出失败"); return; }
+    const url = URL.createObjectURL(r.blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gift-codes.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Card>
+        <form
+          onSubmit={(e) => { e.preventDefault(); void search(); }}
+        >
+          <Field label="状态">
+            <Seg value={status} options={GIFT_STATUS.map((s) => ({ id: s.id, label: s.label }))} onChange={(id) => setStatus(id)} />
+          </Field>
+          <Field label="按码搜索">
+            <input className={inputClass} type="text" value={q} autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+              placeholder="输入码的一部分" enterKeyHint="search" onChange={(e) => setQ(e.target.value.toUpperCase())} />
+          </Field>
+          {err && <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>}
+          <div className="flex gap-2">
+            <PrimaryButton type="submit" disabled={busy}>{busy ? "正在查询…" : "查询"}</PrimaryButton>
+            <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => void doExport()}>导出 CSV</button>
+          </div>
+        </form>
+      </Card>
+      <Card>
+        <p className="text-[13px] leading-5 text-muted">
+          {total != null ? `共 ${fmtNum(total)} 个码` : "礼包码列表"}{busy ? "（加载中…）" : ""}
+        </p>
+        <div className="mt-2 divide-y divide-line">
+          {rows.length === 0 && !busy && <p className="py-2.5 text-[13px] text-muted">没有符合条件的礼包码。</p>}
+          {rows.map((row) => (
+            <button key={row.code} type="button" className="block w-full py-2.5 text-left" onClick={() => onSelect(row.code)}>
+              <span className="block text-[15px] font-medium">{row.code}</span>
+              <span className="block text-[13px] leading-5 text-muted">{fmtRewards(row.rewards)}</span>
+              <span className="block text-[13px] leading-5 text-muted">
+                已兑 {fmtNum(row.usedCount)}{row.maxUses != null ? ` / ${fmtNum(row.maxUses)}` : " / 不限"} · 每人 {row.perUserLimit ?? "—"} 次 · {fmtExpiry(row.expiresAt)} · {giftStatusLabel(row.status)}
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 flex gap-2">
+          <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy || offset === 0} onClick={() => setOffset((o) => Math.max(0, o - GIFT_PAGE_LIMIT))}>上一页</button>
+          <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy || rows.length < GIFT_PAGE_LIMIT} onClick={() => setOffset((o) => o + GIFT_PAGE_LIMIT)}>下一页</button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function GiftCodeDetail({ code, onBack, onChanged }: { code: string; onBack: () => void; onChanged: () => void }) {
+  const flash = useAdmin((s) => s.flash);
+  const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
+  const [claims, setClaims] = useState<Array<{ userId: number | null; nickname: string | null; claimedAt: number | null; channel: string | null }>>([]);
+  const [claimsTotal, setClaimsTotal] = useState<number | null>(null);
+  const [claimsOffset, setClaimsOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [invalidateConfirm, setInvalidateConfirm] = useState(false);
+  const [invalidatedAt, setInvalidatedAt] = useState<number | null>(null);
+
+  const load = async (off: number) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameGiftCodeDetail", {
+      params: { code },
+      query: { limit: GIFT_PAGE_LIMIT, offset: off },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "加载失败")); return; }
+    const body = rec(r.json);
+    setDetail(body);
+    const list = body && Array.isArray(body.claims) ? body.claims : [];
+    setClaims(list.map((item) => {
+      const it = rec(item);
+      return {
+        userId: it ? num(it.user_id) : null,
+        nickname: it ? str(it.nickname) : null,
+        claimedAt: it ? num(it.claimed_at) : null,
+        channel: it ? str(it.channel) : null,
+      };
+    }));
+    setClaimsTotal(body ? num(body.claims_total) : null);
+  };
+
+  useEffect(() => {
+    void load(claimsOffset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, claimsOffset]);
+
+  const doInvalidate = async () => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameGiftCodeInvalidate", {
+      method: "POST",
+      params: { code },
+      body: { idem_key: newIdemKey() },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "作废失败")); return; }
+    const body = rec(r.json);
+    setInvalidatedAt(body ? num(body.invalidated_at) : null);
+    setInvalidateConfirm(false);
+    setDetail((prev) => (prev ? { ...prev, status: "invalidated" } : prev));
+    flash("礼包码已作废");
+    onChanged();
+  };
+
+  const status = detail ? str(detail.status) : null;
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Card>
+        <p className="text-[15px] font-medium">{code}</p>
+        {err && <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>}
+        {detail ? (
+          <div className="mt-1">
+            <p className="text-[13px] leading-5 text-muted">奖励：{fmtRewards(detail.rewards)}</p>
+            <p className="text-[13px] leading-5 text-muted">已兑 {fmtNum(num(detail.used_count))}{num(detail.max_uses) != null ? ` / ${fmtNum(num(detail.max_uses))}` : " / 不限"} · 每人 {num(detail.per_user_limit) ?? "—"} 次</p>
+            <p className="text-[13px] leading-5 text-muted">过期：{fmtExpiry(num(detail.expires_at))}</p>
+            <p className="text-[13px] leading-5 text-muted">状态：{giftStatusLabel(status)}</p>
+            {str(detail.note) && <p className="text-[13px] leading-5 text-muted">备注：{str(detail.note)}</p>}
+            <p className="text-[13px] leading-5 text-muted">创建：{str(detail.created_by) ?? "—"} · {fmtTime(num(detail.created_at))}</p>
+          </div>
+        ) : (
+          <p className="mt-1 text-[13px] leading-5 text-muted">{busy ? "加载中…" : "未能加载详情。"}</p>
+        )}
+        {status === "active" && !invalidateConfirm && (
+          <div className="mt-3">
+            <button type="button" className="h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setInvalidateConfirm(true)}>作废此码</button>
+          </div>
+        )}
+        {invalidateConfirm && (
+          <div className="mt-3">
+            <p role="alert" className="text-[13px] leading-5 text-danger">作废后失效、不可恢复，已兑换的不追回。确定作废 {code} 吗？</p>
+            <div className="mt-3 flex gap-2">
+              <PrimaryButton type="button" disabled={busy} onClick={() => void doInvalidate()}>{busy ? "正在作废…" : "确认作废"}</PrimaryButton>
+              <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setInvalidateConfirm(false)}>取消</button>
+            </div>
+          </div>
+        )}
+        {invalidatedAt != null && (
+          <p className="mt-2 text-[13px] leading-5 text-muted">已作废：{fmtTime(invalidatedAt)}</p>
+        )}
+        <div className="mt-3">
+          <button type="button" className="h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" onClick={onBack}>返回列表</button>
+        </div>
+      </Card>
+      <Card>
+        <p className="text-[13px] leading-5 text-muted">兑换记录{claimsTotal != null ? `（共 ${fmtNum(claimsTotal)} 条）` : ""}</p>
+        <div className="mt-2 divide-y divide-line">
+          {claims.length === 0 && !busy && <p className="py-2.5 text-[13px] text-muted">暂无兑换记录。</p>}
+          {claims.map((c, i) => (
+            <div key={`${c.userId ?? "?"}-${c.claimedAt ?? i}`} className="py-2.5">
+              <p className="text-[15px]">{c.nickname ?? "—"}</p>
+              <p className="text-[13px] leading-5 text-muted">用户 ID：{fmtNum(c.userId)} · {fmtTime(c.claimedAt)}{c.channel ? ` · ${c.channel}` : ""}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 flex gap-2">
+          <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy || claimsOffset === 0} onClick={() => setClaimsOffset((o) => Math.max(0, o - GIFT_PAGE_LIMIT))}>上一页</button>
+          <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy || claims.length < GIFT_PAGE_LIMIT} onClick={() => setClaimsOffset((o) => o + GIFT_PAGE_LIMIT)}>下一页</button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function GiftCodeTab() {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [listKey, setListKey] = useState(0);
+  if (selected) {
+    return <GiftCodeDetail code={selected} onBack={() => setSelected(null)} onChanged={() => setListKey((k) => k + 1)} />;
+  }
+  return (
+    <>
+      <GiftCodeForm onCreated={() => setListKey((k) => k + 1)} />
+      <GiftCodeList listKey={listKey} onSelect={setSelected} />
+    </>
+  );
+}
+
 function PendingList() {
   return (
     <div className="space-y-3 px-4 pb-3 pt-3">
@@ -407,7 +916,7 @@ function PendingList() {
   );
 }
 
-type GameTab = "grant" | "round" | "series" | "other";
+type GameTab = "grant" | "round" | "series" | "gift" | "other";
 
 export function GameScreen() {
   const back = useAdmin((s) => s.back);
@@ -420,6 +929,7 @@ export function GameScreen() {
           { id: "grant", label: "发放" },
           { id: "round", label: "排行榜轮次" },
           { id: "series", label: "系列活动" },
+          { id: "gift", label: "礼包码" },
           { id: "other", label: "其他" },
         ]}
         onChange={(id) => setTab(id as GameTab)}
@@ -427,6 +937,7 @@ export function GameScreen() {
       {tab === "grant" && <GrantForm />}
       {tab === "round" && <RoundForm />}
       {tab === "series" && <SeriesForm />}
+      {tab === "gift" && <GiftCodeTab />}
       {tab === "other" && <PendingList />}
     </Screen>
   );
