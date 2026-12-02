@@ -704,7 +704,14 @@ export function createGame(db, {now, audit}) {
     const completedSeries = new Set(q.seriesCompleted.all(userId).map(r => r.series_id));
     const artistBonus = artistShopBonusFrac(userId);
     const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus)}));
-    return {shops, epsByShop, epsTotal: epsByShop.reduce((a, b) => a + b.eps, 0)};
+    const epsTotal = epsByShop.reduce((a, b) => a + b.eps, 0);
+    // 工厂收入进总收入（2026-12-02 用户定）：工厂产量 2/秒 × 级别加进玩家每秒总收入，
+    // 和店铺收入一起算总 eps，只走主界面一个一键收取。epsTotal 仍是纯店铺口径——
+    // 身份赚速门（identityInfo/computeLevelUp）、离线结算、商场升级费、榜单都吃它，
+    // 工厂收入进这些口径会冲垮校准（0.17/秒 → 2.17/秒直接越过多级赚速门），所以不动；
+    // 只有玩家实际总收入（totalEps）与主界面收取含工厂。工厂行不存在时建一行（1 级起产）。
+    const factoryEps = factoryIncomePerSec(ensureFactory(userId).level);
+    return {shops, epsByShop, epsTotal, factoryEps, totalEps: epsTotal + factoryEps};
   }
   // 卡特权读取：双卡并行，各取生效卡里最大的（离线上限 / 双倍次数 / 气泡上限均取两卡中高的）。
   // 未配置或无卡时回落到基础值。离线 +20% 不走这里（它是离线结算时单独乘的系数，见 settleOffline）。
@@ -888,7 +895,7 @@ export function createGame(db, {now, audit}) {
   }
   function rateThreshold(level) {
     if (level < 2 || level > CFG.maxLevel) return null;
-    return (10 / 60) * Math.pow(1.1, level - 2) * shopsAtLevel(level - 1);
+    return (30 / 60) * Math.pow(1.1, level - 2) * shopsAtLevel(level - 1); // 平衡 V1（2026-12-02 已批）：口径 B 基础收益 10 → 30，收入门 ×3
   }
   function identityInfo(p) {
     const level = p.level, earned = p.total_earned || 0;
@@ -1066,9 +1073,12 @@ export function createGame(db, {now, audit}) {
     return withTx(() => {
       ensureProfile(user.id);
       accrueShops(user.id);
-      const {epsByShop} = loadEconomy(user.id);
+      const {epsByShop, factoryEps, totalEps} = loadEconomy(user.id);
       const epsMap = Object.fromEntries(epsByShop.map(e => [e.shop_key, e.eps]));
       const shopRows = q.shops.all(user.id);
+      // 工厂收入进总收入（2026-12-02 用户定）：工厂待收按 last_collect_at 现算（2 小时气泡上限），
+      // 和各店待收一起构成主界面一键收取的总数；total_eps_per_sec 是顶栏应显示的每秒总收入（店铺 + 工厂）。
+      const factoryAccruedCash = factoryAccrued(ensureFactory(user.id));
       // 总资产（§E3 公式，角色信息页直用）：钞票余额 + Σ total_upgrade_spent；不计钻石/VB/材料/残值折扣
       const total_assets = (q.profile.get(user.id).cash || 0) + shopRows.reduce((a, s) => a + (s.total_upgrade_spent || 0), 0);
       const shops = shopRows.map(s => ({
@@ -1136,7 +1146,7 @@ export function createGame(db, {now, audit}) {
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
       const onlineSeconds = onlineToday(user.id, now());
-      return {total_assets, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id)};
+      return {total_assets, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: factoryAccruedCash, total_eps_per_sec: totalEps};
     });
   }
 
@@ -1198,32 +1208,9 @@ export function createGame(db, {now, audit}) {
       const f = ensureFactory(user.id);
       return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
-        accrued_cash: factoryAccrued(f), next_press_cost: factoryNextPressCost(f.level, f.presses),
+        next_press_cost: factoryNextPressCost(f.level, f.presses),
         level_total_cost: factoryLevelTotal(f.level), state: 'open'}], research: []};
     });
-  }
-
-  // 工厂收钱（§J 关卡收钱口，主聊 2026-12-02 04:11 定为独立端点，不复用 levels/upgrade）：
-  // 与店铺收钱 #3 同模型——按时间现算、进钞票、写流水（reason 'collect'，ref 工厂 key）、计入 total_earned 与每日收钱任务；
-  // 幂等：客户端 POST 自动带 idem_key（api.js realFetch），重放返回首次结果，last_collect_at 不重复推进。
-  function levelsCollect(user, b = {}) {
-    const idemKey = reqIdem(b);
-    return writeOp(user.id, idemKey, () => {
-      ensureProfile(user.id);
-      const f = ensureFactory(user.id);
-      const amt = factoryAccrued(f);
-      const t = now();
-      q.updFactoryCollect.run(t, t, user.id, f.factory_key);
-      let p = q.profile.get(user.id);
-      if (amt > 0) {
-        p = applyDelta(p, {cash: amt}, 'collect', f.factory_key, idemKey);
-        addEarned(user.id, amt);
-        bumpDaily(user.id, 'collect_3');
-      } else {
-        recordLedger(user.id, 'collect', f.factory_key, idemKey);
-      }
-      return {collected_cash: amt, cash: p.cash};
-    }, () => ({collected_cash: 0, cash: q.profile.get(user.id).cash}));
   }
 
   // 工厂按压（POST /api/game/levels/press，2026-12-02 后端补口；与客户端 mock press() 同规则）：
@@ -1287,6 +1274,10 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 3. 收钱 ----
+  // 主界面一键收取（唯一拿钞票的地方，2026-12-02 用户定）：店铺待收 + 工厂待收一次全收走。
+  // 工厂收入进总收入——工厂产量 2/秒 × 级别按 last_collect_at 现算（2 小时气泡上限），
+  // 只在 shop_key='all'（一键收取）时并入；单店收钱只收该店，不碰工厂。工厂单独的
+  // 待收池与 levels/collect 口已去掉，工厂不再单独收钱。按压（研发进度/伙伴经验）不受影响。
   function collect(user, b = {}) {
     const idemKey = reqIdem(b);
     const shopKey = b.shop_key ? String(b.shop_key) : 'all';
@@ -1302,6 +1293,13 @@ export function createGame(db, {now, audit}) {
         q.updShop.run(s.level, 0, t, user.id, s.shop_key);
         return {shop_key: s.shop_key, cash: s.accrued_cash};
       });
+      let factoryCash = 0;
+      if (shopKey === 'all') {
+        const f = ensureFactory(user.id);
+        factoryCash = factoryAccrued(f);
+        if (factoryCash > 0) q.updFactoryCollect.run(t, t, user.id, f.factory_key);
+        collected += factoryCash;
+      }
       let p = q.profile.get(user.id);
       if (collected > 0) {
         p = applyDelta(p, {cash: collected}, 'collect', shopKey, idemKey);
@@ -1311,8 +1309,8 @@ export function createGame(db, {now, audit}) {
         recordLedger(user.id, 'collect', shopKey, idemKey);
       }
       maybeGenerateEvent(user.id);
-      return {collected_cash: collected, per_shop: perShop, cash: p.cash};
-    }, () => ({collected_cash: 0, per_shop: [], cash: q.profile.get(user.id).cash}));
+      return {collected_cash: collected, per_shop: perShop, factory_cash: factoryCash, cash: p.cash};
+    }, () => ({collected_cash: 0, per_shop: [], factory_cash: 0, cash: q.profile.get(user.id).cash}));
   }
 
   // ---- 4. 升级店铺 / 设备 ----
@@ -1344,7 +1342,7 @@ export function createGame(db, {now, audit}) {
       const row = q.item.get(user.id, shopKey, itemKey);
       const lv = row ? row.level : 0;
       if (lv >= CFG.itemMaxLevel) fail(400, 'ITEM_MAX_LEVEL', '设备已满级');
-      const cost = Math.ceil(cfg.baseCashPerMin * 10 * (lv + 1));
+      const cost = Math.ceil(cfg.baseCashPerMin * 20 * (lv + 1)); // 平衡 V1（2026-12-02 已批）：设备升级费系数 10 → 20，费用 ×6
       p = applyDelta(p, {cash: -cost}, 'upgrade', `${shopKey}:${itemKey}`, idemKey);
       q.upsertItem.run(user.id, shopKey, itemKey, lv + 1);
       q.addShopSpent.run(cost, user.id, shopKey); // 设备升级费也计入累计升级投入（OQ-14）
@@ -3392,7 +3390,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsCollect, levelsPress, mall, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, mall, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
