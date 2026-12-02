@@ -2040,7 +2040,7 @@ test('商场 GET /api/game/mall：#19 读口，人气实时算、升级费按当
   assert.equal(m.j.mall_level, 1);
   assert.equal(m.j.popularity_cap, 100000);
   assert.equal(m.j.shop_limit, 6);
-  assert.equal(m.j.shop_limit_defined, 6);
+  assert.equal(m.j.shop_limit_defined, 20, '已定义店 20 家（2026-12-03 20 店全上）');
   assert.equal(m.j.income_bonus_pct, 1, '商场等级 ×1% 进 eps（商场升级 V1，主聊 2026-12-02 22:23 定）');
   const pop = db().prepare(`SELECT (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=?) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=?) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=?) AS p`).get(uid, uid, uid).p;
   assert.equal(m.j.popularity, pop, '人气与库里实时算的一致');
