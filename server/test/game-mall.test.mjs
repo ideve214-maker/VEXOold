@@ -1,7 +1,7 @@
 // 商城新增 V1（2026-12-02 主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆/宴会商城展示 + 限购
 // 跑法：NODE_TEST_CONTEXT=1 node test/game-mall.test.mjs（:memory: 库，不碰线上）
 // 覆盖：① store() 返四店 + 5 页签 + 三币余额；② 钻石礼包买成功/钻石不足/日限 1/5000 档 30 天称号；
-// ③ 商战商城买成功/60 级门/商战币不足/日限 5/周限 1/月限 1/称号；④ 会馆 sku 未加会馆 → NOT_IN_GUILD（会馆商城已随 item 4 会馆系统上线）/宴会 sku → LEVEL_LOW（宴会商城已随 item 4 宴会系统上线，30 级门）；
+// ③ 商战商城买成功/3 人才门/商战币不足/日限 5/周限 1/月限 1/称号；④ 会馆 sku 未加会馆 → NOT_IN_GUILD（会馆商城已随 item 4 会馆系统上线）/宴会 sku → LEVEL_LOW（宴会商城已随 item 4 宴会系统上线，30 级门）；
 // ⑤ 未知 sku → BAD_SKU；⑥ 幂等重放（钻石礼包 + 纯材料商战单）不双扣双发。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +59,7 @@ test('store() 返四店 + 5 页签 + 三币余额（新号三币全 0）', async
   assert.equal(g.unlock_level, 1);
   const b = r.j.banquet_shop.find(x => x.sku === 'banquet_fish_small');
   assert.equal(b.price_diamond, 200);
-  assert.equal(r.j.mall_tabs.find(t => t.key === 'war').require_level, 60);
+  assert.equal(r.j.mall_tabs.find(t => t.key === 'war').require_staff, 3);
   assert.equal(r.j.mall_tabs.find(t => t.key === 'banquet').require_level, 30);
 });
 
@@ -101,15 +101,16 @@ test('钻石礼包：买成功 + 钻石不足 + 日限 1 + 5000 档 30 天称号
   assert.ok(t.expires_at > Date.now() + 29 * 86400 * 1000 && t.expires_at <= Date.now() + 30 * 86400 * 1000, '30 天有效期，实测 ' + t.expires_at);
 });
 
-test('商战商城：60 级门 + 商战币不足 + 买成功 + 日限 5 + 周限 1 + 月限 1 + 称号', async () => {
+test('商战商城：3 人才门 + 商战币不足 + 买成功 + 日限 5 + 周限 1 + 月限 1 + 称号', async () => {
   const {tok, uid} = await regUser(3);
   giveMat(uid, 'war_coin', 1000);
-  // 60 级门：新号 1 级
+  // 3 人才门：新号只有林小满 1 名
   const r0 = await buy(tok, 'war_challenge_card');
   assert.equal(r0.s, 400);
-  assert.equal(r0.j.error.code, 'LEVEL_LOW', JSON.stringify(r0.j));
-  // 商战币不足
-  setProfile(uid, 'UPDATE game_profiles SET level=60 WHERE user_id=?');
+  assert.equal(r0.j.error.code, 'WAR_LOCKED', JSON.stringify(r0.j));
+  // 商战币不足（再招 2 名人才解锁）
+  srv.db.prepare('INSERT INTO game_staff(user_id,staff_key,star,assigned_shop_key,obtained_at,obtained_via) VALUES(?,?,1,NULL,?,?)').run(uid, 'sutang', Date.now(), 'test');
+  srv.db.prepare('INSERT INTO game_staff(user_id,staff_key,star,assigned_shop_key,obtained_at,obtained_via) VALUES(?,?,1,NULL,?,?)').run(uid, 'guwanqing', Date.now(), 'test');
   srv.db.prepare("UPDATE game_materials SET count=10 WHERE user_id=? AND material_key='war_coin'").run(uid);
   const r1 = await buy(tok, 'war_challenge_card');
   assert.equal(r1.s, 400);
@@ -173,7 +174,10 @@ test('会馆 sku 未加会馆 → NOT_IN_GUILD；宴会 sku 未满 30 级 → LE
 
 test('幂等重放不双扣双发（钻石礼包 + 纯材料商战单）', async () => {
   const {tok, uid} = await regUser(5);
-  setProfile(uid, 'UPDATE game_profiles SET diamond=1000, level=60 WHERE user_id=?');
+  setProfile(uid, 'UPDATE game_profiles SET diamond=1000 WHERE user_id=?');
+  // 商战解锁：3 名人才（开局林小满 + 再招 2 名）
+  srv.db.prepare('INSERT INTO game_staff(user_id,staff_key,star,assigned_shop_key,obtained_at,obtained_via) VALUES(?,?,1,NULL,?,?)').run(uid, 'sutang', Date.now(), 'test');
+  srv.db.prepare('INSERT INTO game_staff(user_id,staff_key,star,assigned_shop_key,obtained_at,obtained_via) VALUES(?,?,1,NULL,?,?)').run(uid, 'guwanqing', Date.now(), 'test');
   giveMat(uid, 'war_coin', 1000);
   // 钻石礼包重放
   const k1 = idem();
