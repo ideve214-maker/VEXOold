@@ -54,9 +54,10 @@ export function createGame(db, {now, audit}) {
     insTask: db.prepare('INSERT OR IGNORE INTO game_tasks(user_id,task_key,progress,status,day_key) VALUES(?,?,?,?,?)'),
     updTask: db.prepare('UPDATE game_tasks SET progress=?,status=? WHERE user_id=? AND task_key=? AND day_key=?'),
     records: db.prepare('SELECT * FROM game_minigame_records WHERE user_id=? ORDER BY played_at DESC LIMIT 100'),
-    insRecord: db.prepare('INSERT INTO game_minigame_records(user_id,game_key,score,stars,cash_earned,played_at) VALUES(?,?,?,?,?,?)'),
+    insRecord: db.prepare('INSERT INTO game_minigame_records(user_id,game_key,shop_key,score,stars,cash_earned,played_at) VALUES(?,?,?,?,?,?,?)'),
     bestScore: db.prepare('SELECT score, stars FROM game_minigame_records WHERE user_id=? AND game_key=? ORDER BY score DESC LIMIT 1'),
-    todayCount: db.prepare('SELECT COUNT(*) AS n FROM game_minigame_records WHERE user_id=? AND game_key=? AND played_at>=?'),
+    // 小游戏结算 V1：双倍次数按店算（无卡 5/月卡 7/年卡 10，双卡取高）——当日按店计数，旧行 shop_key 为 NULL 不计入
+    todayCountByShop: db.prepare('SELECT COUNT(*) AS n FROM game_minigame_records WHERE user_id=? AND shop_key=? AND played_at>=?'),
     totals: db.prepare('SELECT COUNT(*) AS games, COALESCE(SUM(cash_earned),0) AS cash FROM game_minigame_records WHERE user_id=?'),
     pendingEvent: db.prepare("SELECT * FROM game_events WHERE user_id=? AND status='pending' ORDER BY created_at DESC LIMIT 1"),
     eventById: db.prepare('SELECT * FROM game_events WHERE id=? AND user_id=?'),
@@ -3147,7 +3148,7 @@ export function createGame(db, {now, audit}) {
       const seed = randomInt(1, 2147483647);
       const t = now();
       sessions.set(sessionId, {userId: user.id, gameKey, shopKey, purpose: 'play', seed, createdAt: t, expiresAt: t + CFG.sessionTtlMs});
-      const playedToday = q.todayCount.get(user.id, gameKey, shanghaiDayStart(t)).n;
+      const playedToday = q.todayCountByShop.get(user.id, shopKey, shanghaiDayStart(t)).n;
       const doublePerDay = cardPerk(user.id, 'doublePerDay', CFG.doubleRewardPerDay);
       recordLedger(user.id, 'minigame_start', sessionId, idemKey);
       return {session_id: sessionId, seed, duration_sec: cfg.durationSec, double_reward_left: Math.max(0, doublePerDay - playedToday)};
@@ -3155,6 +3156,14 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 10. 交结算 ----
+  // 小游戏结算 V1（minigame-settlement-design-v1.md，用户 2026-12-03 06:30 定⑦）：
+  // 钞票 = 该店小时收入（eps/秒 ×3600，含委派/打理/商场等全部加成）× 星率（3★ 20% / 2★ 10% / 1★ 5% / 0★ 0），向上取整；
+  // 双倍次数内的局钞票 ×2（只翻钞票：三星 = 小时收入 ×40% 的口径，取“基础奖励 ×2”字面算，例 1845.9/小时三星双倍 = 370×2 = 740）；
+  // 阅历按星 10/15/20（0★ 0）；口碑 3★ +10 其余 0；随机材料 3★ ×1；新鲜度 3★ ×2 仅生鲜/美妆；失败（0★）0 钞票 0 阅历，不扣不罚。
+  // 双倍次数按店算（无卡 5/月卡 7/年卡 10，双卡取高，cardPerk 取 max），每天 0 点（上海）刷新；进货对局不吃双倍、不发钞票
+  // （箱数 + 成本 + 阅历 + 新鲜度按新口径：新鲜度仅生鲜/美妆三星 ×2，旧“每局 ×2、三星 ×4、全进货店”作废）。
+  // 注意：结算仍走本口（session 验分防刷），设计稿写的 POST /api/game/minigame/settle {shop_id, game_key, score, stars}
+  // 是同一结算步骤的简写——不另开无 session 的信任前端星级口。
   function minigameFinish(user, b = {}) {
     const idemKey = reqIdem(b);
     const sessionId = reqStr(b, 'session_id', 128);
@@ -3176,13 +3185,12 @@ export function createGame(db, {now, audit}) {
       const computed = Math.max(0, done * cfg.scorePerDone + maxCombo * cfg.scorePerCombo + errors * cfg.scorePerError);
       if (!isInt(scoreClaim) || scoreClaim !== computed) fail(400, 'INVALID_SCORE', '分数与操作记录对不上');
       const t = now();
-      const playedToday = q.todayCount.get(user.id, s.gameKey, shanghaiDayStart(t)).n;
-      const doubleReward = playedToday < cardPerk(user.id, 'doublePerDay', CFG.doubleRewardPerDay);
-      const baseCash = Math.floor(computed / cfg.cashPerScore);
-      const cashEarned = doubleReward ? baseCash * 2 : baseCash;
       const stars = computed >= cfg.starAt[3] ? 3 : computed >= cfg.starAt[2] ? 2 : computed >= cfg.starAt[1] ? 1 : 0;
       const expGained = cfg.expByStars[stars] ?? 0; // #10 通用响应补 exp_gained（§A0/§E8：按星给阅历，0★ 0/1★ 10/2★ 15/3★ 20）
-      // 进货对局（#18 开局，purpose=restock）：星级→箱数，不发钞票/碎片、不吃双倍；
+      const doublePerDay = cardPerk(user.id, 'doublePerDay', CFG.doubleRewardPerDay);
+      const playedToday = q.todayCountByShop.get(user.id, s.shopKey, shanghaiDayStart(t)).n;
+      const doubleLeftAfter = Math.max(0, doublePerDay - playedToday - 1);
+      // 进货对局（#18 开局，purpose=restock）：星级→箱数，不发钞票、不吃双倍；
       // 按实际补进的小时数收费（基础每分钟收益 ×720×60%×补进小时/12），货架顶满 12h。
       if (s.purpose === 'restock') {
         const boxes = CFG.restockBoxesByStars[stars] ?? 1;
@@ -3191,31 +3199,37 @@ export function createGame(db, {now, audit}) {
         const perMin = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === s.shopKey)?.eps || 0) * 60;
         const cost = Math.ceil(perMin * CFG.restockCostMin * CFG.restockCostRate * (hoursAdded / CFG.shelfFullHours));
         let p = applyDelta(p0, {cash: -cost}, 'restock', s.shopKey, idemKey);
-        // 进货上架小游戏产新鲜度（材料 V3 §2.5）：每局 ×2，三星 ×4（只在 #18 进货对局结算时给）
-        const freshnessGained = stars >= 3 ? CFG.restockFreshness.threeStar : CFG.restockFreshness.perGame;
-        addMaterial(user.id, 'freshness', freshnessGained);
+        // 新鲜度（结算 V1）：仅生鲜超市/美妆精品店三星 ×2；其余星/其余店 0
+        const freshnessGained = (stars >= 3 && CFG.minigameFreshness.shops.includes(s.shopKey)) ? CFG.minigameFreshness.threeStar : 0;
+        if (freshnessGained) addMaterial(user.id, 'freshness', freshnessGained);
         setStock(user.id, s.shopKey, stock.stock_hours + hoursAdded, t);
-        q.insRecord.run(user.id, s.gameKey, computed, stars, 0, t);
+        q.insRecord.run(user.id, s.gameKey, s.shopKey, computed, stars, 0, t);
         p = grantExp(p, expGained); // 阅历按星给（TEST-004：1★ 10 / 2★ 15 / 3★ 20 / 0★ 0）
         bumpDaily(user.id, 'minigame_2');
         refreshMainTasks(user.id);
         const after = getStock(user.id, s.shopKey);
-        return {score: computed, stars, boxes_received: boxes, hours_added: hoursAdded, stock_hours: after.stock_hours, restock_cost: cost, freshness_gained: freshnessGained, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level};
+        return {score: computed, stars, boxes_received: boxes, hours_added: hoursAdded, stock_hours: after.stock_hours, restock_cost: cost, freshness_gained: freshnessGained, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward_left: doubleLeftAfter};
       }
-      const repGain = stars * 5;
-      const shards = CFG.minigameShards[stars];
-      q.insRecord.run(user.id, s.gameKey, computed, stars, cashEarned, t);
+      const doubleReward = playedToday < doublePerDay;
+      const hourly = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === s.shopKey)?.eps || 0) * 3600;
+      const baseCash = Math.ceil(hourly * (CFG.minigameCashPct[stars] ?? 0));
+      const cashEarned = doubleReward ? baseCash * 2 : baseCash;
+      const repGain = stars >= 3 ? 10 : 0;
+      const randomMatGained = stars >= 3 ? 1 : 0;
+      const freshnessGained = (stars >= 3 && CFG.minigameFreshness.shops.includes(s.shopKey)) ? CFG.minigameFreshness.threeStar : 0;
+      q.insRecord.run(user.id, s.gameKey, s.shopKey, computed, stars, cashEarned, t);
       let p = applyDelta(p0, {cash: cashEarned, reputation: repGain}, 'minigame', sessionId, idemKey);
       addEarned(user.id, cashEarned);
-      addMaterial(user.id, 'star_shard', shards);
+      if (randomMatGained) grantMaterials(user.id, {random_material: 1});
+      if (freshnessGained) addMaterial(user.id, 'freshness', freshnessGained);
       p = grantExp(p, expGained); // 阅历按星给（TEST-004：1★ 10 / 2★ 15 / 3★ 20 / 0★ 0）
       bumpDaily(user.id, 'minigame_2');
       refreshMainTasks(user.id);
       const best = q.bestScore.get(user.id, s.gameKey);
-      return {score: computed, stars, cash_earned: cashEarned, reputation_gained: repGain, best_score: best ? best.score : computed, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward: doubleReward};
+      return {score: computed, stars, cash_earned: cashEarned, reputation_gained: repGain, random_material_gained: randomMatGained, freshness_gained: freshnessGained, best_score: best ? best.score : computed, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward: doubleReward, double_reward_left: doubleLeftAfter};
     }, () => {
       const p = q.profile.get(user.id);
-      return {score: 0, stars: 0, cash_earned: 0, reputation_gained: 0, best_score: 0, exp_gained: 0, cash: p.cash, exp: p.exp, level: p.level, double_reward: false};
+      return {score: 0, stars: 0, cash_earned: 0, reputation_gained: 0, random_material_gained: 0, freshness_gained: 0, best_score: 0, exp_gained: 0, cash: p.cash, exp: p.exp, level: p.level, double_reward: false, double_reward_left: 0};
     });
   }
 
