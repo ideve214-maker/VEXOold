@@ -82,6 +82,7 @@ export function createGame(db, {now, audit}) {
     // 自动研发 V1（auto-rd-v1.md）：当日按压数 = 手动 factory_press + 自动 factory_press_auto 两路流水之和；
     // last_press_at 存 game_auto_rd（无行 = 开关默认开，首次 tick 只锚定不补算）。
     pressesToday: db.prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason IN ('factory_press','factory_press_auto') AND created_at>=?"),
+    cheerTodayCount: db.prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason='artist_cheer' AND ref_id=? AND created_at>=?"),
     autoRdGet: db.prepare('SELECT * FROM game_auto_rd WHERE user_id=?'),
     autoRdClear: db.prepare('UPDATE game_auto_rd SET last_press_at=NULL WHERE user_id=?'),
     autoRdUpsert: db.prepare('INSERT INTO game_auto_rd(user_id,enabled,last_press_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, last_press_at=excluded.last_press_at'),
@@ -1333,7 +1334,7 @@ export function createGame(db, {now, audit}) {
         guest_gained: g ? g.gain : gain, banquet_coin: coinRow ? coinRow.count : 0};
     });
   }
-  // ---- 宴会商店购买（POST /api/game/banquet/shop/buy；只卖宴会商城的 15 件，走 storeBuy 同一套限购/扣费）----
+  // ---- 宴会商店购买（POST /api/game/banquet/shop/buy；只卖宴会商城的 18 件，走 storeBuy 同一套限购/扣费）----
   function banquetShopBuy(user, b = {}) {
     const sku = reqStr(b, 'sku');
     if (!CFG.banquetShop.find(x => x.sku === sku)) fail(404, 'BAD_SKU', '商品不存在');
@@ -3315,7 +3316,7 @@ export function createGame(db, {now, audit}) {
         series: CFG.blindbox.series.map(s => ({series_key: s.key, name: s.name, price_cash: s.priceCash, prizes: s.prizes})),
         mythic: CFG.blindbox.mythic,
       },
-      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 15 件 + 5 页签。
+      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 18 件 + 香水商城 3 件 + 5 页签。
       // 与前端 mock.js 的 DIAMOND_PACKS / WAR_SHOP / GUILD_SHOP / BANQUET_SHOP 同源，后端是唯一真源。
       // 会馆/宴会两店本批只供展示（买口随 item 4 会馆/宴会系统落）；未落之前对应页签按 locked_text 显示锁定态。
       mall_tabs: CFG.mallTabs,
@@ -3323,6 +3324,7 @@ export function createGame(db, {now, audit}) {
       war_shop: CFG.warShop,
       guild_shop: CFG.guildShop,
       banquet_shop: CFG.banquetShop,
+      perfume_shop: CFG.perfumeShop,
     };
   }
 
@@ -3427,9 +3429,9 @@ export function createGame(db, {now, audit}) {
       // 钻石/钞票进同一笔流水（reason 'store_buy'，ref = sku）；钻石礼包的钞票、商战/会馆商城的钻石 ×50/×200 都是具名定额，
       // {admin: true}——钻石数是服务端按商品档定额的，不是玩家自选（与 VB 礼包、mailClaim 的具名奖励同口径）。
       // 纯材料交易（不走 applyDelta）也要 recordLedger 写一行零流水锚定 idem_key，否则重放会双扣双发。
-      // 宴会商城：15 件随 item 4 宴会系统落（Banquet V3 §四）：宴会币商品扣 banquet_coin 材料，
+      // 宴会商城：18 件随 item 4 宴会系统落（Banquet V3 §四）+ P1 ② 香水三档（perfume-three-tiers-v1.md）：宴会币商品扣 banquet_coin 材料，
       // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku);
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku);
       if (mallItem) {
         const isDiamond = mallItem.price_diamond != null;
         const isGuild = mallItem.price_guild_coin != null;
@@ -4366,6 +4368,12 @@ export function createGame(db, {now, audit}) {
     return writeOp(user.id, idemKey, () => {
       const row = q.artistOne.get(user.id, artistKey);
       if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      // 胶卷（P1 ③，item-usage-v1.md §一 + 拍戏机制 V1.2）：拍 1 部戏耗胶卷 ×1，无则 FILM_ROLL_SHORT。
+      // 行为变更：此前 shoot 不耗胶卷；用户现 0 胶卷，拍戏会开始失败（来源：会馆店 ×5/100 会馆币、宴会店 ×1/5 宴会币；
+      // 设计说的影视城商店 500 钞票那路代码里没有，缺口已报回主聊）。
+      const film = q.material.get(user.id, 'film_roll');
+      if (!film || film.count < 1) fail(400, 'FILM_ROLL_SHORT', '胶卷不足');
+      addMaterial(user.id, 'film_roll', -1);
       // 配角：V1.2 §五，从其他已拥有艺人里均匀随机抽最多 2 名（不足 3 名有几名配几名；配角魅力不进公式）
       const others = q.artistsAll.all(user.id).filter(a => a.artist_key !== artistKey);
       const supporting = [];
@@ -4422,6 +4430,85 @@ export function createGame(db, {now, audit}) {
       const row = q.artistOne.get(user.id, artistKey);
       const t = CFG.artistTiers[row.tier] || CFG.artistTiers[1];
       return {artist_key: artistKey, tier: row.tier, tier_name: t.name};
+    });
+  }
+
+  // ---- 香水使用（P1 ②，perfume-three-tiers-v1.md §三）：耗 1 瓶香水，艺人魅力 +1/+10/+20，不限每天使用次数 ----
+  function artistPerfume(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const artistKey = reqStr(b, 'artist_key');
+    const perfumeKey = reqStr(b, 'perfume_key');
+    const charmGain = CFG.perfumeCharm[perfumeKey];
+    if (charmGain == null) fail(400, 'BAD_PARAM', '香水不存在');
+    return writeOp(user.id, idemKey, () => {
+      const row = q.artistOne.get(user.id, artistKey);
+      if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      addMaterial(user.id, perfumeKey, -1); // 不足 → 400 INSUFFICIENT_MATERIAL
+      q.updArtistCharm.run(row.charm + charmGain, user.id, artistKey);
+      recordLedger(user.id, 'artist_perfume', `${artistKey}:${perfumeKey}`, idemKey);
+      return {artist_key: artistKey, perfume_key: perfumeKey, charm_gained: charmGain, charm: row.charm + charmGain};
+    }, () => {
+      const row = q.artistOne.get(user.id, artistKey);
+      return {artist_key: artistKey, perfume_key: perfumeKey, charm_gained: charmGain, charm: row ? row.charm : null};
+    });
+  }
+
+  // ---- 魅力点使用（P1 ③，item-usage-v1.md §二）：耗 charm_point ×count（1..10），艺人魅力 += count ----
+  function artistCharmPoint(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const artistKey = reqStr(b, 'artist_key');
+    const count = b && b.count != null ? Number(b.count) : 1;
+    if (!Number.isInteger(count) || count < 1 || count > 10) fail(400, 'BAD_PARAM', 'count 须为 1..10 的整数');
+    return writeOp(user.id, idemKey, () => {
+      const row = q.artistOne.get(user.id, artistKey);
+      if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      addMaterial(user.id, 'charm_point', -count); // 不足 → 400 INSUFFICIENT_MATERIAL
+      q.updArtistCharm.run(row.charm + count, user.id, artistKey);
+      recordLedger(user.id, 'artist_charm_point', artistKey, idemKey);
+      return {artist_key: artistKey, count, charm_gained: count, charm: row.charm + count};
+    }, () => {
+      const row = q.artistOne.get(user.id, artistKey);
+      return {artist_key: artistKey, count, charm_gained: count, charm: row ? row.charm : null};
+    });
+  }
+
+  // ---- 应援荧光棒（P1 ③，item-usage-v1.md §一）：耗 1 根，艺人魅力 +20；好感 +5 已删（后端无 favor 字段，V1 不建好感系统）；每艺人每天上限 3 根（ledger reason 'artist_cheer' 计数） ----
+  function artistCheer(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const artistKey = reqStr(b, 'artist_key');
+    return writeOp(user.id, idemKey, () => {
+      const row = q.artistOne.get(user.id, artistKey);
+      if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      const today = q.cheerTodayCount.get(user.id, artistKey, dayStartMs(dayKey(now()))).n;
+      if (today >= 3) fail(400, 'CHEER_DAILY_LIMIT', '今日已送满 3 根');
+      addMaterial(user.id, 'cheer_stick', -1); // 不足 → 400 INSUFFICIENT_MATERIAL
+      q.updArtistCharm.run(row.charm + 20, user.id, artistKey);
+      recordLedger(user.id, 'artist_cheer', artistKey, idemKey);
+      return {artist_key: artistKey, charm_gained: 20, charm: row.charm + 20, cheered_today: today + 1};
+    }, () => {
+      const row = q.artistOne.get(user.id, artistKey);
+      const today = q.cheerTodayCount.get(user.id, artistKey, dayStartMs(dayKey(now()))).n;
+      return {artist_key: artistKey, charm_gained: 20, charm: row ? row.charm : null, cheered_today: today};
+    });
+  }
+
+  // ---- 资质经验使用（P1 ③，item-usage-v1.md §二；主聊 2026-12-03 05:00 裁定：+1 按字面给 +1 aptitude_exp 货币）----
+  // 字面实现：选 1 名人才，耗 1 个资质经验、给 1 个资质经验货币，净变 0（设计“+1”与现有 staffSkillUpgrade 10×等级升一级对不上；
+  // 裁定只说给 +1 货币，未说改消耗。净 0 的后果已报回主聊，如需真有效果等再裁——不要自己改成免耗或改技能）。
+  function staffAptitudeExp(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const staffKey = reqStr(b, 'staff_key');
+    return writeOp(user.id, idemKey, () => {
+      const row = q.staffOne.get(user.id, staffKey);
+      if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+      addMaterial(user.id, 'aptitude_exp', -1); // 不足 → 400 INSUFFICIENT_MATERIAL
+      addMaterial(user.id, 'aptitude_exp', 1);
+      recordLedger(user.id, 'staff_aptitude_exp', staffKey, idemKey);
+      const apt = q.material.get(user.id, 'aptitude_exp');
+      return {staff_key: staffKey, granted: 1, consumed: 1, aptitude_exp: apt ? apt.count : 0};
+    }, () => {
+      const apt = q.material.get(user.id, 'aptitude_exp');
+      return {staff_key: staffKey, granted: 1, consumed: 1, aptitude_exp: apt ? apt.count : 0};
     });
   }
 
@@ -5233,7 +5320,7 @@ export function createGame(db, {now, audit}) {
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
-    film, filmShoot, filmPromote,
+    film, filmShoot, filmPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
     guildManagers, settleGuildRanking,
