@@ -2145,7 +2145,8 @@ export function createGame(db, {now, audit}) {
   // 每次按压花下次按压费（next_press_cost），+伙伴经验（随关卡走，partner-exp-recalc-v1.md §二表）；
   // 每 20 次按压完成一条生产线，阅历 +10（走 grantExp，§E8 双门槛）；满 120 次升 1 级、按压清零。
   // 培训按钮调同一口（前端只改 toast 文案）。幂等：重放返回当前工厂状态，不重复扣费。
-  // 自动研发 V1（auto-rd-v1.md）：每天最多 120 次（手动+自动共享硬上限，超了不再按压，见 PRESS_DAILY_CAP）。
+  // 自动研发 V1（auto-rd-v1.md）：按压次数无每日上限（用户 2026-12-02 23:44 定：
+  // 120 次是每关的按压数，满 120 升关，不是每天的上限；PRESS_DAILY_CAP 已删，每按一次都给经验）。
   function pressesTodayCount(userId) {
     return q.pressesToday.get(userId, dayStartMs(dayKey(now()))).n;
   }
@@ -2186,7 +2187,6 @@ export function createGame(db, {now, audit}) {
     const training = b.training === true;
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
-      if (pressesTodayCount(user.id) >= CFG.autoRd.dailyCap) fail(400, 'PRESS_DAILY_CAP', '今日研发按压已达上限（120 次/天）');
       const r = applyOnePress(user.id, idemKey, 'factory_press', training);
       if (!r.ok) fail(400, r.code, r.code === 'CASH_SHORT' ? '钞票不足' : '特训感悟不足');
       const {ok, ...rest} = r;
@@ -2204,8 +2204,7 @@ export function createGame(db, {now, audit}) {
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 重写版）：月卡/年卡都是一秒按一次；
   // 年卡只要在线就按（任意界面都按），月卡必须待在工厂界面才按（离开停）——懒结算：
   // levels()（工厂页读）两种卡都补算，state()（主界面读）只补算年卡；首次 tick 只锚定，不补算过往；
-  // 开关关着期间不补算——重开时锚定到当前时间；钞票不够停在当次，不欠费；到上限的按压不排队，下次不补。
-  // 每天最多 120 次（与手动按压共享硬上限，1 秒/次 → 2 分钟按完）。
+  // 开关关着期间不补算——重开时锚定到当前时间；钞票不够停在当次，不欠费；按压次数无每日上限。
   function autoRdScope(cards) {
     return cards.yearly ? 'anywhere' : (cards.monthly ? 'factory' : 'none');
   }
@@ -2221,7 +2220,7 @@ export function createGame(db, {now, audit}) {
     const row = q.autoRdGet.get(userId);
     const enabled = row ? !!row.enabled : true;
     return {available: interval > 0, enabled, interval_sec: interval, scope: autoRdScope(cards),
-      presses_today: pressesTodayCount(userId), presses_limit: CFG.autoRd.dailyCap,
+      presses_today: pressesTodayCount(userId),
       next_press_at: (interval > 0 && enabled && row && row.last_press_at) ? row.last_press_at + interval * 1000 : null,
       last_press_at: row ? row.last_press_at : null};
   }
@@ -2246,19 +2245,14 @@ export function createGame(db, {now, audit}) {
     }
     const due = Math.floor((t - row.last_press_at) / (interval * 1000));
     if (due <= 0) return null;
-    const remaining = CFG.autoRd.dailyCap - pressesTodayCount(userId);
-    if (remaining <= 0) {
-      q.autoRdUpsert.run(userId, row.enabled, t);
-      return {applied: 0, capped: true};
-    }
-    const n = Math.min(due, remaining);
+    const n = due; // 无每日上限：应到的全按，钞票不够才停
     let applied = 0;
     for (let i = 0; i < n; i++) {
       const r = applyOnePress(userId, `auto_rd:${userId}:${t}:${i}`, 'factory_press_auto');
       if (!r.ok) break;
       applied++;
     }
-    // 锚点按整个应到窗口推进（没按上的——钞票不够/到上限——不排队，下次不补）。
+    // 锚点按整个应到窗口推进（没按上的——钞票不够——不排队，下次不补）。
     q.autoRdUpsert.run(userId, row.enabled, row.last_press_at + due * interval * 1000);
     return {applied};
   }
