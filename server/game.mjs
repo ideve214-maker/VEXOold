@@ -85,6 +85,9 @@ export function createGame(db, {now, audit}) {
     autoRdGet: db.prepare('SELECT * FROM game_auto_rd WHERE user_id=?'),
     autoRdClear: db.prepare('UPDATE game_auto_rd SET last_press_at=NULL WHERE user_id=?'),
     autoRdUpsert: db.prepare('INSERT INTO game_auto_rd(user_id,enabled,last_press_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, last_press_at=excluded.last_press_at'),
+    // 特训每日计数（迁移 095，用户 23:44 决定⑦：每人每天 5 次；按上海日记数）
+    trainingGet: db.prepare('SELECT used FROM game_training_daily WHERE user_id=? AND day_key=?'),
+    trainingBump: db.prepare('INSERT INTO game_training_daily(user_id,day_key,used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET used=used+1'),
     boostActive: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND boost_key=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC LIMIT 1'),
     boostsAll: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at'),
     boostsByKey: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND boost_key=? ORDER BY created_at DESC'),
@@ -2151,10 +2154,15 @@ export function createGame(db, {now, audit}) {
       if (!brow && f.presses >= CFG.factory.pressesPerLevel) brow = ensureBossRow(user.id, f);
       if (brow) brow = settleBoss(user.id, f, brow);
       const boss = brow ? bossView(user.id, f, brow) : null;
+      // 特训今日计数（用户 23:44 决定⑦；levels.js 读 training_today/training_insight 画按钮）
+      const trainUsed = trainingUsedToday(user.id);
+      const trainInsight = q.material.get(user.id, 'training_insight');
       return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
         next_press_cost: factoryNextPressCost(f.level, f.presses),
-        level_total_cost: factoryLevelTotal(f.level), state: 'open', boss}], research: [],
+        level_total_cost: factoryLevelTotal(f.level), state: 'open', boss,
+        training_today: trainUsed, training_left: CFG.training.dailyLimit - trainUsed,
+        training_max: CFG.training.dailyLimit, training_insight: trainInsight ? trainInsight.count : 0}], research: [],
         auto_rd: autoRdStatus(user.id)};
     });
   }
@@ -2226,6 +2234,13 @@ export function createGame(db, {now, audit}) {
       player_attack: round1(bossPlayerAttack(f.level)), status: row.status,
     };
   }
+  // 特训每日计数（迁移 095，用户 23:44 决定⑦：每人每天 5 次；按上海日记数；mock 同口径——
+  // 计数在玩家身上，不按伙伴分）
+  function trainingUsedToday(userId) {
+    const row = q.trainingGet.get(userId, dayKey(now()));
+    return row ? row.used : 0;
+  }
+
   function applyOnePress(userId, idemKey, reason, training) {
     const f = ensureFactory(userId);
     // Boss 战 V1：已到门口（120 次、Boss 没打完）——按压拦住，不扣费；自动研发 tick 见到 !ok 即停，锚点照常推进。
@@ -2235,6 +2250,12 @@ export function createGame(db, {now, audit}) {
       const row2 = q.bossGet.get(userId, CFG.factory.key, f.level);
       if (!row2 || row2.status !== 'won') return {ok: false, code: 'BOSS_GATE'};
     }
+    // 特训每日上限（mock 同顺序：门 → 上限 → 感悟 → 钞票；超了不扣费、不耗感悟）
+    let trainingUsed = 0;
+    if (training) {
+      trainingUsed = trainingUsedToday(userId);
+      if (trainingUsed >= CFG.training.dailyLimit) return {ok: false, code: 'TRAINING_DAILY_LIMIT'};
+    }
     const cost = factoryNextPressCost(f.level, f.presses);
     let p = q.profile.get(userId);
     if (p.cash < cost) return {ok: false, code: 'CASH_SHORT', cost};
@@ -2243,6 +2264,7 @@ export function createGame(db, {now, audit}) {
       const have = q.material.get(userId, 'training_insight');
       if (!have || have.count < 1) return {ok: false, code: 'TRAINING_INSIGHT_SHORT', cost};
       addMaterial(userId, 'training_insight', -1);
+      q.trainingBump.run(userId, dayKey(now())); // 在 writeOp 事务内：成功按压才计数，重放不双计
       xp *= 2;
     }
     p = applyDelta(p, {cash: -cost}, reason, f.factory_key, idemKey);
@@ -2262,8 +2284,10 @@ export function createGame(db, {now, audit}) {
       }
     }
     q.updFactoryPress.run(level, leveledUp ? 0 : presses, now(), userId, f.factory_key);
+    const usedAfter = training ? trainingUsed + 1 : trainingUsedToday(userId);
     return {ok: true, factory_key: f.factory_key, level, presses: leveledUp ? 0 : presses,
       press_cost: cost, partner_exp_gained: xp, training_doubled: !!training,
+      training_used_today: usedAfter, training_left: CFG.training.dailyLimit - usedAfter,
       exp_gained: expGained, leveled_up: leveledUp, boss_gate: bossGate,
       cash: p.cash, next_press_cost: factoryNextPressCost(level, leveledUp ? 0 : presses)};
   }
@@ -2273,15 +2297,17 @@ export function createGame(db, {now, audit}) {
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const r = applyOnePress(user.id, idemKey, 'factory_press', training);
-      if (!r.ok) fail(400, r.code, r.code === 'CASH_SHORT' ? '钞票不足' : r.code === 'BOSS_GATE' ? 'Boss 战未打完，先打 Boss' : '特训感悟不足');
+      if (!r.ok) fail(400, r.code, r.code === 'CASH_SHORT' ? '钞票不足' : r.code === 'BOSS_GATE' ? 'Boss 战未打完，先打 Boss' : r.code === 'TRAINING_DAILY_LIMIT' ? '今日特训次数已用完（每人每天 5 次）' : '特训感悟不足');
       const {ok, ...rest} = r;
       return {...rest, presses_per_level: CFG.factory.pressesPerLevel};
     }, () => {
       const f = ensureFactory(user.id);
       const p = q.profile.get(user.id);
+      const used = trainingUsedToday(user.id);
       return {factory_key: f.factory_key, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, press_cost: factoryNextPressCost(f.level, f.presses),
         partner_exp_gained: 0, exp_gained: 0, leveled_up: false, boss_gate: f.presses >= CFG.factory.pressesPerLevel, cash: p.cash,
+        training_used_today: used, training_left: CFG.training.dailyLimit - used,
         next_press_cost: factoryNextPressCost(f.level, f.presses)};
     });
   }
