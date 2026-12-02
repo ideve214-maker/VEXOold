@@ -52,10 +52,10 @@ const giveMonthly = uid => setProfile(uid, {monthly_expires_at: nowMs + 30 * DAY
 const giveYearly = uid => setProfile(uid, {yearly_expires_at: nowMs + 365 * DAY});
 const giveCash = (uid, n) => setProfile(uid, {cash: n});
 const pressesOf = async tok => (await levels(tok)).j.factories[0].presses;
-// Boss 战 V1：打赢当前 Boss（攻击 = 1 + 身份等级×0.1，L1 Boss 100 血），返回打赢那次的响应
+// Boss 战 V1：打赢当前 Boss（攻击 = 1 + 工厂关卡等级×0.1；主聊 2026-12-03 01:00 定工厂等级口径）
 const killBoss = async (tok, uid) => {
-  const lvl = prof(uid).level;
-  const n = Math.ceil(100 / (1 + lvl * 0.1));
+  const fac = (await levels(tok)).j.factories[0];
+  const n = Math.ceil(fac.boss.boss_hp_max / (1 + fac.level * 0.1));
   let last;
   for (let i = 0; i < n; i++) {
     last = await call('POST', '/api/game/boss/attack', {idem_key: idem()}, tok);
