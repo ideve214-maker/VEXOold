@@ -162,6 +162,11 @@ export function createGame(db, {now, audit}) {
     updFactoryCollect: db.prepare('UPDATE game_levels SET last_collect_at=?, updated_at=? WHERE user_id=? AND factory_key=?'),
     // 工厂按压（POST /api/game/levels/press）：等级 + 按压次数一起写
     updFactoryPress: db.prepare('UPDATE game_levels SET level=?, presses=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    // Boss 战 V1（迁移 094）：每用户每关一个 Boss 态；满 120 次按压进 Boss 战，Boss 血归零才升关。
+    bossGet: db.prepare('SELECT * FROM game_boss_fights WHERE user_id=? AND factory_key=? AND level=?'),
+    bossIns: db.prepare('INSERT INTO game_boss_fights(user_id,factory_key,level,boss_key,boss_hp,boss_hp_max,player_hp,status,last_boss_tick_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)'),
+    bossUpd: db.prepare('UPDATE game_boss_fights SET boss_hp=?, player_hp=?, status=?, last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?'),
+    bossEnter: db.prepare("UPDATE game_boss_fights SET player_hp=?, status='fighting', last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?"),
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
     gachaFreeGet: db.prepare('SELECT * FROM game_gacha_free WHERE user_id=? AND day_key=?'),
     gachaFreeUse: db.prepare('INSERT INTO game_gacha_free(user_id,day_key,free_used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET free_used=free_used+1'),
@@ -2139,10 +2144,16 @@ export function createGame(db, {now, audit}) {
       ensureFactory(user.id);
       tickAutoRd(user.id, 'levels');
       const f = q.factoryGet.get(user.id, CFG.factory.key);
+      const p = q.profile.get(user.id);
+      // Boss 战 V1：门口（120 次未打 Boss）levels() 带 boss 段，前端据此切 Boss 界面；未到门口为 null。
+      let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
+      if (!brow && f.presses >= CFG.factory.pressesPerLevel) brow = ensureBossRow(user.id, f, p);
+      if (brow) brow = settleBoss(user.id, f, brow);
+      const boss = brow ? bossView(user.id, f, p, brow) : null;
       return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
         next_press_cost: factoryNextPressCost(f.level, f.presses),
-        level_total_cost: factoryLevelTotal(f.level), state: 'open'}], research: [],
+        level_total_cost: factoryLevelTotal(f.level), state: 'open', boss}], research: [],
         auto_rd: autoRdStatus(user.id)};
     });
   }
@@ -2165,8 +2176,61 @@ export function createGame(db, {now, audit}) {
     for (const [max, xp] of CFG.partnerExpByLevel) if (level <= max) return xp;
     return CFG.partnerExpByLevel[CFG.partnerExpByLevel.length - 1][1];
   }
+  // ---- Boss 战 V1（boss-battle-v1.md + numbers-v1.md + boss-hp-fix-v1.md (b)，主聊 2026-12-03 00:37 定 (b)）----
+  // 满 120 次按压进 Boss 战（applyOnePress 拦截，不直接升关）；Boss 血归零才升关（+20 阅历）；
+  // 玩家血归零卡住，Boss 血不重置；再打一次（enter）只回满玩家血。Boss 每 10 秒攻击一次，懒结算。
+  function bossBandFor(level) {
+    for (const b of CFG.boss.bands) if (level <= b.maxLevel) return b;
+    return CFG.boss.bands[CFG.boss.bands.length - 1];
+  }
+  function bossPlayerAttack(identityLevel) {
+    return CFG.boss.attackBase + identityLevel * CFG.boss.attackPerLevel;
+  }
+  function bossPlayerHpMax(identityLevel) {
+    return CFG.boss.playerHpBase + identityLevel * CFG.boss.playerHpPerLevel;
+  }
+  function round1(x) { return Math.round(x * 10) / 10; }
+  // 建 Boss 行（满 120 次时调用；已存在则不动）。玩家血按建行时的身份等级满血。
+  function ensureBossRow(userId, f, p) {
+    let row = q.bossGet.get(userId, CFG.factory.key, f.level);
+    if (row) return row;
+    const band = bossBandFor(f.level);
+    const t = now();
+    q.bossIns.run(userId, CFG.factory.key, f.level, band.key, band.hp, band.hp, bossPlayerHpMax(p.level), 'fighting', t, t, t);
+    return q.bossGet.get(userId, CFG.factory.key, f.level);
+  }
+  // 懒结算 Boss 攻击：按 last_boss_tick_at 起每 10 秒一次，扣技能伤害；玩家血归零 → stuck（停表）。
+  function settleBoss(userId, f, row) {
+    if (!row || row.status !== 'fighting') return row;
+    const band = bossBandFor(f.level);
+    const ticks = Math.floor((now() - row.last_boss_tick_at) / (CFG.boss.attackIntervalSec * 1000));
+    if (ticks <= 0) return row;
+    const playerHp = Math.max(0, row.player_hp - ticks * band.skillDamage);
+    const status = playerHp <= 0 ? 'stuck' : 'fighting';
+    q.bossUpd.run(row.boss_hp, playerHp, status, row.last_boss_tick_at + ticks * CFG.boss.attackIntervalSec * 1000, now(), userId, CFG.factory.key, f.level);
+    return q.bossGet.get(userId, CFG.factory.key, f.level);
+  }
+  // Boss 视图（前端 Boss 战界面用；攻击/血上限按当前身份等级算，Boss 血按行里剩的）。
+  function bossView(userId, f, p, row) {
+    if (!row) return null;
+    const band = bossBandFor(f.level);
+    return {
+      factory_level: f.level, boss_key: band.key, boss_name: band.name, skill: band.skill,
+      skill_damage: band.skillDamage, boss_image: band.image,
+      boss_hp: round1(row.boss_hp), boss_hp_max: row.boss_hp_max,
+      player_hp: row.player_hp, player_hp_max: bossPlayerHpMax(p.level),
+      player_attack: round1(bossPlayerAttack(p.level)), status: row.status,
+    };
+  }
   function applyOnePress(userId, idemKey, reason, training) {
     const f = ensureFactory(userId);
+    // Boss 战 V1：已到门口（120 次、Boss 没打完）——按压拦住，不扣费；自动研发 tick 见到 !ok 即停，锚点照常推进。
+    if (f.presses >= CFG.factory.pressesPerLevel) {
+      const brow = q.bossGet.get(userId, CFG.factory.key, f.level);
+      if (!brow) ensureBossRow(userId, f, q.profile.get(userId));
+      const row2 = q.bossGet.get(userId, CFG.factory.key, f.level);
+      if (!row2 || row2.status !== 'won') return {ok: false, code: 'BOSS_GATE'};
+    }
     const cost = factoryNextPressCost(f.level, f.presses);
     let p = q.profile.get(userId);
     if (p.cash < cost) return {ok: false, code: 'CASH_SHORT', cost};
@@ -2180,13 +2244,23 @@ export function createGame(db, {now, audit}) {
     p = applyDelta(p, {cash: -cost}, reason, f.factory_key, idemKey);
     addMaterial(userId, 'partner_exp', xp);
     const presses = f.presses + 1;
-    let expGained = 0, leveledUp = false, level = f.level;
+    let expGained = 0, leveledUp = false, level = f.level, bossGate = false;
     if (presses % 20 === 0) { p = grantExp(p, 10); expGained = 10; }
-    if (presses >= CFG.factory.pressesPerLevel) { level = f.level + 1; leveledUp = true; }
+    if (presses >= CFG.factory.pressesPerLevel) {
+      const brow = q.bossGet.get(userId, CFG.factory.key, f.level);
+      if (brow && brow.status === 'won') {
+        // 防御：Boss 已赢但 presses 仍 120（正常流程不会出现）——按旧规则升关。
+        level = f.level + 1; leveledUp = true;
+      } else {
+        // 满 120 次：进 Boss 战，不直接升关；Boss 行当场建好（Boss 血/玩家血满，计时从此刻起）。
+        bossGate = true;
+        ensureBossRow(userId, f, p);
+      }
+    }
     q.updFactoryPress.run(level, leveledUp ? 0 : presses, now(), userId, f.factory_key);
     return {ok: true, factory_key: f.factory_key, level, presses: leveledUp ? 0 : presses,
       press_cost: cost, partner_exp_gained: xp, training_doubled: !!training,
-      exp_gained: expGained, leveled_up: leveledUp,
+      exp_gained: expGained, leveled_up: leveledUp, boss_gate: bossGate,
       cash: p.cash, next_press_cost: factoryNextPressCost(level, leveledUp ? 0 : presses)};
   }
   function levelsPress(user, b = {}) {
@@ -2195,7 +2269,7 @@ export function createGame(db, {now, audit}) {
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const r = applyOnePress(user.id, idemKey, 'factory_press', training);
-      if (!r.ok) fail(400, r.code, r.code === 'CASH_SHORT' ? '钞票不足' : '特训感悟不足');
+      if (!r.ok) fail(400, r.code, r.code === 'CASH_SHORT' ? '钞票不足' : r.code === 'BOSS_GATE' ? 'Boss 战未打完，先打 Boss' : '特训感悟不足');
       const {ok, ...rest} = r;
       return {...rest, presses_per_level: CFG.factory.pressesPerLevel};
     }, () => {
@@ -2203,8 +2277,80 @@ export function createGame(db, {now, audit}) {
       const p = q.profile.get(user.id);
       return {factory_key: f.factory_key, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, press_cost: factoryNextPressCost(f.level, f.presses),
-        partner_exp_gained: 0, exp_gained: 0, leveled_up: false, cash: p.cash,
+        partner_exp_gained: 0, exp_gained: 0, leveled_up: false, boss_gate: f.presses >= CFG.factory.pressesPerLevel, cash: p.cash,
         next_press_cost: factoryNextPressCost(f.level, f.presses)};
+    });
+  }
+
+  // Boss 战端口 V1（boss-battle-v1.md + numbers-v1.md + boss-hp-fix-v1.md (b)）：
+  // GET /api/game/boss 取态；POST /api/game/boss/attack 攻击一次；POST /api/game/boss/enter 卡住后回来再打。
+  function bossGet(user) {
+    return withTx(() => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
+      if (!row && f.presses >= CFG.factory.pressesPerLevel) row = ensureBossRow(user.id, f, p);
+      if (row) row = settleBoss(user.id, f, row);
+      return {boss: row ? bossView(user.id, f, p, row) : null, factory_level: f.level, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel};
+    });
+  }
+  function bossAttack(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      let p = q.profile.get(user.id);
+      let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
+      if (!row) fail(404, 'BOSS_NONE', '还没到 Boss 战');
+      row = settleBoss(user.id, f, row);
+      if (row.status === 'stuck') fail(400, 'BOSS_STUCK', '打不过 Boss，卡住了，先回去升级再回来打');
+      if (row.status === 'won') fail(400, 'BOSS_WON', 'Boss 已打败');
+      const damage = bossPlayerAttack(p.level);
+      const bossHp = Math.max(0, row.boss_hp - damage);
+      const t = now();
+      if (bossHp <= 0) {
+        // 打赢：Boss +20 阅历，升 1 关，按压清零（Boss 行留 won 备查）。
+        p = grantExp(p, CFG.boss.expOnWin);
+        const level = f.level + 1;
+        q.updFactoryPress.run(level, 0, t, user.id, f.factory_key);
+        q.bossUpd.run(0, row.player_hp, 'won', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
+        return {boss_hp: 0, boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'won',
+          damage: round1(damage), leveled_up: true, level, presses: 0, exp_gained: CFG.boss.expOnWin};
+      }
+      q.bossUpd.run(bossHp, row.player_hp, 'fighting', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
+      return {boss_hp: round1(bossHp), boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'fighting',
+        damage: round1(damage), leveled_up: false, level: f.level, presses: f.presses, exp_gained: 0};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      const row = q.bossGet.get(user.id, CFG.factory.key, f.level);
+      const v = row ? bossView(user.id, f, p, row) : null;
+      return v ? {...v, leveled_up: false, exp_gained: 0} : {boss: null, factory_level: f.level, presses: f.presses};
+    });
+  }
+  function bossEnter(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
+      if (!row) fail(404, 'BOSS_NONE', '还没到 Boss 战');
+      row = settleBoss(user.id, f, row);
+      if (row.status === 'won') fail(400, 'BOSS_WON', 'Boss 已打败');
+      if (row.status === 'fighting') return {...bossView(user.id, f, p, row), reentered: false};
+      // stuck → 再打一次：只回满玩家血（按当前身份等级上限），Boss 血不动，计时重起。
+      const t = now();
+      q.bossEnter.run(bossPlayerHpMax(p.level), t, t, user.id, CFG.factory.key, f.level);
+      row = q.bossGet.get(user.id, CFG.factory.key, f.level);
+      return {...bossView(user.id, f, p, row), reentered: true};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      const row = q.bossGet.get(user.id, CFG.factory.key, f.level);
+      const v = row ? bossView(user.id, f, p, row) : null;
+      return v ? {...v, reentered: false} : {boss: null, factory_level: f.level, presses: f.presses};
     });
   }
 
@@ -4673,7 +4819,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
