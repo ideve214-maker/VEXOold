@@ -541,6 +541,37 @@ export const GAME_CONFIG = {
   ],
   // 补签（福利表 V1.2 §三 3.3，用户 2026-12-02 01:27 定）：20 钻石/次，每周最多 2 次（周一起算），仅可补最近缺失的一天
   welfareMakeup: {diamondCost: 20, maxPerWeek: 2},
+  // 等级礼包表（福利中心等级礼包 tab，设计 level-gift-growth-fund-v1.md §一；每 5 级一档，10 档）
+  // 数值按已批口径：钞票 5 级 5,000 起每 5 级 +5,000；抽奖券 5 级 ×1 起；随机材料 5 级 ×1 起；
+  // 20 级起加钻石 ×20（成长任务每个钻石 ×20），50 级钻石 ×40。表是字面值，不用公式推。
+  levelGifts: [
+    {level: 5, cash: 5000, lottery_ticket: 1, random_material: 1, diamond: 0},
+    {level: 10, cash: 10000, lottery_ticket: 2, random_material: 2, diamond: 0},
+    {level: 15, cash: 15000, lottery_ticket: 2, random_material: 3, diamond: 0},
+    {level: 20, cash: 20000, lottery_ticket: 3, random_material: 3, diamond: 20},
+    {level: 25, cash: 25000, lottery_ticket: 3, random_material: 4, diamond: 20},
+    {level: 30, cash: 30000, lottery_ticket: 4, random_material: 4, diamond: 20},
+    {level: 35, cash: 35000, lottery_ticket: 4, random_material: 5, diamond: 20},
+    {level: 40, cash: 40000, lottery_ticket: 5, random_material: 5, diamond: 20},
+    {level: 45, cash: 45000, lottery_ticket: 5, random_material: 6, diamond: 20},
+    {level: 50, cash: 50000, lottery_ticket: 6, random_material: 6, diamond: 40},
+  ],
+  // 成长基金（福利中心成长基金 tab，设计 level-gift-growth-fund-v1.md §二）
+  // 30 VB 终身买 1 次（建议值，与月卡同价；改价只改 priceVb，不改结构），9 档共返钻石 ×6,000
+  growthFund: {
+    priceVb: 30,
+    tranches: [
+      {level: 5, diamond: 300},
+      {level: 10, diamond: 400},
+      {level: 15, diamond: 500},
+      {level: 20, diamond: 600},
+      {level: 25, diamond: 700},
+      {level: 30, diamond: 800},
+      {level: 35, diamond: 900},
+      {level: 40, diamond: 1000},
+      {level: 50, diamond: 800},
+    ],
+  },
 
   // 幸运扭蛋 V3（2026-12-02 后端补口；奖池与概率与客户端 game/js/mock.js GACHA_POOL 同源）：
   // 单抽免费（每日 10 次）或 1 券；10 连 9 券；10 连保底：前 9 发全普通时第 10 发强制人才碎片 ×2。
