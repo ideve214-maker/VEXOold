@@ -485,27 +485,29 @@ export const GAME_CONFIG = {
   welfareMakeup: {diamondCost: 20, maxPerWeek: 2},
 
   // 幸运扭蛋 V3（2026-12-02 后端补口；奖池与概率与客户端 game/js/mock.js GACHA_POOL 同源）：
-  // 单抽免费（每日 10 次）或 1 券；10 连 9 券，必出稀有及以上（末位重抽：稀有 80% / 史诗 20%）。
-  // 概率：普通 90% / 稀有 8% / 史诗 2%，档内等权。卡片（星光卡/魅力卡/人资卡）不是背包材料，
-  // 存在 game_materials 里、只在 state().gacha.cards 读；其余奖品直接进背包材料。
+  // 单抽免费（每日 10 次）或 1 券；10 连 9 券；10 连保底：前 9 发全普通时第 10 发强制人才碎片 ×2。
+  // 概率 V3（gacha-probability-pity-v1.md，2026-12-03 主聊派单）：单项权重（分母 100,000），
+  // 设计表原数合计 100,005（8×12,250 + 2,000 + 2 + 2 + 1），归一化：随机材料 12,250→12,245（−5），
+  // 其余不动；7×12,250 + 12,245 + 2,000 + 2 + 2 + 1 = 100,000。保底：每 500 抽必得人资卡 ×1
+  // （随机抽中人资卡不重置计数；免费抽也算；计数跨天、单池子内有效）。
   gacha: {
     freePerDay: 10,
     tenPullTickets: 9,
-    rates: {common: 0.90, rare: 0.08, epic: 0.02},
+    pityThreshold: 500,
     tierNames: {common: '普通', rare: '稀有', epic: '史诗'},
     pool: [
-      {key: 'star_shard', name: '星光碎片', count: 5, tier: 'common'},
-      {key: 'lottery_ticket', name: '抽奖券', count: 1, tier: 'common'},
-      {key: 'starup_fragment', name: '升星碎片', count: 1, tier: 'common'},
-      {key: 'partner_exp', name: '伙伴经验', count: 10, tier: 'common'},
-      {key: 'freshness', name: '新鲜度', count: 5, tier: 'common'},
-      {key: 'aptitude_exp', name: '资质经验', count: 10, tier: 'common'},
-      {key: 'charm_point', name: '魅力点', count: 5, tier: 'common'},
-      {key: 'random_material', name: '随机材料', count: 1, tier: 'common'},
-      {key: 'talent_fragment', name: '人才碎片', count: 2, tier: 'rare'},
-      {key: 'starlight_card', name: '星光卡', count: 1, tier: 'epic'},
-      {key: 'charm_card', name: '魅力卡', count: 1, tier: 'epic'},
-      {key: 'hr_card', name: '人资卡', count: 1, tier: 'epic'},
+      {key: 'star_shard', name: '星光碎片', count: 5, tier: 'common', weight: 12250},
+      {key: 'lottery_ticket', name: '抽奖券', count: 1, tier: 'common', weight: 12250},
+      {key: 'starup_fragment', name: '升星碎片', count: 1, tier: 'common', weight: 12250},
+      {key: 'partner_exp', name: '伙伴经验', count: 10, tier: 'common', weight: 12250},
+      {key: 'freshness', name: '新鲜度', count: 5, tier: 'common', weight: 12250},
+      {key: 'aptitude_exp', name: '资质经验', count: 10, tier: 'common', weight: 12250},
+      {key: 'charm_point', name: '魅力点', count: 5, tier: 'common', weight: 12250},
+      {key: 'random_material', name: '随机材料', count: 1, tier: 'common', weight: 12245},
+      {key: 'talent_fragment', name: '人才碎片', count: 2, tier: 'rare', weight: 2000},
+      {key: 'starlight_card', name: '星光卡', count: 1, tier: 'epic', weight: 2},
+      {key: 'charm_card', name: '魅力卡', count: 1, tier: 'epic', weight: 2},
+      {key: 'hr_card', name: '人资卡', count: 1, tier: 'epic', weight: 1},
     ],
   },
 
