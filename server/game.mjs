@@ -272,6 +272,7 @@ export function createGame(db, {now, audit}) {
     markSeriesComplete: db.prepare('INSERT INTO game_series(user_id,series_id,fragments,card_obtained,completed,bonus_active,updated_at) VALUES(?,?,0,0,1,1,?) ON CONFLICT(user_id,series_id) DO UPDATE SET completed=1, bonus_active=1, updated_at=excluded.updated_at'),
     markSeriesCard: db.prepare('INSERT INTO game_series(user_id,series_id,fragments,card_obtained,completed,bonus_active,updated_at) VALUES(?,?,0,1,1,1,?) ON CONFLICT(user_id,series_id) DO UPDATE SET card_obtained=1, completed=1, bonus_active=1, updated_at=excluded.updated_at'),
     eventOne: db.prepare('SELECT * FROM game_series_events WHERE series_id=?'),
+    eventAll: db.prepare('SELECT * FROM game_series_events ORDER BY series_id'),
     eventUpsert: db.prepare('INSERT INTO game_series_events(series_id,status,starts_at,ends_at,daily_cap,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET status=excluded.status, starts_at=excluded.starts_at, ends_at=excluded.ends_at, daily_cap=excluded.daily_cap, updated_at=excluded.updated_at'),
     artistOne: db.prepare('SELECT * FROM game_artists WHERE user_id=? AND artist_key=?'),
     artistsAll: db.prepare('SELECT * FROM game_artists WHERE user_id=? ORDER BY obtained_at'),
@@ -3654,7 +3655,17 @@ export function createGame(db, {now, audit}) {
       price: CFG.cardExchange.starlight[d.tier], owned: !!q.staffOne.get(user.id, d.key)}));
     const charm = CFG.artistRoster.filter(a => !a.fixedCard).map(a => ({target_key: a.key, kind: 'artist', name: a.name, tier: a.tier,
       price: CFG.cardExchange.charm[a.tier], owned: !!q.artistOne.get(user.id, a.key)}));
-    return {series, exchange: {starlight, charm}};
+    // 系列活动一览（入口 V1 §1.2：系列活动页显示当前正在开的系列活动——活动名即系列名，活动时间 + 每日上限 + 今日领取进度；
+    // 任务目录未定（活动提案出），不编造任务字段；每系最多 1 行（game_series_events 以 series_id 为主键）。
+    const today = dayKey(now());
+    const events = q.eventAll.all().map(ev => {
+      const open = ev.status === 'active' && (ev.starts_at == null || now() >= ev.starts_at) && (ev.ends_at == null || now() <= ev.ends_at);
+      const cap = ev.daily_cap || CFG.seriesEventDefaultDailyCap;
+      const claimed = q.claimsToday.get(user.id, ev.series_id, today).n;
+      return {series_id: ev.series_id, status: ev.status, starts_at: ev.starts_at, ends_at: ev.ends_at,
+        daily_cap: cap, open, claimed_today: claimed, remaining_today: Math.max(0, cap - claimed)};
+    });
+    return {series, events, exchange: {starlight, charm}};
   }
 
   // #29 系列卡兑换：20 张本系碎片 → 1 张系列卡 + 该系 4 人（已有的人按扭蛋 V3 §八等价补偿：人才→星光碎片按档价、艺人→魅力碎片按档价）。
