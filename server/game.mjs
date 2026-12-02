@@ -3413,9 +3413,9 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 14. 商店列表 ----
-  // 反馈 #3 ①：store() 加 purchases（只含当前周期内有行的 sku；只含现行五店配置里的 sku——钻石礼包/商战/会馆/宴会/香水；
+  // 反馈 #3 ①：store() 加 purchases（只含当前周期内有行的 sku；只含现行七店配置里的 sku——钻石礼包/商战/会馆/宴会/香水/影视城/主商城钻石胶卷；
   // 删档商品的旧行、过期周期的行不返；前端用 count >= item.limit.count 置灰）。
-  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop];
+  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop];
   function purchasesOf(userId) {
     const out = {};
     const cfgBySku = new Map(SHOP_ITEMS.map(it => [it.sku, it]));
@@ -3456,6 +3456,7 @@ export function createGame(db, {now, audit}) {
         mythic: CFG.blindbox.mythic,
       },
       // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 18 件 + 香水商城 3 件 + 5 页签。
+      // 影视城胶卷 1 件（500 钞票/张，日限 20）+ 主商城钻石胶卷 1 件（20 钻石/张，日限 20）是用户 2026-12-03 06:30 定⑥补的两路（日限 20 是用户 06:32 纠正）。
       // 与前端 mock.js 的 DIAMOND_PACKS / WAR_SHOP / GUILD_SHOP / BANQUET_SHOP 同源，后端是唯一真源。
       // 会馆/宴会两店本批只供展示（买口随 item 4 会馆/宴会系统落）；未落之前对应页签按 locked_text 显示锁定态。
       mall_tabs: CFG.mallTabs,
@@ -3464,6 +3465,8 @@ export function createGame(db, {now, audit}) {
       guild_shop: CFG.guildShop,
       banquet_shop: CFG.banquetShop,
       perfume_shop: CFG.perfumeShop,
+      film_city_shop: CFG.filmCityShop,
+      film_diamond_shop: CFG.filmDiamondShop,
     };
   }
 
@@ -3570,9 +3573,12 @@ export function createGame(db, {now, audit}) {
       // 纯材料交易（不走 applyDelta）也要 recordLedger 写一行零流水锚定 idem_key，否则重放会双扣双发。
       // 宴会商城：18 件随 item 4 宴会系统落（Banquet V3 §四）+ P1 ② 香水三档（perfume-three-tiers-v1.md）：宴会币商品扣 banquet_coin 材料，
       // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku);
+      // 胶卷两路（用户 2026-12-03 06:30 定⑥）：影视城商店 film_city_film_roll 扣钞票 500/张、日限 20；主商城 film_mall_film_roll 扣钻石 20/张、日限 20；
+      // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku);
       if (mallItem) {
         const isDiamond = mallItem.price_diamond != null;
+        const isCash = mallItem.price_cash != null;
         const isGuild = mallItem.price_guild_coin != null;
         const isBanquetItem = CFG.banquetShop.some(x => x.sku === sku);
         const key = shopPeriodKey(mallItem.limit.period, now());
@@ -3588,11 +3594,14 @@ export function createGame(db, {now, audit}) {
           if (g.level < (mallItem.unlock_level || 1)) fail(400, 'LEVEL_LOW', `该商品需要会馆 ${mallItem.unlock_level} 级`);
         } else if (isBanquetItem) {
           if (p.level < BANQUET.unlockLevel) fail(400, 'LEVEL_LOW', '宴会商城需要 30 级');
-        } else if (!isDiamond && q.staffCount.get(user.id).n < 3) fail(400, 'WAR_LOCKED', '拥有 3 名以上人才可解锁商战');
+        } else if (!isDiamond && !isCash && q.staffCount.get(user.id).n < 3) fail(400, 'WAR_LOCKED', '拥有 3 名以上人才可解锁商战');
         let wroteLedger = false;
         if (isDiamond) {
           if (p.diamond < mallItem.price_diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
           p = applyDelta(p, {diamond: -mallItem.price_diamond, cash: mallItem.contents.cash || 0}, 'store_buy', sku, idemKey, {admin: true});
+          wroteLedger = true;
+        } else if (isCash) {
+          p = applyDelta(p, {cash: -mallItem.price_cash}, 'store_buy', sku, idemKey); // 钞票不足 → INSUFFICIENT_CASH
           wroteLedger = true;
         } else if (isGuild) {
           const have = q.material.get(user.id, 'club_coin');
