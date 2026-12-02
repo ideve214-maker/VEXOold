@@ -154,6 +154,22 @@ export function createGame(db, {now, audit}) {
     factoryGet: db.prepare('SELECT * FROM game_levels WHERE user_id=? AND factory_key=?'),
     insFactory: db.prepare('INSERT INTO game_levels(user_id,factory_key,level,presses,last_collect_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?)'),
     updFactoryCollect: db.prepare('UPDATE game_levels SET last_collect_at=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    // 工厂按压（POST /api/game/levels/press）：等级 + 按压次数一起写
+    updFactoryPress: db.prepare('UPDATE game_levels SET level=?, presses=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
+    gachaFreeGet: db.prepare('SELECT * FROM game_gacha_free WHERE user_id=? AND day_key=?'),
+    gachaFreeUse: db.prepare('INSERT INTO game_gacha_free(user_id,day_key,free_used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET free_used=free_used+1'),
+    // 补签周 cap：本周（周一至今天，上海日期）已领的补签次数
+    makeupWeekCount: db.prepare("SELECT COUNT(*) AS n FROM game_tasks WHERE user_id=? AND task_key='checkin_makeup' AND status='claimed' AND day_key>=?"),
+    // 礼包码玩家兑换（POST /api/game/street/redeem）：game_gift_redemptions 的 UNIQUE(code,user_id)
+    // 使每人每码最多领 1 次（per_user_limit>1 在此表结构下实际也是 1，见 giftRedeem 注释）
+    giftRedemptionOne: db.prepare('SELECT * FROM game_gift_redemptions WHERE code=? AND user_id=?'),
+    insGiftRedemption: db.prepare('INSERT INTO game_gift_redemptions(code,user_id,claimed_at,channel) VALUES(?,?,?,?)'),
+    updGiftCodeUsed: db.prepare('UPDATE game_gift_codes SET used_count=used_count+1 WHERE code=?'),
+    giftRedeemedCount: db.prepare('SELECT COUNT(*) AS n FROM game_gift_redemptions WHERE user_id=?'),
+    // 设置/头像（POST /api/game/street/settings、POST /api/game/profile/avatar；迁移 086 加列）
+    updProfileAvatar: db.prepare('UPDATE game_profiles SET avatar_id=? WHERE user_id=?'),
+    updProfileSettings: db.prepare('UPDATE game_profiles SET music_on=?, sfx_on=?, auto_restock_on=? WHERE user_id=?'),
     // 商场（#19）：单人实时人气，与 boardMallAll 同口径（Σ店等级×2000 + 人才数×5000 + 艺人总魅力）
     popularityOf: db.prepare('SELECT (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=?) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=?) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=?) AS popularity'),
     // 排行榜聚合：昵称（profiles.display_name 优先，缺省用 users.username）与 VEXO 双向好友/拉黑
@@ -228,6 +244,9 @@ export function createGame(db, {now, audit}) {
       q.updStaffAssign.run(1, def.shop, t, userId, def.key);
       q.updStaffDispatch.run(1, userId, def.key);
     }
+    // 开局送安琪（艺人名 V2：1 档新人，魅力 0；2026-12-02 后端补口——之前 seed 没插，live 上
+    // getFilm() 返回 artists:[]、shoot 报 ARTIST_NOT_OWNED；已有空艺人档案由迁移 086 补发）
+    q.insArtist.run(userId, 'anqi', 1, CFG.artistCharmAtTier[1], 'opening_gift', t);
     for (const task of CFG.mainTasks) q.insTask.run(userId, task.key, 0, 'active', 'main');
   }
   // 双卡并行：两张卡各自独立的过期时刻（null = 从未购买）；是否生效只看过期时刻是否在未来。
@@ -239,6 +258,9 @@ export function createGame(db, {now, audit}) {
   function ensureDailyTasks(userId) {
     const today = dayKey(now());
     for (const t of CFG.dailyTasks) q.insTask.run(userId, t.key, 0, 'active', today);
+    // 福利任务（福利表 V1.2）：每天生成 13 条（在线 5 + 签到 7 + 补签 1），day_key 当天；INSERT OR IGNORE，
+    // 每天只生成一次；领取走 task/claim（福利任务不进 dailyTasks，不影响每日宝箱的“5 个每日任务全完成”条件）
+    for (const t of CFG.welfareTasks) q.insTask.run(userId, t.key, 0, 'active', today);
     // 持卡每日领取：任一卡生效中时当天生成一条可直接领取的任务（task_key = card_daily，复用 task/claim）
     const p = q.profile.get(userId);
     const active = p ? activeCards(p) : {};
@@ -260,7 +282,7 @@ export function createGame(db, {now, audit}) {
   // 任务定义查询（含卡每日领取：双卡两份都领，各按卡方案 §2 对照表发，不翻倍；
   // 含每日宝箱：随机材料 chestBaseMaterials 件，年卡有效期内 ×2）
   function taskDef(key, userId) {
-    const base = [...CFG.mainTasks, ...CFG.dailyTasks].find(t => t.key === key);
+    const base = [...CFG.mainTasks, ...CFG.dailyTasks, ...CFG.welfareTasks].find(t => t.key === key);
     if (base) return base;
     if (key === 'daily_chest' && userId) {
       const p = q.profile.get(userId);
@@ -417,6 +439,16 @@ export function createGame(db, {now, audit}) {
   function dayStartMs(day) {
     const [y, m, d] = day.split('-').map(Number);
     return Date.UTC(y, m - 1, d) - 8 * 3600 * 1000;
+  }
+  // 本周周一的 day_key（上海时间；与客户端 welfare.js weekKey() 同口径：周一起算）。
+  // 补签周 cap（每周最多 2 次）按它算。
+  function weekStartKey(ts) {
+    const parts = new Intl.DateTimeFormat('en-US', {timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short'}).formatToParts(new Date(ts));
+    const get = t => parts.find(p => p.type === t).value;
+    const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
+    const d = new Date(Date.UTC(Number(get('year')), Number(get('month')) - 1, Number(get('day'))));
+    d.setUTCDate(d.getUTCDate() - ((wd + 6) % 7));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
   }
   // ---- V1.4 每日结算（契约 V1.4 §E1/E4）：每天 00:00 一结，登录时补算未结的天。
   // 口径：收入 = 当天流水里已实现的钞票（collect/offline/minigame/event/task_claim 正向合计）；
@@ -592,8 +624,8 @@ export function createGame(db, {now, audit}) {
     user_id: p.user_id, level: p.level, exp: p.exp, cash: p.cash, diamond: p.diamond, vb: p.vb,
     total_earned: p.total_earned || 0,
     reputation_total: p.reputation_total, reputation_avail: p.reputation_avail,
-    outfit_id: p.outfit_id, cards: cardsOf(p),
-    music_on: !!p.music_on, sfx_on: !!p.sfx_on, last_seen_at: p.last_seen_at,
+    outfit_id: p.outfit_id, avatar_id: p.avatar_id || 'protagonist', cards: cardsOf(p),
+    music_on: !!p.music_on, sfx_on: !!p.sfx_on, auto_restock_on: !!p.auto_restock_on, last_seen_at: p.last_seen_at,
   });
   const balancesOf = p => ({cash: p.cash, diamond: p.diamond, vb: p.vb});
 
@@ -1015,7 +1047,36 @@ export function createGame(db, {now, audit}) {
         stock_hours: isStockShop(s.shop_key) ? getStock(user.id, s.shop_key).stock_hours : null,
         stock_pct: isStockShop(s.shop_key) ? Math.round(getStock(user.id, s.shop_key).stock_hours / CFG.shelfFullHours * 100) : null,
       }));
-      const shop_items = q.items.all(user.id).map(r => ({shop_key: r.shop_key, item_key: r.item_key, level: r.level}));
+      const shop_items = (() => {
+        // 设备等级（2026-12-02 后端补口）：每家店 5 件设备（item_1..item_5，最高 Lv.3）全量返回，
+        // 没升过的是 Lv.0——之前只返回已有行，没升级的店在 state 里完全没有设备项，
+        // 客户端只能靠 localStorage 记等级，换设备/清缓存就丢。形状不变 {shop_key, item_key, level}，
+        // 前端把 shop.js 的 equipLevel() 改成读这里即可（localStorage 可留作兜底）。
+        const lvByKey = new Map(q.items.all(user.id).map(r => [`${r.shop_key}:${r.item_key}`, r.level]));
+        const out = [];
+        for (const s of shopRows) {
+          const n = (CFG.shops[s.shop_key] && CFG.shops[s.shop_key].items ? CFG.shops[s.shop_key].items.length : 5);
+          for (let i = 1; i <= n; i++) {
+            const itemKey = CFG.itemKey(i - 1);
+            out.push({shop_key: s.shop_key, item_key: itemKey, level: lvByKey.get(`${s.shop_key}:${itemKey}`) || 0});
+          }
+        }
+        return out;
+      })();
+      const gacha = (() => {
+        // 幸运扭蛋 V3（2026-12-02 后端补口）：免费次数（今天已用，game_gacha_free）、券数、
+        // 卡片库存（星光卡/魅力卡/人资卡，存在 game_materials，不进背包）、奖池 12 种。
+        const today = dayKey(now());
+        const freeRow = q.gachaFreeGet.get(user.id, today);
+        const matMap = new Map(visibleMaterials(user.id).map(r => [r.material_key, r.count]));
+        return {
+          free_left: Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0)),
+          free_date: today,
+          tickets: matMap.get('lottery_ticket') || 0,
+          cards: {starlight_card: matMap.get('starlight_card') || 0, charm_card: matMap.get('charm_card') || 0, hr_card: matMap.get('hr_card') || 0},
+          pool: CFG.gacha.pool.map(p => ({key: p.key, name: p.name, count: p.count, tier: p.tier, tier_name: CFG.gacha.tierNames[p.tier]})),
+        };
+      })();
       const staff = q.staff.all(user.id).map(r => {
         const def = staffDef(r.staff_key) || {};
         const t = def.tier ? CFG.talentTiers[def.tier] : null;
@@ -1043,7 +1104,7 @@ export function createGame(db, {now, audit}) {
         const def = blindboxPrizeDef(r.item_key) || {};
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
-      return {total_assets, shops, shop_items, staff, materials, tasks, blindbox_items, events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id)};
+      return {total_assets, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id)};
     });
   }
 
@@ -1131,6 +1192,41 @@ export function createGame(db, {now, audit}) {
       }
       return {collected_cash: amt, cash: p.cash};
     }, () => ({collected_cash: 0, cash: q.profile.get(user.id).cash}));
+  }
+
+  // 工厂按压（POST /api/game/levels/press，2026-12-02 后端补口；与客户端 mock press() 同规则）：
+  // 每级 120 次按压，收入 2/秒 × 级别，气泡上限 2 小时（工厂 V5.1 公式，见 levels()）；
+  // 每次按压花下次按压费（next_press_cost），+伙伴经验（费用 1%，下取整，最少 1、最多 30）；
+  // 每 20 次按压完成一条生产线，阅历 +10（走 grantExp，§E8 双门槛）；满 120 次升 1 级、按压清零。
+  // 培训按钮调同一口（前端只改 toast 文案）。幂等：重放返回当前工厂状态，不重复扣费。
+  function levelsPress(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const cost = factoryNextPressCost(f.level, f.presses);
+      let p = q.profile.get(user.id);
+      if (p.cash < cost) fail(400, 'CASH_SHORT', '钞票不足');
+      p = applyDelta(p, {cash: -cost}, 'factory_press', f.factory_key, idemKey);
+      const presses = f.presses + 1;
+      const xp = Math.max(1, Math.min(30, Math.floor(cost * 0.01)));
+      addMaterial(user.id, 'partner_exp', xp);
+      let expGained = 0, leveledUp = false, level = f.level;
+      if (presses % 20 === 0) { p = grantExp(p, 10); expGained = 10; }
+      if (presses >= CFG.factory.pressesPerLevel) { level = f.level + 1; leveledUp = true; }
+      q.updFactoryPress.run(level, leveledUp ? 0 : presses, now(), user.id, f.factory_key);
+      return {factory_key: f.factory_key, level, presses: leveledUp ? 0 : presses,
+        presses_per_level: CFG.factory.pressesPerLevel, press_cost: cost, partner_exp_gained: xp,
+        exp_gained: expGained, leveled_up: leveledUp, cash: p.cash,
+        next_press_cost: factoryNextPressCost(level, leveledUp ? 0 : presses)};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      return {factory_key: f.factory_key, level: f.level, presses: f.presses,
+        presses_per_level: CFG.factory.pressesPerLevel, press_cost: factoryNextPressCost(f.level, f.presses),
+        partner_exp_gained: 0, exp_gained: 0, leveled_up: false, cash: p.cash,
+        next_press_cost: factoryNextPressCost(f.level, f.presses)};
+    });
   }
 
   // 商场读（#19，§A1/§E2）：人气实时算（与榜单同口径，超上限部分照常显示）；
@@ -1523,22 +1619,50 @@ export function createGame(db, {now, audit}) {
     const taskKey = reqStr(b, 'task_key');
     return writeOp(user.id, idemKey, () => {
       const p0 = ensureProfile(user.id);
-      const isDaily = taskKey === 'card_daily' || taskKey === 'daily_chest' || CFG.dailyTasks.some(t => t.key === taskKey);
+      const wdef = CFG.welfareTasks.find(t => t.key === taskKey);
+      const wkind = wdef ? wdef.kind : null;
+      const isDaily = taskKey === 'card_daily' || taskKey === 'daily_chest' || CFG.dailyTasks.some(t => t.key === taskKey) || !!wdef;
       const day = isDaily ? dayKey(now()) : 'main';
       const row = q.task.get(user.id, taskKey, day);
       if (!row) fail(404, 'TASK_NOT_FOUND', '任务不存在');
       if (row.status === 'claimed') fail(400, 'ALREADY_CLAIMED', '奖励已领取');
-      if (row.status !== 'done') fail(400, 'TASK_NOT_DONE', '任务尚未完成');
+      // 福利任务没有服务端进度来源：在线时长是客户端本地计时、连续签到是客户端 localStorage，
+      // 服务端无心跳无法独立核验——客户端只在达成时才调领取，服务端只控每天 1 次（行状态）；
+      // 其余任务仍须 status='done' 才可领。
+      if (wkind === 'checkin') {
+        // 每天只领 1 个签到格子：今天有没有别的 checkin_d* 已领
+        const claimedToday = CFG.welfareTasks.some(t => {
+          if (t.kind !== 'checkin' || t.key === taskKey) return false;
+          const r = q.task.get(user.id, t.key, day);
+          return r && r.status === 'claimed';
+        });
+        if (claimedToday) fail(400, 'ALREADY_CLAIMED', '今日已签到');
+      }
+      if (wkind === 'makeup') {
+        // 补签（福利表 V1.2 §三 3.3）：20 钻石/次，每周最多 2 次（周一起算）；只补最近缺失的一天
+        // 由客户端判定（只在断签昨天时才显示按钮），服务端只控费用 + 周 cap；补签本身不发物品奖励，
+        // 连续天数由客户端在领取成功后恢复，玩家当天再正常签到领当日格子。
+        const weekCount = q.makeupWeekCount.get(user.id, weekStartKey(now())).n;
+        if (weekCount >= CFG.welfareMakeup.maxPerWeek) fail(400, 'MAKEUP_LIMIT', '本周补签次数已用完');
+        let p = p0;
+        if (p.diamond < CFG.welfareMakeup.diamondCost) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+        p = applyDelta(p, {diamond: -CFG.welfareMakeup.diamondCost}, 'welfare', taskKey, idemKey);
+        q.updTask.run(row.progress, 'claimed', user.id, taskKey, day);
+        return {reward: {}, cash: p.cash, diamond: p.diamond};
+      }
+      if (!wkind && row.status !== 'done') fail(400, 'TASK_NOT_DONE', '任务尚未完成');
       const def = taskDef(taskKey, user.id);
       const reward = def.reward || {};
       let p = p0;
       if (reward.cash || reward.reputation) p = applyDelta(p, {cash: reward.cash || 0, reputation: reward.reputation || 0}, 'task_claim', taskKey, idemKey);
       if (reward.cash) addEarned(user.id, reward.cash);
       else recordLedger(user.id, 'task_claim', taskKey, idemKey);
-      // 成长任务钻石（§E10：主线任务每个 20 钻，reason growth_task——具名清单里的值，不新增）：
-      // 服务端定额、非玩家自选，走 admin:true（与 mailClaim 具名奖励同口径）；钻石单独立一行流水，
-      // idem_key 加 :diamond 后缀（game_ledger.idem_key 唯一，一笔写口一笔主流水，见 #47 前例）。
-      if (reward.diamond) p = applyDelta(p, {diamond: reward.diamond}, 'growth_task', taskKey, idemKey + ':diamond', {admin: true});
+      // 任务钻石（§E10 具名清单，不新增）：主线任务每个 20 钻 reason growth_task；
+      // 福利签到钻石 reason checkin（清单里已有）；福利在线钻石 reason welfare（本批新增的具名口）。
+      if (reward.diamond) {
+        const reason = wkind === 'checkin' ? 'checkin' : wkind === 'online' ? 'welfare' : 'growth_task';
+        p = applyDelta(p, {diamond: reward.diamond}, reason, taskKey, idemKey + ':diamond', {admin: true});
+      }
       if (reward.materials) grantMaterials(user.id, reward.materials);
       // 任务阅历：每日任务每个 10（主聊 2026-12-02 03:2x 定）；主线任务按 §E8 准表 20–50（03:4x 补；配置里没 exp 字段是同一个毛病）
       if (reward.exp) p = grantExp(p, reward.exp);
@@ -1711,6 +1835,74 @@ export function createGame(db, {now, audit}) {
     }, () => {
       const p = q.profile.get(user.id);
       return {item: '', item_key: '', series: seriesKey, series_name: '', name: '', rarity: '', is_duplicate: false, shards_gained: 0, cash: p ? p.cash : 0};
+    });
+  }
+
+  // ---- 16b. 幸运扭蛋 V3（POST /api/game/gacha/draw，2026-12-02 后端补口）----
+  // 与 #8 staff/draw（直接抽人）不同：扭蛋只出道具和卡（方案 A，F8 提案）。奖池 12 种（CFG.gacha.pool，
+  // 与客户端 mock GACHA_POOL 同源）：普通 90% / 稀有 8% / 史诗 2%，档内等权；单抽免费（每日 10 次）
+  // 或 1 券，10 连 9 券且必出稀有及以上（末位重抽：稀有 80% / 史诗 20%，与 mock 同规则）。
+  // 卡片（星光卡/魅力卡/人资卡）不是背包材料，存在 game_materials、只在 state().gacha.cards 读；
+  // random_material 按 randomMaterialPool 落点；其余奖品直接进背包材料。
+  const GACHA_CARD_KEYS = new Set(['starlight_card', 'charm_card', 'hr_card']);
+  function rollGachaOne() {
+    const r = Math.random();
+    const tier = r < CFG.gacha.rates.common ? 'common' : (r < CFG.gacha.rates.common + CFG.gacha.rates.rare ? 'rare' : 'epic');
+    const inTier = CFG.gacha.pool.filter(p => p.tier === tier);
+    const pick = inTier[randomInt(inTier.length)];
+    let key = pick.key, name = pick.name;
+    if (key === 'random_material') {
+      key = CFG.randomMaterialPool[randomInt(CFG.randomMaterialPool.length)];
+      name = (CFG.materialDefs.find(m => m.key === key) || {}).name || '随机材料';
+    }
+    return {key, name, count: pick.count, tier};
+  }
+  function gachaDraw(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const count = b.count == null ? 1 : Number(b.count);
+    if (count !== 1 && count !== 10) fail(400, 'BAD_PARAM', '抽奖次数只能是 1 或 10');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const today = dayKey(now());
+      const freeRow = q.gachaFreeGet.get(user.id, today);
+      const freeLeft = Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0));
+      let freeUsed = 0, ticketCost = 0;
+      if (count === 1 && freeLeft > 0) freeUsed = 1;
+      else ticketCost = count === 1 ? 1 : CFG.gacha.tenPullTickets;
+      const matRow = q.material.get(user.id, 'lottery_ticket');
+      const tickets = matRow ? matRow.count : 0;
+      if (ticketCost > 0 && tickets < ticketCost) fail(400, 'TICKET_SHORT', '抽奖券不足');
+      if (freeUsed) q.gachaFreeUse.run(user.id, today);
+      if (ticketCost) {
+        addMaterial(user.id, 'lottery_ticket', -ticketCost);
+        recordLedger(user.id, 'gacha_draw', `tickets:${ticketCost}`, idemKey + ':tickets');
+      } else {
+        recordLedger(user.id, 'gacha_draw', 'free', idemKey);
+      }
+      const results = [];
+      for (let i = 0; i < count; i++) results.push(rollGachaOne());
+      if (count === 10 && !results.some(r => r.tier !== 'common')) {
+        const tier = Math.random() < 0.8 ? 'rare' : 'epic';
+        const inTier = CFG.gacha.pool.filter(p => p.tier === tier);
+        const pick = inTier[randomInt(inTier.length)];
+        results[9] = {key: pick.key, name: pick.name, count: pick.count, tier: pick.tier};
+      }
+      for (const r of results) addMaterial(user.id, r.key, r.count); // 卡片也走 game_materials（只在 gacha.cards 读，不进背包）
+      const cards = {};
+      for (const k of GACHA_CARD_KEYS) cards[k] = (q.material.get(user.id, k) || {}).count || 0;
+      const left = q.material.get(user.id, 'lottery_ticket');
+      return {results, free_used: freeUsed, ticket_cost: ticketCost,
+        tickets_left: left ? left.count : 0,
+        free_left: Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0) - freeUsed),
+        cards};
+    }, () => {
+      const today = dayKey(now());
+      const freeRow = q.gachaFreeGet.get(user.id, today);
+      const cards = {};
+      for (const k of GACHA_CARD_KEYS) cards[k] = (q.material.get(user.id, k) || {}).count || 0;
+      const left = q.material.get(user.id, 'lottery_ticket');
+      return {results: [], free_used: 0, ticket_cost: 0, tickets_left: left ? left.count : 0,
+        free_left: Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0)), cards};
     });
   }
 
@@ -2388,6 +2580,85 @@ export function createGame(db, {now, audit}) {
         staff_count: q.staffCount.get(user.id).n,
       },
     };
+  }
+
+  // ---- 商业街 / 设置 / 兑换码 / 头像（§J 占位，2026-12-02 后端补口）----
+  // GET /api/game/street：街区设置 + 已兑礼包码数 + 入口清单（与客户端 mock street() 同形状）。
+  // 入口是静态清单（前端 #/street 本来就是按静态 zone 渲染），settings/gift_codes 是 live 数。
+  function street(user) {
+    const p = ensureProfile(user.id);
+    return {
+      settings: {music_on: !!p.music_on, sfx_on: !!p.sfx_on, auto_restock_on: !!p.auto_restock_on},
+      gift_codes: {redeemed_count: q.giftRedeemedCount.get(user.id).n},
+      entries: [
+        {key: 'tasks', title: '主线任务'}, {key: 'mail', title: '邮件'},
+        {key: 'ranking', title: '排行榜'}, {key: 'store', title: '商城'},
+        {key: 'welfare', title: '福利'}, {key: 'gacha', title: '幸运扭蛋'},
+      ],
+    };
+  }
+  // POST /api/game/street/settings：设置页开关（声音/音效/自动进货）存 game_profiles；
+  // 只认这 3 个字段，其余忽略；返回保存后的 settings。前端之前调这口是 404，失败被吞掉、只留本地状态。
+  function streetSettings(user, b = {}) {
+    const p = ensureProfile(user.id);
+    const music = b.music_on == null ? !!p.music_on : !!b.music_on;
+    const sfx = b.sfx_on == null ? !!p.sfx_on : !!b.sfx_on;
+    const auto = b.auto_restock_on == null ? !!p.auto_restock_on : !!b.auto_restock_on;
+    q.updProfileSettings.run(music ? 1 : 0, sfx ? 1 : 0, auto ? 1 : 0, user.id);
+    return {settings: {music_on: music, sfx_on: sfx, auto_restock_on: auto}};
+  }
+  // POST /api/game/street/redeem {code}：玩家兑礼包码（管理端 #37–#40 建码，玩家端兑码）。
+  // 校验：码存在、状态 active、未过期、总次数未满、本人未兑过；通过后发 rewards_json、
+  // 记 game_gift_redemptions、used_count +1。rewards 里的钻石/VB 是管理端建码时定额的官方发放，
+  // 走 reason 'gift_code' + admin:true（与 vbGrant/diamond_grant_official 同口径：VB 只走官方发放，
+  // 礼包码是官方发放的载体）。per_user_limit>1 在此表结构下实际也是 1：
+  // game_gift_redemptions 有 UNIQUE(code,user_id)，每人每码最多 1 行。
+  function giftRedeem(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const code = String(b.code || '').trim().toUpperCase();
+    if (!code) fail(400, 'BAD_CODE', '请输入兑换码');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const row = q.giftCodeOne.get(code);
+      if (!row) fail(404, 'CODE_NOT_FOUND', '兑换码不存在');
+      if (row.status !== 'active') fail(400, 'CODE_INVALID', '兑换码已失效');
+      if (row.expires_at != null && row.expires_at <= now()) fail(400, 'CODE_EXPIRED', '兑换码已过期');
+      if (row.max_uses != null && row.used_count >= row.max_uses) fail(400, 'CODE_USED_UP', '兑换码已被兑完');
+      if (q.giftRedemptionOne.get(code, user.id)) fail(400, 'CODE_USED', '兑换码已使用');
+      const rewards = JSON.parse(row.rewards_json || '{}');
+      let p = q.profile.get(user.id);
+      const d = {cash: rewards.cash || 0, diamond: rewards.diamond || 0, vb: rewards.vb || 0};
+      if (d.cash || d.diamond || d.vb) p = applyDelta(p, d, 'gift_code', code, idemKey, {admin: true});
+      else recordLedger(user.id, 'gift_code', code, idemKey);
+      if (d.cash) addEarned(user.id, d.cash);
+      if (rewards.materials) grantMaterials(user.id, rewards.materials);
+      q.insGiftRedemption.run(code, user.id, now(), 'redeem');
+      q.updGiftCodeUsed.run(code);
+      return {rewards, balances: balancesOf(q.profile.get(user.id))};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const row = q.giftCodeOne.get(code);
+      return {rewards: row ? JSON.parse(row.rewards_json || '{}') : {}, balances: p ? balancesOf(p) : {cash: 0, diamond: 0, vb: 0}};
+    });
+  }
+  // POST /api/game/profile/avatar {avatar_id}：设置页换头像（game_profiles.avatar_id，迁移 086 加列）。
+  // 合法值：'protagonist'（主角）或 'staff:<伙伴 key>'（须已拥有）或 'artist:<艺人 key>'（须已拥有）；
+  // 设置页的选项本来就是按已拥有生成（见 views/settings.js avatarOptions），服务端按同一口径校验。
+  function setAvatar(user, b = {}) {
+    const avatarId = String(b.avatar_id || '').trim();
+    if (avatarId === 'protagonist') { /* ok */ }
+    else if (avatarId.startsWith('staff:')) {
+      const key = avatarId.slice(6);
+      if (!staffDef(key)) fail(400, 'BAD_AVATAR', '头像不存在');
+      if (!q.staffOne.get(user.id, key)) fail(400, 'AVATAR_NOT_OWNED', '尚未拥有该伙伴');
+    } else if (avatarId.startsWith('artist:')) {
+      const key = avatarId.slice(7);
+      if (!CFG.artistRoster.some(a => a.key === key)) fail(400, 'BAD_AVATAR', '头像不存在');
+      if (!q.artistOne.get(user.id, key)) fail(400, 'AVATAR_NOT_OWNED', '尚未拥有该艺人');
+    } else fail(400, 'BAD_AVATAR', '头像不正确');
+    ensureProfile(user.id);
+    q.updProfileAvatar.run(avatarId, user.id);
+    return {avatar_id: avatarId};
   }
 
   // ---- 管理端接口 #34–#59 + 礼包码 #37–#40（2026-12-02，主聊派单）----
@@ -3089,9 +3360,9 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsCollect, mall, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsCollect, levelsPress, mall, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
-    openBlindbox, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
+    openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
     film, filmShoot, filmPromote,
