@@ -118,6 +118,7 @@ export function createGame(db, {now, audit}) {
     mailCountByRound: db.prepare('SELECT COUNT(*) AS n FROM game_mail WHERE round_id=?'),
     updMailClaim: db.prepare('UPDATE game_mail SET claimed_at=? WHERE id=?'),
     roundActive: db.prepare("SELECT * FROM game_leaderboard_rounds WHERE status='active' ORDER BY ends_at ASC LIMIT 1"),
+    roundLastSettled: db.prepare("SELECT * FROM game_leaderboard_rounds WHERE status='settled' ORDER BY settled_at DESC, id DESC LIMIT 1"),
     insRound: db.prepare("INSERT INTO game_leaderboard_rounds(boards,starts_at,ends_at,status,created_by,created_at,rewards_json) VALUES(?,?,?,'active',?,?,?)"),
     updRoundSettled: db.prepare("UPDATE game_leaderboard_rounds SET status='settled', settled_at=? WHERE id=? AND status='active'"),
     updRoundSettlement: db.prepare('UPDATE game_leaderboard_rounds SET settlement_json=? WHERE id=?'),
@@ -3448,9 +3449,10 @@ export function createGame(db, {now, audit}) {
     const snap = roundRewards(round); // 结算按开轮快照发奖，不中途改
     const perBoard = [];
     for (const board of boards) {
-      let ranked = 0, mailed = 0;
+      let ranked = 0, mailed = 0, vbIssued = 0, top = null;
       if (board === 'friends') {
         // 好友榜按每人自己的朋友圈结算：逐人算排名发奖
+        // 好友榜没有全服统一的前 N 名——top 记 null（各人上轮名次见自己的结算邮件）
         for (const {user_id} of q.profileIds.all()) {
           const rows = computeBoard('friends', user_id, names);
           if (rows.length < 2) continue; // 只有自己、无竞争不发奖（防刷：零好友白拿第 1 名奖励）
@@ -3460,19 +3462,21 @@ export function createGame(db, {now, audit}) {
           const reward = rewardForRank(me.rank, 'friends', snap);
           if (!reward) continue;
           q.insMail.run(user_id, '排行榜结算奖励', `你在好友榜获得第 ${me.rank} 名，奖励：${rewardText(reward)}。请在邮件中领取。`, JSON.stringify(reward), t, mailExpiresAt, round.id);
-          mailed++;
+          mailed++; vbIssued += reward.vb || 0;
         }
       } else {
         const rows = computeBoard(board, null, names);
         ranked = rows.length;
+        // 上轮排行快照（冲榜活动页“上轮排行”用）：前 N 名的用户/昵称/分数/名次，结算时固化，事后榜值再变也不改
+        top = rows.slice(0, CFG.leaderboardTopN).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value, rank: r.rank}));
         for (const r of rows) {
           const reward = rewardForRank(r.rank, board, snap);
           if (!reward) continue;
           q.insMail.run(r.user_id, '排行榜结算奖励', `你在${CFG.leaderboardBoardNames[board]}获得第 ${r.rank} 名，奖励：${rewardText(reward)}。请在邮件中领取。`, JSON.stringify(reward), t, mailExpiresAt, round.id);
-          mailed++;
+          mailed++; vbIssued += reward.vb || 0;
         }
       }
-      perBoard.push({board, ranked_users: ranked, mails_issued: mailed});
+      perBoard.push({board, ranked_users: ranked, mails_issued: mailed, vb_issued: vbIssued, top});
     }
     q.updRoundSettled.run(t, round.id);
     q.updRoundSettlement.run(JSON.stringify(perBoard), round.id);
@@ -3527,13 +3531,17 @@ export function createGame(db, {now, audit}) {
     }
     return {board, my_rank: myRank, gap_to_prev: gap, top};
   }
-  // ---- 20b. 轮次状态（排行榜页倒计时用）：当前轮次起止时间 + 各榜是否在本轮。
+  // ---- 20b. 轮次状态（排行榜页倒计时 + 冲榜活动页用）：当前轮次起止时间 + 各榜是否在本轮。
   // 先惰性结算（到期轮次在此结掉，再返回最新状态）；无进行中轮次时 round 为 null、各榜 idle。
+  // rewards：进行中轮次读开轮快照（结算口径），无轮次读当前生效表（下轮默认口径）。
+  // last_round：最近一轮已结算轮次（快照 + 每榜前 N 名 + VB 发放量）；从未结算过为 null。
+  // “下次开启时间”后端没有排期来源（轮次由管理端手动开），不编造——页面无轮次时显示 last_round + 待官方排期。
   function leaderboardRound(user) {
     maybeSettleRounds();
     ensureProfile(user.id);
     const round = q.roundActive.get();
     const boards = round ? JSON.parse(round.boards || '[]') : [];
+    const last = q.roundLastSettled.get();
     return {
       now: now(),
       round: round ? {id: round.id, boards, starts_at: round.starts_at, ends_at: round.ends_at, status: 'active'} : null,
@@ -3542,6 +3550,10 @@ export function createGame(db, {now, audit}) {
         in_round: boards.includes(b),
         status: boards.includes(b) ? 'active' : 'idle',
       })),
+      rewards: round ? roundRewards(round) : effectiveRewards(),
+      last_round: last ? {id: last.id, boards: JSON.parse(last.boards || '[]'), starts_at: last.starts_at, ends_at: last.ends_at,
+        settled_at: last.settled_at, rewards_snapshot: roundRewards(last),
+        per_board: last.settlement_json ? JSON.parse(last.settlement_json) : []} : null,
     };
   }
   // ---- 21. 游戏内邮件读 / 领奖（契约 V1.4 #21）----
