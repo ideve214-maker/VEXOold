@@ -1929,12 +1929,15 @@ test('管理端 #36 手动结算：按开轮快照发奖（不受 #43 事后改�
   assert.equal(back.j.rewards.public[0].diamond, 500, '档位已恢复默认');
 });
 
-test('背包 GET /api/game/backpack：21 项定表 + 实时数量 + 锁定格 + 盲盒/称号', async () => {
+test('背包 GET /api/game/backpack：47 项定表 + 实时数量 + 锁定格 + 盲盒/称号', async () => {
   const bp = await call('GET', '/api/game/backpack', null, tok);
   assert.equal(bp.s, 200, JSON.stringify(bp.j));
-  assert.equal(bp.j.materials.length, 21, '定表 21 项');
+  assert.equal(bp.j.materials.length, 47, '定表 47 项（21 旧 + 商城新增 V1 的 26 种：宴会币 + 24 种新材料 + 挑战卡）');
   const byKey = Object.fromEntries(bp.j.materials.map(m => [m.key, m]));
   for (const k of ['lottery_ticket', 'star_shard', 'freshness', 'partner_exp', 'aptitude_exp', 'war_coin']) assert.ok(byKey[k], k);
+  for (const k of ['challenge_card', 'renovation_blueprint', 'hire_notice', 'film_roll', 'outfit_low', 'fish_small', 'gift_pack_small', 'banquet_coin']) assert.ok(byKey[k], '商城新增材料 ' + k);
+  assert.equal(byKey.banquet_coin.locked, true);
+  assert.equal(byKey.banquet_coin.lock_text, '30级开');
   assert.equal(byKey.lottery_ticket.count, db().prepare('SELECT count FROM game_materials WHERE user_id=? AND material_key=?').get(uid, 'lottery_ticket')?.count || 0);
   assert.equal(byKey.club_coin.locked, true);
   assert.equal(byKey.club_coin.lock_text, '未解锁');
