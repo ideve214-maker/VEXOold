@@ -56,6 +56,44 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminGameLeaderboardRewardsGet: "/api/admin/game/leaderboard/rewards",
   /** 时尚都市游戏管理：排行榜奖励档位写（契约 #43，§A17） */
   adminGameLeaderboardRewardsWrite: "/api/admin/game/leaderboard/rewards",
+  /** 时尚都市游戏管理：轮次列表（契约 #34） */
+  adminGameLeaderboardRoundsList: "/api/admin/game/leaderboard/rounds",
+  /** 时尚都市游戏管理：轮次详情（契约 #35） */
+  adminGameLeaderboardRoundsDetail: "/api/admin/game/leaderboard/rounds/:id",
+  /** 时尚都市游戏管理：手动结算（契约 #36） */
+  adminGameLeaderboardRoundsSettle: "/api/admin/game/leaderboard/rounds/:id/settle",
+  /** 时尚都市游戏管理：数据看板（契约 #44） */
+  adminGameDashboard: "/api/admin/game/dashboard",
+  /** 时尚都市游戏管理：通用配置读（契约 #45，G1） */
+  adminGameConfigGet: "/api/admin/game/config",
+  /** 时尚都市游戏管理：通用配置写，一次改一个键（契约 #46，G1） */
+  adminGameConfigWrite: "/api/admin/game/config",
+  /** 时尚都市游戏管理：玩家列表（契约 #54） */
+  adminGamePlayersList: "/api/admin/game/players",
+  /** 时尚都市游戏管理：玩家详情（契约 #55） */
+  adminGamePlayerDetail: "/api/admin/game/players/:id",
+  /** 时尚都市游戏管理：封禁玩家（契约 #56） */
+  adminGamePlayerBan: "/api/admin/game/players/:id/ban",
+  /** 时尚都市游戏管理：解封玩家（契约 #57） */
+  adminGamePlayerUnban: "/api/admin/game/players/:id/unban",
+  /** 时尚都市游戏管理：AI 账号列表（契约 #58） */
+  adminGameAiAccounts: "/api/admin/game/ai-accounts",
+  /** 时尚都市游戏管理：VB/钻石发放记录（契约 #41） */
+  adminGameGrantsList: "/api/admin/game/grants",
+  /** 时尚都市游戏管理：给道具 / 补偿（契约 #47） */
+  adminGameGrantItems: "/api/admin/game/grant-items",
+  /** 时尚都市游戏管理：发游戏内邮件（契约 #48） */
+  adminGameMailSend: "/api/admin/game/mail/send",
+  /** 时尚都市游戏管理：公告发布（契约 #49） */
+  adminGameAnnouncementCreate: "/api/admin/game/announcements",
+  /** 时尚都市游戏管理：公告查询（契约 #51） */
+  adminGameAnnouncementsList: "/api/admin/game/announcements",
+  /** 时尚都市游戏管理：公告修改（契约 #52） */
+  adminGameAnnouncementUpdate: "/api/admin/game/announcements/:id",
+  /** 时尚都市游戏管理：公告撤回（契约 #50） */
+  adminGameAnnouncementRetract: "/api/admin/game/announcements/:id/retract",
+  /** 时尚都市游戏管理：操作记录（契约 #59） */
+  adminGameLogs: "/api/admin/game/logs",
   adminReports: "/api/admin/reports",
   adminContent: "/api/admin/content",
   adminAudit: "/api/admin/audit",

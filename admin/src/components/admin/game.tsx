@@ -4,7 +4,7 @@ import { useAdmin } from "@/lib/admin/store";
 import { Card } from "./marketing";
 import { Field, inputClass, PrimaryButton, Screen, Seg } from "./ui";
 
-/** 时尚都市游戏管理：管理页内入口。礼包码 #37–#40 按契约 V1.5 §A15 接；奖励档位 #42–#43 按 §A17 接；后端未实现前调了会报接口不存在。 */
+/** 时尚都市游戏管理：管理页内入口。礼包码 #37–#40 按契约 V1.5 §A15 接；奖励档位 #42–#43 按 §A17 接；轮次列表/详情/手动结算 #34–#36、数据看板 #44、通用配置 #45–#46 按 §A14/§A19 接；后端未实现前调了会报接口不存在。 */
 
 const GRANT_MAX = 100000;
 const ROUND_DAYS_DEFAULT = 4;
@@ -71,14 +71,201 @@ const SERIES_STATUS = [
   { id: "ended", label: "已结束" },
 ] as const;
 
-const PENDING = [
-  "数据看板",
-  "数值配置",
-  "玩家管理",
-  "封禁",
-  "公告",
-  "给道具与补偿",
+/** 数值配置段（契约 §A19 #45–#46，G1；段名与键名与服务端 CONFIG_SECTIONS 同步）。 */
+const CONFIG_SECTIONS = [
+  { id: "ai", label: "AI 账号" },
+  { id: "switches", label: "功能开关" },
+  { id: "economy", label: "经济数值" },
+  { id: "identity", label: "身份等级" },
+  { id: "shops", label: "店铺" },
+  { id: "rewards", label: "奖励数值" },
+  { id: "tiers", label: "档位与星级" },
+  { id: "staff", label: "人才配置" },
 ] as const;
+
+const FEATURE_SWITCHES = [
+  { id: "film", label: "拍戏" },
+  { id: "banquet", label: "宴会" },
+  { id: "travel", label: "差旅" },
+  { id: "business_war", label: "商战" },
+  { id: "guild", label: "会馆" },
+  { id: "rounds", label: "排行榜轮次" },
+  { id: "series_events", label: "系列活动" },
+] as const;
+
+const ECONOMY_KEYS = [
+  { id: "grantMaxAmount", label: "单次发放上限", int: true },
+  { id: "bonusCap", label: "加成封顶倍数", int: false },
+  { id: "bubbleCapHours", label: "气泡上限小时", int: false },
+  { id: "shopUpgradeCostBaseMin", label: "店铺升级费基准分钟", int: false },
+  { id: "shopUpgradeCostPerLevelMin", label: "店铺升级费每级分钟", int: false },
+  { id: "shopTopTierLevel", label: "店铺顶级等级", int: false },
+  { id: "itemMaxLevel", label: "道具最高等级", int: true },
+  { id: "itemBonusPerLevel", label: "道具每级加成", int: false },
+  { id: "staffSlots", label: "人才槽位数", int: true },
+  { id: "dispatchLevelMax", label: "派驻最高等级", int: true },
+  { id: "sessionTtlMs", label: "会话有效毫秒", int: true },
+  { id: "maxLevel", label: "最高身份等级", int: true },
+] as const;
+
+const REWARDS_CONFIG_KEYS = [
+  { id: "seriesEventDefaultDailyCap", label: "系列活动每日碎片上限默认", int: true },
+  { id: "seriesFragmentsPerCard", label: "每张系列卡碎片数", int: true },
+  { id: "seriesBonusRate", label: "系列加成比例", int: false },
+  { id: "doubleRewardPerDay", label: "每日双倍次数", int: true },
+] as const;
+
+const CONFIG_SHOPS = [
+  { id: "fastfood", label: "快餐店" },
+  { id: "supermarket", label: "生鲜超市" },
+  { id: "clothing", label: "服装店" },
+  { id: "toy", label: "玩具盲盒店" },
+  { id: "dessert", label: "甜品咖啡店" },
+  { id: "beauty", label: "美妆精品店" },
+] as const;
+
+const STAFF_DOMAINS = ["商贸", "时尚", "潮玩", "餐饮"] as const;
+
+/** 系列人才 32 名（与服务端 CFG.staff 的 series 项同步；服务端出人才一览读口后改从接口取）。 */
+const SERIES_STAFF = [
+  { key: "suqing", name: "苏晴" },
+  { key: "tangyouyou", name: "唐悠悠" },
+  { key: "chensiyu", name: "陈思雨" },
+  { key: "linmengyao", name: "林梦瑶" },
+  { key: "wangxiaoyun", name: "汪晓芸" },
+  { key: "liwanting", name: "李婉婷" },
+  { key: "suwenjing", name: "苏文静" },
+  { key: "zhanglihua", name: "张丽华" },
+  { key: "zhaowanqing", name: "赵婉清" },
+  { key: "chenmeiling", name: "陈美玲" },
+  { key: "gaoya", name: "高雅" },
+  { key: "tangwaner", name: "唐婉儿" },
+  { key: "xiameng", name: "夏梦" },
+  { key: "wangxiaomei", name: "王小美" },
+  { key: "xuqing", name: "许晴" },
+  { key: "zhaoyuxin", name: "赵雨欣" },
+  { key: "wanghaoyu", name: "王浩宇" },
+  { key: "zhaotianyu", name: "赵天宇" },
+  { key: "guotiancheng", name: "郭天成" },
+  { key: "chenzhiyuan", name: "陈志远" },
+  { key: "limingyuan", name: "李明远" },
+  { key: "liuwenbo", name: "刘文博" },
+  { key: "liangzhengyan", name: "梁正言" },
+  { key: "xuziang", name: "徐子昂" },
+  { key: "zhangwei", name: "张伟" },
+  { key: "zhangyuhang", name: "张宇航" },
+  { key: "zhouzihao", name: "周子豪" },
+  { key: "luozijie", name: "罗子杰" },
+  { key: "gaoyongnian", name: "高永年" },
+  { key: "zhangjinsong", name: "张劲松" },
+  { key: "cuijianjun", name: "崔建军" },
+  { key: "zhaodahai", name: "赵大海" },
+] as const;
+
+const DASHBOARD_PERIODS = [
+  { id: "today", label: "今天" },
+  { id: "7d", label: "近 7 天" },
+  { id: "30d", label: "近 30 天" },
+] as const;
+
+const ROUND_STATUS = [
+  { id: "", label: "全部" },
+  { id: "active", label: "进行中" },
+  { id: "settled", label: "已结算" },
+] as const;
+
+const ROUND_PAGE_LIMIT = 50;
+
+const PLAYER_PAGE_LIMIT = 50;
+
+const PLAYER_STATUS = [
+  { id: "", label: "全部" },
+  { id: "active", label: "正常" },
+  { id: "banned", label: "已封禁" },
+] as const;
+
+const GRANT_CURRENCY = [
+  { id: "", label: "全部" },
+  { id: "vb", label: "VB" },
+  { id: "diamond", label: "钻石" },
+  { id: "cash", label: "钞票" },
+] as const;
+
+const GRANT_REASON = [
+  { id: "", label: "全部原因" },
+  { id: "vb_grant_official", label: "VB 官方发放" },
+  { id: "diamond_grant_official", label: "钻石官方发放" },
+  { id: "admin_grant_items", label: "给道具" },
+  { id: "compensation", label: "补偿" },
+  { id: "admin_mail_reward", label: "邮件奖励" },
+] as const;
+
+const GRANT_AI = [
+  { id: "", label: "全部" },
+  { id: "1", label: "AI 账号" },
+  { id: "0", label: "真实玩家" },
+] as const;
+
+function grantReasonLabel(r: string | null): string {
+  return GRANT_REASON.find((x) => x.id === r)?.label ?? r ?? "—";
+}
+
+function grantCurrencyLabel(c: string | null): string {
+  if (c === "vb") return "VB";
+  if (c === "diamond") return "钻石";
+  if (c === "cash") return "钞票";
+  return c ?? "—";
+}
+
+const GRANT_ITEM_LIMIT_DIAMOND = 500;
+const GRANT_ITEM_LIMIT_VB = 50;
+
+/** 给道具可选的物品（货币 3 种 + 服务端 materialDefs 的 21 种材料；自定义键可填系列碎片等其他键）。 */
+const GRANT_ITEM_OPTIONS = [
+  { key: "cash", label: "钞票" },
+  { key: "diamond", label: "钻石" },
+  { key: "vb", label: "VB" },
+  { key: "lottery_ticket", label: "抽奖券" },
+  { key: "star_shard", label: "星光碎片" },
+  { key: "starup_fragment", label: "升星碎片" },
+  { key: "talent_fragment", label: "人才碎片" },
+  { key: "charm_fragment", label: "魅力碎片" },
+  { key: "freshness", label: "新鲜度" },
+  { key: "microphone", label: "品牌联名话筒" },
+  { key: "partner_exp", label: "伙伴经验" },
+  { key: "aptitude_exp", label: "资质经验" },
+  { key: "training_insight", label: "特训感悟" },
+  { key: "school_exp", label: "培训经验" },
+  { key: "promo_exp", label: "宣传经验" },
+  { key: "charm_point", label: "魅力点" },
+  { key: "magnifier", label: "放大镜" },
+  { key: "cheer_stick", label: "应援荧光棒" },
+  { key: "blueprint", label: "拓展图纸" },
+  { key: "perfume_common", label: "香水·普通" },
+  { key: "toolbox", label: "工具箱" },
+  { key: "furniture_coin", label: "家具币" },
+  { key: "club_coin", label: "会馆币" },
+  { key: "war_coin", label: "商战币" },
+] as const;
+
+function grantItemLabel(key: string): string {
+  return GRANT_ITEM_OPTIONS.find((o) => o.key === key)?.label ?? key;
+}
+
+function cloneJson<T>(v: T): T {
+  return v == null ? v : (JSON.parse(JSON.stringify(v)) as T);
+}
+
+function roundStatusLabel(s: string | null): string {
+  if (s === "active") return "进行中";
+  if (s === "settled") return "已结算";
+  return s ?? "—";
+}
+
+function fmtBoardList(boards: unknown): string {
+  if (!Array.isArray(boards)) return "—";
+  return boards.map((id) => BOARDS.find((b) => b.id === String(id))?.label ?? String(id)).join("、") || "—";
+}
 
 const GIFT_STATUS = [
   { id: "", label: "全部" },
@@ -150,6 +337,32 @@ function toMs(v: string): number | null {
   if (!v) return null;
   const t = new Date(v).getTime();
   return Number.isFinite(t) ? t : null;
+}
+
+function toLocalInput(ms: number | null): string {
+  if (ms == null) return "";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const ANNOUNCE_STATUS = [
+  { id: "", label: "全部" },
+  { id: "draft", label: "草稿" },
+  { id: "published", label: "已发布" },
+  { id: "retracted", label: "已撤回" },
+  { id: "expired", label: "已过期" },
+] as const;
+
+const ANNOUNCE_PAGE_LIMIT = 50;
+
+function announceStatusLabel(a: { status: string | null; endsAt: number | null }): string {
+  if (a.status === "draft") return "草稿";
+  if (a.status === "retracted") return "已撤回";
+  if (a.status === "published" && a.endsAt != null && a.endsAt <= Date.now()) return "已过期";
+  if (a.status === "published") return "已发布";
+  return a.status ?? "—";
 }
 
 function GrantForm() {
@@ -241,6 +454,7 @@ function GrantForm() {
           <p className="mt-1 text-[13px] leading-5 text-muted">该用户当前 VB：{fmtNum(result.vb)}；钻石：{fmtNum(result.diamond)}</p>
         </Card>
       )}
+      <GrantsList />
     </div>
   );
 }
@@ -352,6 +566,7 @@ function RoundForm() {
           {result.status && <p className="text-[13px] leading-5 text-muted">状态：{result.status}</p>}
         </Card>
       )}
+      <RoundList />
     </div>
   );
 }
@@ -1299,25 +1514,1798 @@ function RewardsTab() {
   );
 }
 
-function PendingList() {
+/** 数字输入：本地管文字，合法时才写回草稿（写回后不重置正在输的文字）。 */
+function NumInput({ value, intOnly, onCommit }: { value: number | null; intOnly: boolean; onCommit: (n: number) => void }) {
+  const [text, setText] = useState(value == null ? "" : String(value));
+  useEffect(() => {
+    const cur = text.trim() === "" ? null : Number(text);
+    if (cur !== value) setText(value == null ? "" : String(value));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return (
+    <input className={inputClass} type="text" inputMode={intOnly ? "numeric" : "decimal"} value={text}
+      autoCapitalize="off" autoCorrect="off" spellCheck={false}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        const t = raw.trim();
+        if (t === "") return;
+        const n = Number(t);
+        if (!Number.isFinite(n)) return;
+        if (intOnly && !Number.isInteger(n)) return;
+        onCommit(n);
+      }} />
+  );
+}
+
+/** 逗号分隔整数列输入：合法时才写回草稿。 */
+function IntListInput({ value, onCommit }: { value: number[]; onCommit: (ns: number[]) => void }) {
+  const [text, setText] = useState(value.join("，"));
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    if (text.split(/[,，]/).map((s) => s.trim()).filter(Boolean).join("，") !== value.join("，")) setText(value.join("，"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return (
+    <div>
+      <input className={inputClass} type="text" value={text} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+        placeholder="用逗号分隔"
+        onChange={(e) => {
+          const raw = e.target.value;
+          setText(raw);
+          const parts = raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+          if (parts.length === 0) return;
+          if (!parts.every((p) => /^-?\d+$/.test(p))) { setBad(true); return; }
+          setBad(false);
+          onCommit(parts.map(Number));
+        }} />
+      {bad && <p className="mt-1 text-[13px] leading-5 text-danger">须为逗号分隔的整数</p>}
+    </div>
+  );
+}
+
+/** 数值配置（契约 #45–#46，G1）：8 个段，一次改一个键，写后即时生效。 */
+function ConfigTab() {
+  const flash = useAdmin((s) => s.flash);
+  const [config, setConfig] = useState<Record<string, Record<string, unknown>> | null>(null);
+  const [draft, setDraft] = useState<Record<string, Record<string, unknown>> | null>(null);
+  const [section, setSection] = useState<string>("ai");
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  const [saved, setSaved] = useState("");
+
+  const load = async () => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameConfigGet", { timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "加载失败")); return; }
+    const cfg = rec(rec(r.json)?.config);
+    if (!cfg) { setErr("加载失败"); return; }
+    const next: Record<string, Record<string, unknown>> = {};
+    for (const [k, v] of Object.entries(cfg)) {
+      const o = rec(v);
+      if (o) next[k] = o;
+    }
+    setConfig(next);
+    setDraft(cloneJson(next));
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const writeKey = async (sec: string, key: string, value: unknown) => {
+    const r = await apiRequest("adminGameConfigWrite", {
+      method: "POST",
+      body: { section: sec, key, value, idem_key: newIdemKey() },
+      timeoutMs: 15000,
+    });
+    if (!r.ok) throw new Error(readErrorMessage(r.json, r.error || "保存失败"));
+  };
+
+  const sectionDirty = (sec: string) => {
+    if (!config || !draft) return false;
+    return JSON.stringify(config[sec] ?? {}) !== JSON.stringify(draft[sec] ?? {});
+  };
+
+  const setDraftValue = (sec: string, key: string, value: unknown) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return { ...prev, [sec]: { ...(prev[sec] ?? {}), [key]: value } };
+    });
+    setErr("");
+    setSaved("");
+  };
+
+  const saveSection = async (sec: string) => {
+    if (!config || !draft) return;
+    const before = config[sec] ?? {};
+    const after = draft[sec] ?? {};
+    const changed = Object.keys(after).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+    if (changed.length === 0) return;
+    setSaving(sec);
+    setErr("");
+    setSaved("");
+    try {
+      for (const k of changed) await writeKey(sec, k, after[k]);
+      setConfig((prev) => (prev ? { ...prev, [sec]: cloneJson(after) } : prev));
+      setSaved("已保存");
+      flash("已保存");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "保存失败");
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const toggleSwitch = async (key: string, value: boolean) => {
+    if (!config || !draft) return;
+    setSaving(`switch:${key}`);
+    setErr("");
+    try {
+      await writeKey("switches", key, value);
+      const nextSwitches = { ...(draft.switches ?? {}), [key]: value };
+      setDraft((prev) => (prev ? { ...prev, switches: nextSwitches } : prev));
+      setConfig((prev) => (prev ? { ...prev, switches: cloneJson(nextSwitches) } : prev));
+      flash(value ? "已开启" : "已关闭");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "保存失败");
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const saveButton = (sec: string) => (
+    <PrimaryButton type="button" disabled={!sectionDirty(sec) || saving != null} onClick={() => void saveSection(sec)}>
+      {saving === sec ? "正在保存…" : "保存"}
+    </PrimaryButton>
+  );
+
+  const numField = (sec: string, key: string, label: string, intOnly: boolean) => {
+    const v = draft?.[sec]?.[key];
+    return (
+      <Field label={label}>
+        <NumInput value={typeof v === "number" ? v : null} intOnly={intOnly} onCommit={(n) => setDraftValue(sec, key, n)} />
+      </Field>
+    );
+  };
+
+  const renderSection = () => {
+    if (!draft) return null;
+    if (section === "ai") {
+      return (
+        <Card>
+          {numField("ai", "target_count", "AI 账号目标数", true)}
+          <p className="text-[13px] leading-5 text-muted">用户设定的目标值，不是写死的数量。</p>
+          {saveButton("ai")}
+        </Card>
+      );
+    }
+    if (section === "switches") {
+      const sw = draft.switches ?? {};
+      return (
+        <Card>
+          <p className="text-[13px] leading-5 text-muted">关掉后对应玩家端接口返回功能未开启。</p>
+          <div className="mt-2 divide-y divide-line">
+            {FEATURE_SWITCHES.map((f) => {
+              const on = sw[f.id] === true;
+              const busyKey = saving === `switch:${f.id}`;
+              return (
+                <div key={f.id} className="flex items-center justify-between py-2.5">
+                  <span className="text-[15px]">{f.label}</span>
+                  <div className="flex gap-2">
+                    <button type="button" disabled={busyKey || saving != null} onClick={() => void toggleSwitch(f.id, true)}
+                      className={`h-9 rounded-full px-3 text-[13px] ${on ? "bg-primary text-on-primary" : "bg-subtle text-fg"}`}>开</button>
+                    <button type="button" disabled={busyKey || saving != null} onClick={() => void toggleSwitch(f.id, false)}
+                      className={`h-9 rounded-full px-3 text-[13px] ${!on ? "bg-primary text-on-primary" : "bg-subtle text-fg"}`}>关</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      );
+    }
+    if (section === "economy") {
+      return (
+        <Card>
+          {ECONOMY_KEYS.map((k) => (
+            <div key={k.id}>{numField("economy", k.id, k.label, k.int)}</div>
+          ))}
+          {saveButton("economy")}
+        </Card>
+      );
+    }
+    if (section === "identity") {
+      const segs = Array.isArray(draft.identity?.expSegments) ? (draft.identity.expSegments as unknown[]) : [];
+      const setSegs = (next: unknown[]) => setDraftValue("identity", "expSegments", next);
+      const slotLevels = Array.isArray(draft.identity?.slotUnlockLevels) ? (draft.identity.slotUnlockLevels as unknown[]).filter((x) => typeof x === "number") as number[] : [];
+      const shopLevels = Array.isArray(draft.identity?.identityShopUnlockLevels) ? (draft.identity.identityShopUnlockLevels as unknown[]).filter((x) => typeof x === "number") as number[] : [];
+      return (
+        <Card>
+          <p className="mb-1 text-[15px] font-medium">阅历分段</p>
+          <p className="mb-2 text-[13px] leading-5 text-muted">每段：阅历到该数为止，每级费用。</p>
+          {segs.map((s, i) => {
+            const row = rec(s);
+            return (
+              <div key={i} className="mb-2 flex items-end gap-2">
+                <div className="flex-1">
+                  <Field label="到该阅历">
+                    <NumInput value={row ? num(row.until) : null} intOnly onCommit={(n) => {
+                      const next = segs.map((x) => cloneJson(x));
+                      const r = rec(next[i]) ?? {};
+                      next[i] = { ...r, until: n };
+                      setSegs(next);
+                    }} />
+                  </Field>
+                </div>
+                <div className="flex-1">
+                  <Field label="每级费用">
+                    <NumInput value={row ? num(row.cost) : null} intOnly onCommit={(n) => {
+                      const next = segs.map((x) => cloneJson(x));
+                      const r = rec(next[i]) ?? {};
+                      next[i] = { ...r, cost: n };
+                      setSegs(next);
+                    }} />
+                  </Field>
+                </div>
+                <button type="button" className="mb-2 h-11 rounded-full bg-subtle px-3 text-[13px] font-semibold"
+                  onClick={() => setSegs(segs.filter((_, j) => j !== i))}>删除</button>
+              </div>
+            );
+          })}
+          <button type="button" className="mb-3 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold"
+            onClick={() => {
+              const last = rec(segs[segs.length - 1]);
+              setSegs([...segs.map((x) => cloneJson(x)), { until: (last ? num(last.until) ?? 0 : 0) + 100, cost: 0 }]);
+            }}>加一段</button>
+          <Field label="槽位解锁等级（逗号分隔）">
+            <IntListInput value={slotLevels} onCommit={(ns) => setDraftValue("identity", "slotUnlockLevels", ns)} />
+          </Field>
+          <Field label="身份开店解锁等级（逗号分隔）">
+            <IntListInput value={shopLevels} onCommit={(ns) => setDraftValue("identity", "identityShopUnlockLevels", ns)} />
+          </Field>
+          {saveButton("identity")}
+        </Card>
+      );
+    }
+    if (section === "shops") {
+      return (
+        <div className="space-y-3">
+          {CONFIG_SHOPS.map((shop) => {
+            const v = rec(draft.shops?.[shop.id]) ?? {};
+            const setShop = (key: string, n: number) => {
+              const next = { ...v, [key]: n };
+              setDraftValue("shops", shop.id, next);
+            };
+            return (
+              <Card key={shop.id}>
+                <p className="mb-1 text-[15px] font-medium">{shop.label}</p>
+                <Field label="开店钞票">
+                  <NumInput value={num(v.unlockCash)} intOnly onCommit={(n) => setShop("unlockCash", n)} />
+                </Field>
+                <Field label="每分钟基础收益">
+                  <NumInput value={num(v.baseCashPerMin)} intOnly onCommit={(n) => setShop("baseCashPerMin", n)} />
+                </Field>
+                <Field label="解锁身份等级">
+                  <NumInput value={num(v.unlockLevel)} intOnly onCommit={(n) => setShop("unlockLevel", n)} />
+                </Field>
+              </Card>
+            );
+          })}
+          {saveButton("shops")}
+        </div>
+      );
+    }
+    if (section === "rewards") {
+      return (
+        <Card>
+          {REWARDS_CONFIG_KEYS.map((k) => (
+            <div key={k.id}>{numField("rewards", k.id, k.label, k.int)}</div>
+          ))}
+          {saveButton("rewards")}
+        </Card>
+      );
+    }
+    if (section === "tiers") {
+      const stars = Array.isArray(draft.tiers?.artistStars) ? (draft.tiers.artistStars as unknown[]).filter((x) => typeof x === "number") as number[] : [];
+      return (
+        <div className="space-y-3">
+          <Card>
+            <Field label="艺人星级魅力阈值（逗号分隔，1 星起）">
+              <IntListInput value={stars} onCommit={(ns) => setDraftValue("tiers", "artistStars", ns)} />
+            </Field>
+            {saveButton("tiers")}
+          </Card>
+          {(["talentTiers", "artistTiers"] as const).map((key) => (
+            <TierJsonEditor key={key} label={key === "talentTiers" ? "人才档位（JSON）" : "艺人档位（JSON）"}
+              value={draft.tiers?.[key] ?? null}
+              onCommit={(v) => setDraftValue("tiers", key, v)} />
+          ))}
+          {sectionDirty("tiers") && (
+            <PrimaryButton type="button" disabled={saving != null} onClick={() => void saveSection("tiers")}>
+              {saving === "tiers" ? "正在保存…" : "保存档位"}
+            </PrimaryButton>
+          )}
+        </div>
+      );
+    }
+    if (section === "staff") {
+      const st = draft.staff ?? {};
+      return (
+        <div className="space-y-3">
+          <Card>
+            <p className="text-[13px] leading-5 text-muted">32 名系列人才的领域与主场店。改完点最下面的保存。</p>
+          </Card>
+          {SERIES_STAFF.map((s) => {
+            const v = rec(st[s.key]) ?? {};
+            const domain = typeof v.domain === "string" ? v.domain : "";
+            const shop = typeof v.shop === "string" ? v.shop : "";
+            const setStaff = (next: { domain: string | null; shop: string | null }) => setDraftValue("staff", s.key, next);
+            return (
+              <Card key={s.key}>
+                <p className="mb-1 text-[15px] font-medium">{s.name}</p>
+                <Field label="领域">
+                  <select className={inputClass} value={domain}
+                    onChange={(e) => setStaff({ domain: e.target.value || null, shop: shop || null })}>
+                    <option value="">未设置</option>
+                    {STAFF_DOMAINS.map((d) => (<option key={d} value={d}>{d}</option>))}
+                  </select>
+                </Field>
+                <Field label="主场店">
+                  <select className={inputClass} value={shop}
+                    onChange={(e) => setStaff({ domain: domain || null, shop: e.target.value || null })}>
+                    <option value="">未设置</option>
+                    {CONFIG_SHOPS.map((sh) => (<option key={sh.id} value={sh.id}>{sh.label}</option>))}
+                  </select>
+                </Field>
+              </Card>
+            );
+          })}
+          {saveButton("staff")}
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      {busy && !config && <Card><p className="text-[13px] leading-5 text-muted">正在加载…</p></Card>}
+      {err && (
+        <Card>
+          <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>
+          <PrimaryButton type="button" onClick={() => void load()}>重新加载</PrimaryButton>
+        </Card>
+      )}
+      {config && draft && (
+        <>
+          <Card>
+            <div className="flex flex-wrap gap-2">
+              {CONFIG_SECTIONS.map((s) => (
+                <button key={s.id} type="button" aria-pressed={section === s.id} onClick={() => setSection(s.id)}
+                  className={`h-9 rounded-full px-3 text-[13px] ${section === s.id ? "bg-primary text-on-primary" : "bg-subtle text-fg"}`}>
+                  {s.label}{sectionDirty(s.id) ? " •" : ""}
+                </button>
+              ))}
+            </div>
+          </Card>
+          {saved && <p className="text-[13px] leading-5 text-muted">{saved}</p>}
+          {renderSection()}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 档位对象 JSON 编辑：解析成功才写回草稿。 */
+function TierJsonEditor({ label, value, onCommit }: { label: string; value: unknown; onCommit: (v: unknown) => void }) {
+  const [text, setText] = useState(() => JSON.stringify(value, null, 2));
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    try {
+      if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(value)) setText(JSON.stringify(value, null, 2));
+    } catch {
+      // 正在输入的非法 JSON 不重置
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  return (
+    <Card>
+      <Field label={label}>
+        <textarea className={`${inputClass} min-h-40 font-mono text-[12px] leading-5`} value={text} spellCheck={false}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setText(raw);
+            try {
+              onCommit(JSON.parse(raw));
+              setBad(false);
+            } catch {
+              setBad(true);
+            }
+          }} />
+      </Field>
+      {bad && <p className="text-[13px] leading-5 text-danger">JSON 格式不正确</p>}
+    </Card>
+  );
+}
+
+/** 数据看板（契约 #44）：玩家 / 在线 / 流水 / 轮次 / 各榜前 5。 */
+function DashboardTab() {
+  const [period, setPeriod] = useState("today");
+  const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async (p: string) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameDashboard", { query: { period: p }, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "加载失败")); return; }
+    setData(rec(r.json));
+  };
+
+  useEffect(() => {
+    void load(period);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period]);
+
+  const players = rec(data?.players);
+  const online = rec(data?.online);
+  const economy = rec(data?.economy);
+  const rounds = rec(data?.rounds);
+  const active = rec(rounds?.active);
+  const lastSettled = rec(rounds?.last_settled);
+  const board = rec(data?.leaderboard);
+
+  const topList = (key: string, label: string) => {
+    const rows = board && Array.isArray(board[key]) ? board[key] : [];
+    return (
+      <Card>
+        <p className="mb-2 text-[15px] font-medium">{label}前 5</p>
+        {rows.length === 0 && <p className="text-[13px] leading-5 text-muted">暂无</p>}
+        {rows.map((item, i) => {
+          const it = rec(item);
+          return (
+            <div key={i} className="flex items-center justify-between py-2">
+              <span className="text-[15px]">{i + 1}．{it ? str(it.nickname) ?? `用户${num(it.user_id) ?? ""}` : "—"}</span>
+              <span className="text-[13px] text-muted">{fmtNum(it ? num(it.value) : null)}</span>
+            </div>
+          );
+        })}
+      </Card>
+    );
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Seg value={period} options={DASHBOARD_PERIODS.map((p) => ({ id: p.id, label: p.label }))} onChange={(id) => setPeriod(id)} />
+      {busy && !data && <Card><p className="text-[13px] leading-5 text-muted">正在加载…</p></Card>}
+      {err && (
+        <Card>
+          <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>
+          <PrimaryButton type="button" onClick={() => void load(period)}>重新加载</PrimaryButton>
+        </Card>
+      )}
+      {data && (
+        <>
+          <Card>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-[15px]">玩家总数</span>
+              <span className="text-[15px] font-semibold">{fmtNum(players ? num(players.total) : null)}</span>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-[15px]">期间新增</span>
+              <span className="text-[15px] font-semibold">{fmtNum(players ? num(players.new_in_period) : null)}</span>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-[15px]">在线（15 分钟内）</span>
+              <span className="text-[15px] font-semibold">{fmtNum(online ? num(online.count) : null)}</span>
+            </div>
+          </Card>
+          <Card>
+            <p className="mb-2 text-[15px] font-medium">流水</p>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-[15px]">钞票流入 / 流出</span>
+              <span className="text-[13px] text-muted">{fmtNum(economy ? num(economy.cash_in) : null)} / {fmtNum(economy ? num(economy.cash_out) : null)}</span>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-[15px]">钻石流入 / 流出</span>
+              <span className="text-[13px] text-muted">{fmtNum(economy ? num(economy.diamond_in) : null)} / {fmtNum(economy ? num(economy.diamond_out) : null)}</span>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-[15px]">VB 流入 / 流出</span>
+              <span className="text-[13px] text-muted">{fmtNum(economy ? num(economy.vb_in) : null)} / {fmtNum(economy ? num(economy.vb_out) : null)}</span>
+            </div>
+          </Card>
+          <Card>
+            <p className="mb-2 text-[15px] font-medium">轮次</p>
+            <p className="text-[13px] leading-5 text-muted">
+              进行中：{active ? `第 ${num(active.id) ?? ""} 轮，${fmtTime(num(active.ends_at))} 结束` : "无"}
+            </p>
+            <p className="text-[13px] leading-5 text-muted">
+              上次结算：{lastSettled ? `第 ${num(lastSettled.id) ?? ""} 轮，${fmtTime(num(lastSettled.settled_at))}，邮件 ${fmtNum(num(lastSettled.mails_issued))} 封` : "无"}
+            </p>
+          </Card>
+          {topList("mall", "商场榜")}
+          {topList("popularity", "人气榜")}
+          {topList("income", "收益榜")}
+        </>
+      )}
+    </div>
+  );
+}
+
+type RoundRow = {
+  id: number;
+  boards: unknown;
+  startsAt: number | null;
+  endsAt: number | null;
+  status: string | null;
+  settledAt: number | null;
+};
+
+/** 轮次详情（契约 #35）+ 手动结算（#36）。 */
+function RoundDetail({ id, onBack, onSettled }: { id: number; onBack: () => void; onSettled: () => void }) {
+  const flash = useAdmin((s) => s.flash);
+  const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const [settleResult, setSettleResult] = useState<{ mails: number | null } | null>(null);
+
+  const load = async () => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameLeaderboardRoundsDetail", { params: { id: String(id) }, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "加载失败")); return; }
+    setDetail(rec(r.json));
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const doSettle = async () => {
+    setBusy(true);
+    const r = await apiRequest("adminGameLeaderboardRoundsSettle", {
+      params: { id: String(id) },
+      method: "POST",
+      body: { idem_key: newIdemKey() },
+      timeoutMs: 30000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "结算失败")); return; }
+    const body = rec(r.json);
+    setSettleResult({ mails: body ? num(body.mails_issued) : null });
+    setConfirm(false);
+    flash("已结算");
+    onSettled();
+    void load();
+  };
+
+  const round = rec(detail?.round);
+  const snapshot = rec(round?.rewards_snapshot);
+  const settlement = rec(detail?.settlement);
+  const snapPublic = snapshot && Array.isArray(snapshot.public) ? snapshot.public.length : null;
+  const snapFriends = snapshot && Array.isArray(snapshot.friends) ? snapshot.friends.length : null;
+  const beyond = rec(snapshot?.beyond);
+  const beyondPublic = beyond ? num(rec(beyond.public)?.cash) : null;
+  const beyondFriends = beyond ? num(rec(beyond.friends)?.cash) : null;
+  const perBoard = settlement && Array.isArray(settlement.per_board) ? settlement.per_board : [];
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <button type="button" className="h-11 rounded-full bg-subtle px-4 text-[15px] font-semibold" onClick={onBack}>返回列表</button>
+      {busy && !detail && <Card><p className="text-[13px] leading-5 text-muted">正在加载…</p></Card>}
+      {err && (
+        <Card>
+          <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>
+          <PrimaryButton type="button" onClick={() => void load()}>重新加载</PrimaryButton>
+        </Card>
+      )}
+      {round && (
+        <>
+          <Card>
+            <p className="mb-2 text-[15px] font-medium">第 {num(round.id) ?? ""} 轮</p>
+            <p className="text-[13px] leading-5 text-muted">榜单：{fmtBoardList(round.boards)}</p>
+            <p className="text-[13px] leading-5 text-muted">开始：{fmtTime(num(round.starts_at))}</p>
+            <p className="text-[13px] leading-5 text-muted">结束：{fmtTime(num(round.ends_at))}</p>
+            <p className="text-[13px] leading-5 text-muted">状态：{roundStatusLabel(str(round.status))}</p>
+            <p className="text-[13px] leading-5 text-muted">创建：{fmtTime(num(round.created_at))}</p>
+            {num(round.settled_at) != null && <p className="text-[13px] leading-5 text-muted">结算：{fmtTime(num(round.settled_at))}</p>}
+          </Card>
+          <Card>
+            <p className="mb-2 text-[15px] font-medium">开轮时档位快照</p>
+            <p className="text-[13px] leading-5 text-muted">
+              公共榜 {snapPublic ?? "—"} 档 / 好友榜 {snapFriends ?? "—"} 档
+            </p>
+            <p className="text-[13px] leading-5 text-muted">
+              1000 名外钞票：公共 {fmtNum(beyondPublic)} / 好友 {fmtNum(beyondFriends)}
+            </p>
+          </Card>
+          {settlement && (
+            <Card>
+              <p className="mb-2 text-[15px] font-medium">结算结果</p>
+              <p className="text-[13px] leading-5 text-muted">结算时间：{fmtTime(num(settlement.settled_at))}</p>
+              <p className="text-[13px] leading-5 text-muted">奖励邮件：{fmtNum(num(settlement.mails_issued))} 封</p>
+              {perBoard.map((item, i) => {
+                const it = rec(item);
+                return (
+                  <p key={i} className="text-[13px] leading-5 text-muted">
+                    {BOARDS.find((b) => b.id === (it ? str(it.board) : null))?.label ?? (it ? str(it.board) : "—")}：
+                    上榜 {fmtNum(it ? num(it.ranked_users) : null)} 人，邮件 {fmtNum(it ? num(it.mails_issued) : null)} 封
+                  </p>
+                );
+              })}
+            </Card>
+          )}
+          {str(round.status) === "active" && !confirm && (
+            <PrimaryButton type="button" disabled={busy} onClick={() => setConfirm(true)}>手动结算</PrimaryButton>
+          )}
+          {confirm && (
+            <Card>
+              <p className="mb-2 text-[15px] font-medium">确认手动结算？</p>
+              <p className="text-[13px] leading-5 text-muted">按当前名次发奖励邮件，未到期也可以结算，结算后不能改。</p>
+              <div className="mt-3 flex gap-2">
+                <PrimaryButton type="button" disabled={busy} onClick={() => void doSettle()}>{busy ? "正在结算…" : "确认结算"}</PrimaryButton>
+                <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setConfirm(false)}>取消</button>
+              </div>
+            </Card>
+          )}
+          {settleResult && (
+            <Card>
+              <p className="text-[15px] font-medium">已结算，发出奖励邮件 {fmtNum(settleResult.mails)} 封</p>
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 轮次列表（契约 #34）。 */
+function RoundList() {
+  const [status, setStatus] = useState("");
+  const [applied, setApplied] = useState("");
+  const [rows, setRows] = useState<RoundRow[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [listKey, setListKey] = useState(0);
+
+  const load = async (off: number) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameLeaderboardRoundsList", {
+      query: { status: applied, limit: ROUND_PAGE_LIMIT, offset: off },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const body = rec(r.json);
+    const list = body && Array.isArray(body.rounds) ? body.rounds : [];
+    const mapped = list.map((item) => {
+      const it = rec(item);
+      return {
+        id: it ? num(it.id) ?? 0 : 0,
+        boards: it?.boards ?? null,
+        startsAt: it ? num(it.starts_at) : null,
+        endsAt: it ? num(it.ends_at) : null,
+        status: it ? str(it.status) : null,
+        settledAt: it ? num(it.settled_at) : null,
+      };
+    }).filter((row) => row.id !== 0);
+    setRows((prev) => (off === 0 ? mapped : [...prev, ...mapped]));
+    setTotal(body ? num(body.total) : null);
+  };
+
+  useEffect(() => {
+    void load(offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applied, offset, listKey]);
+
+  if (selectedId != null) {
+    return <RoundDetail id={selectedId} onBack={() => setSelectedId(null)} onSettled={() => setListKey((k) => k + 1)} />;
+  }
+
+  return (
+    <Card>
+      <p className="mb-2 text-[15px] font-medium">轮次列表</p>
+      <Seg value={status} options={ROUND_STATUS.map((s) => ({ id: s.id, label: s.label }))}
+        onChange={(id) => { setStatus(id); setApplied(id); setOffset(0); }} />
+      {err && <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">{err}</p>}
+      {rows.length === 0 && !busy && <p className="mt-2 text-[13px] leading-5 text-muted">暂无轮次</p>}
+      <div className="mt-2 divide-y divide-line">
+        {rows.map((row) => (
+          <button key={row.id} type="button" className="block w-full py-2.5 text-left" onClick={() => setSelectedId(row.id)}>
+            <span className="text-[15px]">第 {row.id} 轮 · {roundStatusLabel(row.status)}</span>
+            <span className="mt-0.5 block text-[13px] leading-5 text-muted">{fmtBoardList(row.boards)}</span>
+            <span className="block text-[13px] leading-5 text-muted">{fmtTime(row.startsAt)} 至 {fmtTime(row.endsAt)}</span>
+          </button>
+        ))}
+      </div>
+      {total != null && <p className="mt-2 text-[13px] leading-5 text-muted">共 {total} 轮</p>}
+      {total != null && rows.length < total && (
+        <button type="button" className="mt-2 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy}
+          onClick={() => setOffset((o) => o + ROUND_PAGE_LIMIT)}>
+          {busy ? "正在加载…" : "加载更多"}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+type PlayerRow = {
+  id: number;
+  nickname: string;
+  level: number | null;
+  status: string | null;
+  createdAt: number | null;
+  lastSeenAt: number | null;
+};
+
+/** 玩家详情（契约 #55）+ 封禁（#56）/ 解封（#57）。 */
+function PlayerDetail({ id, onBack }: { id: number; onBack: () => void }) {
+  const flash = useAdmin((s) => s.flash);
+  const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [reason, setReason] = useState("");
+  const [days, setDays] = useState("");
+  const [banConfirm, setBanConfirm] = useState<{ reason: string; days: number | null } | null>(null);
+  const [unbanConfirm, setUnbanConfirm] = useState(false);
+  const [banResult, setBanResult] = useState<string>("");
+
+  const load = async () => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGamePlayerDetail", { params: { id: String(id) }, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "加载失败")); return; }
+    setDetail(rec(r.json));
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const submitBan = () => {
+    if (!reason.trim()) { setErr("封禁原因必填"); return; }
+    if (days.trim() !== "" && (!/^\d+$/.test(days.trim()) || Number(days) < 1 || Number(days) > 36500)) {
+      setErr("封禁天数须为 1–36500 的整数，不填为永久封禁");
+      return;
+    }
+    setErr("");
+    setBanConfirm({ reason: reason.trim(), days: days.trim() === "" ? null : Number(days) });
+  };
+
+  const doBan = async () => {
+    if (!banConfirm) return;
+    setBusy(true);
+    const body: Record<string, unknown> = { reason: banConfirm.reason, idem_key: newIdemKey() };
+    if (banConfirm.days != null) body.duration_days = banConfirm.days;
+    const r = await apiRequest("adminGamePlayerBan", { params: { id: String(id) }, method: "POST", body, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "封禁失败")); return; }
+    const b = rec(r.json);
+    setBanResult(num(b?.banned_until) == null ? "已封禁（永久）" : `已封禁，到 ${fmtTime(num(b?.banned_until))} 为止`);
+    setBanConfirm(null);
+    setReason("");
+    setDays("");
+    flash("已封禁");
+    void load();
+  };
+
+  const doUnban = async () => {
+    setBusy(true);
+    const r = await apiRequest("adminGamePlayerUnban", { params: { id: String(id) }, method: "POST", body: { idem_key: newIdemKey() }, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "解封失败")); return; }
+    setBanResult("已解封");
+    setUnbanConfirm(false);
+    flash("已解封");
+    void load();
+  };
+
+  const banned = rec(detail?.banned);
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <button type="button" className="h-11 rounded-full bg-subtle px-4 text-[15px] font-semibold" onClick={onBack}>返回列表</button>
+      {busy && !detail && <Card><p className="text-[13px] leading-5 text-muted">正在加载…</p></Card>}
+      {err && (
+        <Card>
+          <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>
+          <PrimaryButton type="button" onClick={() => void load()}>重新加载</PrimaryButton>
+        </Card>
+      )}
+      {detail && (
+        <>
+          <Card>
+            <p className="mb-2 text-[15px] font-medium">{str(detail.nickname) ?? `用户 ${num(detail.user_id) ?? ""}`}</p>
+            <p className="text-[13px] leading-5 text-muted">用户 ID：{fmtNum(num(detail.user_id))}</p>
+            <p className="text-[13px] leading-5 text-muted">身份等级：{fmtNum(num(detail.level))}；商场等级：{fmtNum(num(detail.mall_level))}</p>
+            <p className="text-[13px] leading-5 text-muted">钞票：{fmtNum(num(detail.cash))}；钻石：{fmtNum(num(detail.diamond))}；VB：{fmtNum(num(detail.vb))}</p>
+            <p className="text-[13px] leading-5 text-muted">累计收益：{fmtNum(num(detail.total_earned))}</p>
+            <p className="text-[13px] leading-5 text-muted">店铺 {fmtNum(num(detail.shops_count))} 家；人才 {fmtNum(num(detail.staff_count))} 名；艺人 {fmtNum(num(detail.artists_count))} 名</p>
+            <p className="text-[13px] leading-5 text-muted">注册：{fmtTime(num(detail.created_at))}；最近登录：{fmtTime(num(detail.last_seen_at))}</p>
+            <p className="text-[13px] leading-5 text-muted">
+              状态：{banned ? `已封禁（${str(banned.reason) ?? ""}，${num(banned.banned_until) == null ? "永久" : `到 ${fmtTime(num(banned.banned_until))}`})` : "正常"}
+            </p>
+          </Card>
+          {!banned && !banConfirm && (
+            <Card>
+              <p className="mb-2 text-[15px] font-medium">封禁</p>
+              <Field label="封禁原因（必填）">
+                <input className={inputClass} type="text" value={reason} maxLength={200} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  placeholder="封禁原因" onChange={(e) => { setReason(e.target.value); setErr(""); }} />
+              </Field>
+              <Field label="封禁天数（不填为永久封禁）">
+                <input className={inputClass} type="text" inputMode="numeric" value={days} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  placeholder="天数" onChange={(e) => { setDays(e.target.value); setErr(""); }} />
+              </Field>
+              <PrimaryButton type="button" disabled={busy} onClick={submitBan}>下一步：核对</PrimaryButton>
+            </Card>
+          )}
+          {banConfirm && (
+            <Card>
+              <p className="mb-2 text-[15px] font-medium">核对封禁</p>
+              <p className="text-[13px] leading-5 text-muted">原因：{banConfirm.reason}</p>
+              <p className="text-[13px] leading-5 text-muted">时长：{banConfirm.days == null ? "永久封禁" : `${banConfirm.days} 天`}</p>
+              <p className="text-[13px] leading-5 text-muted">封禁后该玩家调任何游戏接口都返回账号已封禁，VEXO 登录本身不受影响。</p>
+              <div className="mt-3 flex gap-2">
+                <PrimaryButton type="button" disabled={busy} onClick={() => void doBan()}>{busy ? "正在封禁…" : "确认封禁"}</PrimaryButton>
+                <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setBanConfirm(null)}>返回修改</button>
+              </div>
+            </Card>
+          )}
+          {banned && !unbanConfirm && (
+            <PrimaryButton type="button" disabled={busy} onClick={() => setUnbanConfirm(true)}>解封</PrimaryButton>
+          )}
+          {unbanConfirm && (
+            <Card>
+              <p className="mb-2 text-[15px] font-medium">确认解封？</p>
+              <p className="text-[13px] leading-5 text-muted">解封后该玩家可以继续玩游戏。</p>
+              <div className="mt-3 flex gap-2">
+                <PrimaryButton type="button" disabled={busy} onClick={() => void doUnban()}>{busy ? "正在解封…" : "确认解封"}</PrimaryButton>
+                <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setUnbanConfirm(false)}>取消</button>
+              </div>
+            </Card>
+          )}
+          {banResult && (
+            <Card>
+              <p className="text-[15px] font-medium">{banResult}</p>
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 玩家列表（契约 #54）。 */
+function PlayersList({ onSelect }: { onSelect: (id: number) => void }) {
+  const [status, setStatus] = useState("");
+  const [q, setQ] = useState("");
+  const [applied, setApplied] = useState({ status: "", q: "" });
+  const [rows, setRows] = useState<PlayerRow[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async (off: number) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGamePlayersList", {
+      query: { status: applied.status, q: applied.q, limit: PLAYER_PAGE_LIMIT, offset: off },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const body = rec(r.json);
+    const list = body && Array.isArray(body.players) ? body.players : [];
+    const mapped = list.map((item) => {
+      const it = rec(item);
+      return {
+        id: it ? num(it.user_id) ?? 0 : 0,
+        nickname: it ? str(it.nickname) ?? "" : "",
+        level: it ? num(it.level) : null,
+        status: it ? str(it.status) : null,
+        createdAt: it ? num(it.created_at) : null,
+        lastSeenAt: it ? num(it.last_seen_at) : null,
+      };
+    }).filter((row) => row.id !== 0);
+    setRows((prev) => (off === 0 ? mapped : [...prev, ...mapped]));
+    setTotal(body ? num(body.total) : null);
+  };
+
+  useEffect(() => {
+    void load(offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applied, offset]);
+
+  const search = () => {
+    setApplied({ status, q: q.trim() });
+    setOffset(0);
+  };
+
+  return (
+    <Card>
+      <Seg value={status} options={PLAYER_STATUS.map((s) => ({ id: s.id, label: s.label }))}
+        onChange={(id) => { setStatus(id); setApplied({ status: id, q: q.trim() }); setOffset(0); }} />
+      <div className="mt-3 flex gap-2">
+        <input className={`${inputClass} flex-1`} type="text" value={q} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+          placeholder="昵称或用户 ID" enterKeyHint="search"
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") search(); }} />
+        <button type="button" className="h-11 rounded-full bg-subtle px-4 text-[15px] font-semibold" disabled={busy} onClick={search}>搜索</button>
+      </div>
+      {err && <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">{err}</p>}
+      {rows.length === 0 && !busy && <p className="mt-2 text-[13px] leading-5 text-muted">暂无玩家</p>}
+      <div className="mt-2 divide-y divide-line">
+        {rows.map((row) => (
+          <button key={row.id} type="button" className="block w-full py-2.5 text-left" onClick={() => onSelect(row.id)}>
+            <span className="text-[15px]">{row.nickname || `用户 ${row.id}`}{row.status === "banned" ? "（已封禁）" : ""}</span>
+            <span className="mt-0.5 block text-[13px] leading-5 text-muted">ID {row.id} · 身份 {fmtNum(row.level)} 级 · 最近登录 {fmtTime(row.lastSeenAt)}</span>
+          </button>
+        ))}
+      </div>
+      {total != null && <p className="mt-2 text-[13px] leading-5 text-muted">共 {total} 名玩家</p>}
+      {total != null && rows.length < total && (
+        <button type="button" className="mt-2 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy}
+          onClick={() => setOffset((o) => o + PLAYER_PAGE_LIMIT)}>
+          {busy ? "正在加载…" : "加载更多"}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+/** AI 账号列表（契约 #58，只读，与真实玩家分开看）。 */
+function AiAccountsList() {
+  const [rows, setRows] = useState<{ id: number; nickname: string; level: number | null; mallLevel: number | null; cash: number | null; diamond: number | null; vb: number | null; lastSeenAt: number | null }[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async (off: number) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameAiAccounts", { query: { limit: PLAYER_PAGE_LIMIT, offset: off }, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const body = rec(r.json);
+    const list = body && Array.isArray(body.accounts) ? body.accounts : [];
+    const mapped = list.map((item) => {
+      const it = rec(item);
+      return {
+        id: it ? num(it.user_id) ?? 0 : 0,
+        nickname: it ? str(it.nickname) ?? "" : "",
+        level: it ? num(it.level) : null,
+        mallLevel: it ? num(it.mall_level) : null,
+        cash: it ? num(it.cash) : null,
+        diamond: it ? num(it.diamond) : null,
+        vb: it ? num(it.vb) : null,
+        lastSeenAt: it ? num(it.last_seen_at) : null,
+      };
+    }).filter((row) => row.id !== 0);
+    setRows((prev) => (off === 0 ? mapped : [...prev, ...mapped]));
+    setTotal(body ? num(body.total) : null);
+  };
+
+  useEffect(() => {
+    void load(offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offset]);
+
+  return (
+    <Card>
+      <p className="text-[13px] leading-5 text-muted">只列 AI / 内部账号。AI 账号数量在数值配置里改。</p>
+      {err && <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">{err}</p>}
+      {rows.length === 0 && !busy && <p className="mt-2 text-[13px] leading-5 text-muted">暂无 AI 账号</p>}
+      <div className="mt-2 divide-y divide-line">
+        {rows.map((row) => (
+          <div key={row.id} className="py-2.5">
+            <span className="text-[15px]">{row.nickname || `用户 ${row.id}`}</span>
+            <span className="mt-0.5 block text-[13px] leading-5 text-muted">
+              ID {row.id} · 身份 {fmtNum(row.level)} 级 · 商场 {fmtNum(row.mallLevel)} 级
+            </span>
+            <span className="block text-[13px] leading-5 text-muted">
+              钞票 {fmtNum(row.cash)} · 钻石 {fmtNum(row.diamond)} · VB {fmtNum(row.vb)} · 最近登录 {fmtTime(row.lastSeenAt)}
+            </span>
+          </div>
+        ))}
+      </div>
+      {total != null && <p className="mt-2 text-[13px] leading-5 text-muted">共 {total} 个 AI 账号</p>}
+      {total != null && rows.length < total && (
+        <button type="button" className="mt-2 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy}
+          onClick={() => setOffset((o) => o + PLAYER_PAGE_LIMIT)}>
+          {busy ? "正在加载…" : "加载更多"}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+/** 玩家管理（契约 #54–#58）。 */
+function PlayersTab() {
+  const [view, setView] = useState<"players" | "ai">("players");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+
+  if (selectedId != null) {
+    return <PlayerDetail id={selectedId} onBack={() => setSelectedId(null)} />;
+  }
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Seg value={view} options={[{ id: "players", label: "玩家" }, { id: "ai", label: "AI 账号" }]}
+        onChange={(id) => setView(id as "players" | "ai")} />
+      {view === "players" ? <PlayersList onSelect={setSelectedId} /> : <AiAccountsList />}
+    </div>
+  );
+}
+
+/** 发放记录（契约 #41）：VB/钻石官方发放 + 给道具/补偿/邮件奖励的流水。 */
+function GrantsList() {
+  const [currency, setCurrency] = useState("");
+  const [reason, setReason] = useState("");
+  const [ai, setAi] = useState("");
+  const [userId, setUserId] = useState("");
+  const [applied, setApplied] = useState({ currency: "", reason: "", ai: "", userId: "" });
+  const [rows, setRows] = useState<GrantRow[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async (off: number) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameGrantsList", {
+      query: { currency: applied.currency, reason: applied.reason, ai: applied.ai, user_id: applied.userId, limit: 50, offset: off },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const body = rec(r.json);
+    const list = body && Array.isArray(body.grants) ? body.grants : [];
+    const mapped = list.map((item) => {
+      const it = rec(item);
+      return {
+        id: it ? num(it.id) ?? 0 : 0,
+        userId: it ? num(it.user_id) ?? 0 : 0,
+        nickname: it ? str(it.nickname) ?? "" : "",
+        currency: it ? str(it.currency) : null,
+        amount: it ? num(it.amount) : null,
+        reason: it ? str(it.reason) : null,
+        note: it ? str(it.note) : null,
+        grantedBy: it ? num(it.granted_by) : null,
+        createdAt: it ? num(it.created_at) : null,
+      };
+    }).filter((row) => row.id !== 0);
+    setRows((prev) => (off === 0 ? mapped : [...prev, ...mapped]));
+    setTotal(body ? num(body.total) : null);
+  };
+
+  useEffect(() => {
+    void load(offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applied, offset]);
+
+  const search = () => {
+    const uid = userId.trim();
+    if (uid !== "" && !/^\d+$/.test(uid)) { setErr("用户 ID 须为数字"); return; }
+    setApplied({ currency, reason, ai, userId: uid });
+    setOffset(0);
+  };
+
+  return (
+    <Card>
+      <p className="mb-2 text-[15px] font-medium">发放记录</p>
+      <Seg value={currency} options={GRANT_CURRENCY.map((c) => ({ id: c.id, label: c.label }))}
+        onChange={(id) => { setCurrency(id); setApplied((p) => ({ ...p, currency: id })); setOffset(0); }} />
+      <div className="mt-3">
+        <Seg value={ai} options={GRANT_AI.map((a) => ({ id: a.id, label: a.label }))}
+          onChange={(id) => { setAi(id); setApplied((p) => ({ ...p, ai: id })); setOffset(0); }} />
+      </div>
+      <Field label="原因">
+        <select className={inputClass} value={reason}
+          onChange={(e) => { setReason(e.target.value); setApplied((p) => ({ ...p, reason: e.target.value })); setOffset(0); }}>
+          {GRANT_REASON.map((g) => (<option key={g.id} value={g.id}>{g.label}</option>))}
+        </select>
+      </Field>
+      <div className="flex gap-2">
+        <input className={`${inputClass} flex-1`} type="text" inputMode="numeric" value={userId} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+          placeholder="按用户 ID 查" enterKeyHint="search"
+          onChange={(e) => setUserId(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") search(); }} />
+        <button type="button" className="h-11 rounded-full bg-subtle px-4 text-[15px] font-semibold" disabled={busy} onClick={search}>搜索</button>
+      </div>
+      {err && <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">{err}</p>}
+      {rows.length === 0 && !busy && <p className="mt-2 text-[13px] leading-5 text-muted">暂无发放记录</p>}
+      <div className="mt-2 divide-y divide-line">
+        {rows.map((row) => (
+          <div key={row.id} className="py-2.5">
+            <span className="text-[15px]">{row.nickname || `用户 ${row.userId}`} · {grantCurrencyLabel(row.currency)} × {fmtNum(row.amount)}</span>
+            <span className="mt-0.5 block text-[13px] leading-5 text-muted">
+              {grantReasonLabel(row.reason)}{row.note ? ` · ${row.note}` : ""}
+            </span>
+            <span className="block text-[13px] leading-5 text-muted">
+              {fmtTime(row.createdAt)}{row.grantedBy != null ? ` · 操作人 ${row.grantedBy}` : ""}
+            </span>
+          </div>
+        ))}
+      </div>
+      {total != null && <p className="mt-2 text-[13px] leading-5 text-muted">共 {total} 条</p>}
+      {total != null && rows.length < total && (
+        <button type="button" className="mt-2 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy}
+          onClick={() => setOffset((o) => o + 50)}>
+          {busy ? "正在加载…" : "加载更多"}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+type GrantRow = {
+  id: number;
+  userId: number;
+  nickname: string;
+  currency: string | null;
+  amount: number | null;
+  reason: string | null;
+  note: string | null;
+  grantedBy: number | null;
+  createdAt: number | null;
+};
+
+type ItemRow = { choice: string; custom: string; qty: number };
+
+function itemsMap(rows: ItemRow[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const row of rows) {
+    const key = row.choice === "__custom" ? row.custom.trim() : row.choice;
+    if (!key) continue;
+    if (!Number.isInteger(row.qty) || row.qty <= 0) continue;
+    out[key] = row.qty;
+  }
+  return out;
+}
+
+function itemsSummary(items: Record<string, number>): string {
+  return Object.entries(items).map(([k, v]) => `${grantItemLabel(k)} × ${fmtNum(v)}`).join("、") || "—";
+}
+
+/** 物品多选：每行一个物品 + 数量。 */
+function ItemsPicker({ rows, onChange }: { rows: ItemRow[]; onChange: (rows: ItemRow[]) => void }) {
+  const setRow = (i: number, next: Partial<ItemRow>) => {
+    onChange(rows.map((r, j) => (j === i ? { ...r, ...next } : r)));
+  };
+  return (
+    <div className="mb-2.5">
+      <span className="mb-1 block text-[13px] text-muted">物品与数量</span>
+      {rows.map((row, i) => (
+        <div key={i} className="mb-2 flex items-end gap-2">
+          <div className="flex-1">
+            <select className={inputClass} value={row.choice} onChange={(e) => setRow(i, { choice: e.target.value })}>
+              <option value="">选择物品</option>
+              {GRANT_ITEM_OPTIONS.map((o) => (<option key={o.key} value={o.key}>{o.label}</option>))}
+              <option value="__custom">自定义材料键</option>
+            </select>
+            {row.choice === "__custom" && (
+              <input className={`${inputClass} mt-2`} type="text" value={row.custom} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                placeholder="材料键" onChange={(e) => setRow(i, { custom: e.target.value })} />
+            )}
+          </div>
+          <div className="w-24">
+            <NumInput value={row.qty} intOnly onCommit={(n) => setRow(i, { qty: n })} />
+          </div>
+          <button type="button" className="h-11 rounded-full bg-subtle px-3 text-[13px] font-semibold"
+            onClick={() => onChange(rows.filter((_, j) => j !== i))}>删除</button>
+        </div>
+      ))}
+      <button type="button" className="h-11 w-full rounded-full bg-subtle text-[15px] font-semibold"
+        onClick={() => onChange([...rows, { choice: "", custom: "", qty: 0 }])}>加一种</button>
+    </div>
+  );
+}
+
+/** 给道具 / 补偿（契约 #47；补偿复用此口，reason 写 compensation:事由）。 */
+function GrantItemsForm() {
+  const flash = useAdmin((s) => s.flash);
+  const [kind, setKind] = useState<"grant" | "compensation">("grant");
+  const [userId, setUserId] = useState("");
+  const [rows, setRows] = useState<ItemRow[]>([{ choice: "", custom: "", qty: 0 }]);
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const [confirm, setConfirm] = useState<{ userId: number | null; items: Record<string, number>; reason: string; note: string; overLimit: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [result, setResult] = useState<{ granted: number | null; items: Record<string, number> } | null>(null);
+
+  const submit = () => {
+    const uid = userId.trim();
+    if (uid !== "" && !/^\d+$/.test(uid)) { setErr("用户 ID 须为数字，不填为全服群发"); return; }
+    const items = itemsMap(rows);
+    if (Object.keys(items).length === 0) { setErr("至少选一种物品，数量大于 0"); return; }
+    if (rows.some((r) => Number.isInteger(r.qty) && r.qty < 0)) { setErr("数量须为非负整数"); return; }
+    if (!reason.trim()) { setErr(kind === "compensation" ? "补偿事由必填" : "事由必填"); return; }
+    if (note.length > 200) { setErr("备注最多 200 字"); return; }
+    setErr("");
+    setConfirm({
+      userId: uid === "" ? null : Number(uid),
+      items,
+      reason: kind === "compensation" ? `compensation:${reason.trim()}` : reason.trim(),
+      note,
+      overLimit: (items.diamond ?? 0) > GRANT_ITEM_LIMIT_DIAMOND || (items.vb ?? 0) > GRANT_ITEM_LIMIT_VB,
+    });
+  };
+
+  const doGrant = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    const body: Record<string, unknown> = { items: confirm.items, reason: confirm.reason, idem_key: newIdemKey() };
+    if (confirm.userId != null) body.user_id = confirm.userId;
+    if (confirm.note) body.note = confirm.note;
+    if (confirm.overLimit) body.confirm_over_limit = true;
+    const r = await apiRequest("adminGameGrantItems", { method: "POST", body, timeoutMs: 30000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "发放失败")); return; }
+    const b = rec(r.json);
+    setResult({ granted: b ? num(b.granted) : null, items: confirm.items });
+    setConfirm(null);
+    setRows([{ choice: "", custom: "", qty: 0 }]);
+    setReason("");
+    setNote("");
+    flash("已发放");
+  };
+
   return (
     <div className="space-y-3 px-4 pb-3 pt-3">
       <Card>
-        <p className="text-[13px] leading-5 text-muted">以下功能的管理端接口未定，接口一定下来再接。</p>
-        <div className="mt-2 divide-y divide-line">
-          {PENDING.map((label) => (
-            <div key={label} className="flex items-center justify-between py-2.5">
-              <span className="text-[15px]">{label}</span>
-              <span className="text-[13px] text-muted">接口未定</span>
+        <p className="text-[13px] leading-5 text-muted">给道具直接进玩家背包 / 余额，同时每人发一封通知邮件。单次单人钻石超过 {GRANT_ITEM_LIMIT_DIAMOND} 或 VB 超过 {GRANT_ITEM_LIMIT_VB} 须二次确认。</p>
+        <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          <Field label="类型">
+            <Seg value={kind} options={[{ id: "grant", label: "给道具" }, { id: "compensation", label: "补偿" }]}
+              onChange={(id) => setKind(id as "grant" | "compensation")} />
+          </Field>
+          <Field label="用户 ID（不填为全服群发）">
+            <input className={inputClass} type="text" inputMode="numeric" value={userId} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="数字用户 ID" onChange={(e) => { setUserId(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <ItemsPicker rows={rows} onChange={(next) => { setRows(next); setErr(""); setResult(null); }} />
+          <Field label={kind === "compensation" ? "补偿事由（必填）" : "事由（必填）"}>
+            <input className={inputClass} type="text" value={reason} maxLength={200} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="发放原因" onChange={(e) => { setReason(e.target.value); setErr(""); }} />
+          </Field>
+          <Field label="备注（可选，最多 200 字）">
+            <input className={inputClass} type="text" value={note} maxLength={200} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="备注" onChange={(e) => { setNote(e.target.value); setErr(""); }} />
+          </Field>
+          {err && <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>}
+          <PrimaryButton type="submit" disabled={busy}>{busy ? "正在发放…" : "下一步：核对"}</PrimaryButton>
+        </form>
+      </Card>
+      {confirm && (
+        <Card>
+          <p className="mb-2 text-[15px] font-medium">核对发放内容</p>
+          <p className="text-[13px] leading-5 text-muted">目标：{confirm.userId == null ? "全服群发" : `用户 ${confirm.userId}`}</p>
+          <p className="text-[13px] leading-5 text-muted">物品：{itemsSummary(confirm.items)}</p>
+          <p className="text-[13px] leading-5 text-muted">事由：{confirm.reason}</p>
+          {confirm.note && <p className="text-[13px] leading-5 text-muted">备注：{confirm.note}</p>}
+          {confirm.overLimit && <p className="mt-1 text-[13px] leading-5 text-danger">单次单人钻石超过 {GRANT_ITEM_LIMIT_DIAMOND} 或 VB 超过 {GRANT_ITEM_LIMIT_VB}，确认后发放。</p>}
+          <div className="mt-3 flex gap-2">
+            <PrimaryButton type="button" disabled={busy} onClick={() => void doGrant()}>{busy ? "正在发放…" : "确认发放"}</PrimaryButton>
+            <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setConfirm(null)}>返回修改</button>
+          </div>
+        </Card>
+      )}
+      {result && (
+        <Card>
+          <p className="text-[15px] font-medium">已发放给 {fmtNum(result.granted)} 人</p>
+          <p className="mt-1 text-[13px] leading-5 text-muted">{itemsSummary(result.items)}</p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/** 发游戏内邮件（契约 #48）。 */
+function MailForm() {
+  const flash = useAdmin((s) => s.flash);
+  const [userId, setUserId] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [rows, setRows] = useState<ItemRow[]>([{ choice: "", custom: "", qty: 0 }]);
+  const [confirm, setConfirm] = useState<{ userId: number | null; title: string; body: string; rewards: Record<string, unknown>; overLimit: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [result, setResult] = useState<{ count: number | null } | null>(null);
+
+  const submit = () => {
+    const uid = userId.trim();
+    if (uid !== "" && !/^\d+$/.test(uid)) { setErr("用户 ID 须为数字，不填为全服群发"); return; }
+    if (!title.trim() || title.trim().length > 100) { setErr("标题必填，最多 100 字"); return; }
+    if (!body.trim() || body.trim().length > 2000) { setErr("正文必填，最多 2000 字"); return; }
+    if (rows.some((r) => Number.isInteger(r.qty) && r.qty < 0)) { setErr("数量须为非负整数"); return; }
+    const flat = itemsMap(rows);
+    const rewards: Record<string, unknown> = {};
+    const materials: Record<string, number> = {};
+    for (const [k, v] of Object.entries(flat)) {
+      if (k === "cash" || k === "diamond" || k === "vb") rewards[k] = v;
+      else materials[k] = v;
+    }
+    if (Object.keys(materials).length > 0) rewards.materials = materials;
+    setErr("");
+    setConfirm({
+      userId: uid === "" ? null : Number(uid),
+      title: title.trim(),
+      body: body.trim(),
+      rewards,
+      overLimit: (flat.diamond ?? 0) > GRANT_ITEM_LIMIT_DIAMOND || (flat.vb ?? 0) > GRANT_ITEM_LIMIT_VB,
+    });
+  };
+
+  const doSend = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    const body: Record<string, unknown> = { title: confirm.title, body: confirm.body, rewards: confirm.rewards, idem_key: newIdemKey() };
+    if (confirm.userId != null) body.user_id = confirm.userId;
+    if (confirm.overLimit) body.confirm_over_limit = true;
+    const r = await apiRequest("adminGameMailSend", { method: "POST", body, timeoutMs: 30000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "发送失败")); return; }
+    const b = rec(r.json);
+    setResult({ count: b ? num(b.count) : null });
+    setConfirm(null);
+    setTitle("");
+    setBody("");
+    setRows([{ choice: "", custom: "", qty: 0 }]);
+    flash("已发送");
+  };
+
+  const rewardsSummary = (rewards: Record<string, unknown>) => {
+    const parts: string[] = [];
+    for (const k of ["cash", "diamond", "vb"]) {
+      const v = num(rewards[k]);
+      if (v != null && v > 0) parts.push(`${grantItemLabel(k)} × ${fmtNum(v)}`);
+    }
+    const mats = rec(rewards.materials);
+    if (mats) for (const [k, v] of Object.entries(mats)) parts.push(`${grantItemLabel(k)} × ${fmtNum(num(v))}`);
+    return parts.join("、") || "无奖励";
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Card>
+        <p className="text-[13px] leading-5 text-muted">邮件发到玩家游戏内邮箱，带奖励的邮件玩家在邮箱里领。单次单人钻石超过 {GRANT_ITEM_LIMIT_DIAMOND} 或 VB 超过 {GRANT_ITEM_LIMIT_VB} 须二次确认。</p>
+        <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          <Field label="用户 ID（不填为全服群发）">
+            <input className={inputClass} type="text" inputMode="numeric" value={userId} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="数字用户 ID" onChange={(e) => { setUserId(e.target.value); setErr(""); setResult(null); }} />
+          </Field>
+          <Field label="标题（最多 100 字）">
+            <input className={inputClass} type="text" value={title} maxLength={100} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              placeholder="邮件标题" onChange={(e) => { setTitle(e.target.value); setErr(""); }} />
+          </Field>
+          <Field label="正文（最多 2000 字）">
+            <textarea className={`${inputClass} min-h-24 py-2`} value={body} maxLength={2000} spellCheck={false}
+              placeholder="邮件正文" onChange={(e) => { setBody(e.target.value); setErr(""); }} />
+          </Field>
+          <ItemsPicker rows={rows} onChange={(next) => { setRows(next); setErr(""); setResult(null); }} />
+          {err && <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>}
+          <PrimaryButton type="submit" disabled={busy}>{busy ? "正在发送…" : "下一步：核对"}</PrimaryButton>
+        </form>
+      </Card>
+      {confirm && (
+        <Card>
+          <p className="mb-2 text-[15px] font-medium">核对邮件</p>
+          <p className="text-[13px] leading-5 text-muted">收件：{confirm.userId == null ? "全服群发" : `用户 ${confirm.userId}`}</p>
+          <p className="text-[13px] leading-5 text-muted">标题：{confirm.title}</p>
+          <p className="text-[13px] leading-5 text-muted">正文：{confirm.body}</p>
+          <p className="text-[13px] leading-5 text-muted">奖励：{rewardsSummary(confirm.rewards)}</p>
+          {confirm.overLimit && <p className="mt-1 text-[13px] leading-5 text-danger">单次单人钻石超过 {GRANT_ITEM_LIMIT_DIAMOND} 或 VB 超过 {GRANT_ITEM_LIMIT_VB}，确认后发送。</p>}
+          <div className="mt-3 flex gap-2">
+            <PrimaryButton type="button" disabled={busy} onClick={() => void doSend()}>{busy ? "正在发送…" : "确认发送"}</PrimaryButton>
+            <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setConfirm(null)}>返回修改</button>
+          </div>
+        </Card>
+      )}
+      {result && (
+        <Card>
+          <p className="text-[15px] font-medium">已发出 {fmtNum(result.count)} 封邮件</p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/** 道具与邮件（契约 #47–#48）。 */
+function GrantItemsTab() {
+  const [view, setView] = useState<"items" | "mail">("items");
+  return (
+    <div>
+      <Seg value={view} options={[{ id: "items", label: "给道具与补偿" }, { id: "mail", label: "发邮件" }]}
+        onChange={(id) => setView(id as "items" | "mail")} />
+      {view === "items" ? <GrantItemsForm /> : <MailForm />}
+    </div>
+  );
+}
+
+type AnnounceRow = {
+  id: number;
+  title: string;
+  body: string;
+  startsAt: number | null;
+  endsAt: number | null;
+  popup: boolean;
+  status: string | null;
+  createdAt: number | null;
+  updatedAt: number | null;
+};
+
+function announceFromRec(it: Record<string, unknown> | null): AnnounceRow | null {
+  if (!it) return null;
+  const id = num(it.announcement_id);
+  if (id == null) return null;
+  return {
+    id,
+    title: str(it.title) ?? "",
+    body: str(it.body) ?? "",
+    startsAt: num(it.starts_at),
+    endsAt: num(it.ends_at),
+    popup: it.popup === true,
+    status: str(it.status),
+    createdAt: num(it.created_at),
+    updatedAt: num(it.updated_at),
+  };
+}
+
+/** 公告新建 / 编辑表单（#49 新建、#52 修改共用）。 */
+function AnnouncementForm({ initial, onSaved }: { initial: AnnounceRow | null; onSaved: (updated?: AnnounceRow) => void }) {
+  const flash = useAdmin((s) => s.flash);
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [body, setBody] = useState(initial?.body ?? "");
+  const [startsAt, setStartsAt] = useState(toLocalInput(initial?.startsAt ?? null));
+  const [endsAt, setEndsAt] = useState(toLocalInput(initial?.endsAt ?? null));
+  const [popup, setPopup] = useState(initial?.popup ?? false);
+  const [status, setStatus] = useState<"draft" | "published">(initial?.status === "draft" ? "draft" : "published");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const submit = async () => {
+    if (!title.trim() || title.trim().length > 100) { setErr("标题必填，最多 100 字"); return; }
+    if (!body.trim() || body.trim().length > 2000) { setErr("正文必填，最多 2000 字"); return; }
+    const s = toMs(startsAt);
+    const e = toMs(endsAt);
+    if (startsAt && s == null) { setErr("开始时间格式不正确"); return; }
+    if (endsAt && e == null) { setErr("结束时间格式不正确"); return; }
+    if (s != null && e != null && e <= s) { setErr("结束时间须晚于开始时间"); return; }
+    setErr("");
+    setBusy(true);
+    const payload: Record<string, unknown> = { title: title.trim(), body: body.trim(), popup, status, idem_key: newIdemKey() };
+    if (s != null) payload.starts_at = s;
+    payload.ends_at = e;
+    const r = initial == null
+      ? await apiRequest("adminGameAnnouncementCreate", { method: "POST", body: payload, timeoutMs: 15000 })
+      : await apiRequest("adminGameAnnouncementUpdate", { params: { id: String(initial.id) }, method: "POST", body: payload, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "保存失败")); return; }
+    const updated: AnnounceRow = {
+      id: initial?.id ?? num(rec(r.json)?.announcement_id) ?? 0,
+      title: title.trim(),
+      body: body.trim(),
+      startsAt: s ?? initial?.startsAt ?? null,
+      endsAt: e,
+      popup,
+      status,
+      createdAt: initial?.createdAt ?? null,
+      updatedAt: initial?.updatedAt ?? null,
+    };
+    if (initial == null) {
+      flash(status === "draft" ? "已保存为草稿" : "已发布");
+      setTitle("");
+      setBody("");
+      setStartsAt("");
+      setEndsAt("");
+      setPopup(false);
+      setStatus("published");
+      onSaved();
+    } else {
+      flash("已保存");
+      onSaved(updated);
+    }
+  };
+
+  return (
+    <Card>
+      <p className="mb-2 text-[15px] font-medium">{initial == null ? "新建公告" : "修改公告"}</p>
+      <Field label="标题（最多 100 字）">
+        <input className={inputClass} type="text" value={title} maxLength={100} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+          placeholder="公告标题" onChange={(e) => { setTitle(e.target.value); setErr(""); }} />
+      </Field>
+      <Field label="正文（最多 2000 字）">
+        <textarea className={`${inputClass} min-h-24 py-2`} value={body} maxLength={2000} spellCheck={false}
+          placeholder="公告正文" onChange={(e) => { setBody(e.target.value); setErr(""); }} />
+      </Field>
+      <Field label="开始时间（不填为现在）">
+        <input className={inputClass} type="datetime-local" value={startsAt} onChange={(e) => { setStartsAt(e.target.value); setErr(""); }} />
+      </Field>
+      <Field label="结束时间（不填为永不过期）">
+        <input className={inputClass} type="datetime-local" value={endsAt} onChange={(e) => { setEndsAt(e.target.value); setErr(""); }} />
+      </Field>
+      <Field label="登录弹窗">
+        <Seg value={popup ? "on" : "off"} options={[{ id: "on", label: "弹" }, { id: "off", label: "不弹" }]}
+          onChange={(id) => setPopup(id === "on")} />
+      </Field>
+      <Field label="状态">
+        <Seg value={status} options={[{ id: "draft", label: "草稿" }, { id: "published", label: "已发布" }]}
+          onChange={(id) => setStatus(id as "draft" | "published")} />
+      </Field>
+      {err && <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>}
+      <PrimaryButton type="button" disabled={busy} onClick={() => void submit()}>
+        {busy ? "正在保存…" : initial == null ? "发布公告" : "保存修改"}
+      </PrimaryButton>
+    </Card>
+  );
+}
+
+/** 公告详情（#50 撤回 + #52 修改）。 */
+function AnnouncementDetail({ row: initialRow, onBack }: { row: AnnounceRow; onBack: () => void }) {
+  const flash = useAdmin((s) => s.flash);
+  const [row, setRow] = useState(initialRow);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [retractConfirm, setRetractConfirm] = useState(false);
+
+  const doRetract = async () => {
+    setBusy(true);
+    const r = await apiRequest("adminGameAnnouncementRetract", {
+      params: { id: String(row.id) },
+      method: "POST",
+      body: { idem_key: newIdemKey() },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "撤回失败")); return; }
+    setRow((prev) => ({ ...prev, status: "retracted" }));
+    setRetractConfirm(false);
+    flash("已撤回");
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <button type="button" className="h-11 rounded-full bg-subtle px-4 text-[15px] font-semibold" onClick={onBack}>返回列表</button>
+      <Card>
+        <p className="mb-2 text-[15px] font-medium">{row.title}</p>
+        <p className="text-[13px] leading-5 text-muted">状态：{announceStatusLabel(row)}</p>
+        <p className="text-[13px] leading-5 text-muted">生效：{fmtTime(row.startsAt)} 至 {row.endsAt == null ? "永不过期" : fmtTime(row.endsAt)}</p>
+        <p className="text-[13px] leading-5 text-muted">登录弹窗：{row.popup ? "弹" : "不弹"}</p>
+        <p className="mt-2 text-[15px] leading-6">{row.body}</p>
+        <p className="mt-2 text-[13px] leading-5 text-muted">创建：{fmtTime(row.createdAt)}；更新：{fmtTime(row.updatedAt)}</p>
+      </Card>
+      {err && (
+        <Card>
+          <p role="alert" className="text-[13px] leading-5 text-danger">{err}</p>
+        </Card>
+      )}
+      {row.status !== "retracted" && !retractConfirm && (
+        <PrimaryButton type="button" disabled={busy} onClick={() => setRetractConfirm(true)}>撤回公告</PrimaryButton>
+      )}
+      {retractConfirm && (
+        <Card>
+          <p className="mb-2 text-[15px] font-medium">确认撤回？</p>
+          <p className="text-[13px] leading-5 text-muted">撤回后玩家端不再显示这条公告。</p>
+          <div className="mt-3 flex gap-2">
+            <PrimaryButton type="button" disabled={busy} onClick={() => void doRetract()}>{busy ? "正在撤回…" : "确认撤回"}</PrimaryButton>
+            <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setRetractConfirm(false)}>取消</button>
+          </div>
+        </Card>
+      )}
+      <AnnouncementForm initial={row} onSaved={(updated) => { if (updated) setRow(updated); }} />
+    </div>
+  );
+}
+
+/** 公告列表（契约 #51）。 */
+function AnnouncementsList({ onSelect }: { onSelect: (row: AnnounceRow) => void }) {
+  const [status, setStatus] = useState("");
+  const [applied, setApplied] = useState("");
+  const [rows, setRows] = useState<AnnounceRow[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async (off: number) => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameAnnouncementsList", {
+      query: { status: applied, limit: ANNOUNCE_PAGE_LIMIT, offset: off },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const body = rec(r.json);
+    const list = body && Array.isArray(body.announcements) ? body.announcements : [];
+    const mapped = list.map((item) => announceFromRec(rec(item))).filter((x): x is AnnounceRow => x != null);
+    setRows((prev) => (off === 0 ? mapped : [...prev, ...mapped]));
+    setTotal(body ? num(body.total) : null);
+  };
+
+  useEffect(() => {
+    void load(offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applied, offset]);
+
+  return (
+    <Card>
+      <p className="mb-2 text-[15px] font-medium">公告列表</p>
+      <Seg value={status} options={ANNOUNCE_STATUS.map((s) => ({ id: s.id, label: s.label }))}
+        onChange={(id) => { setStatus(id); setApplied(id); setOffset(0); }} />
+      {err && <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">{err}</p>}
+      {rows.length === 0 && !busy && <p className="mt-2 text-[13px] leading-5 text-muted">暂无公告</p>}
+      <div className="mt-2 divide-y divide-line">
+        {rows.map((row) => (
+          <button key={row.id} type="button" className="block w-full py-2.5 text-left" onClick={() => onSelect(row)}>
+            <span className="text-[15px]">{row.title} · {announceStatusLabel(row)}</span>
+            <span className="mt-0.5 block text-[13px] leading-5 text-muted">
+              {fmtTime(row.startsAt)} 至 {row.endsAt == null ? "永不过期" : fmtTime(row.endsAt)}{row.popup ? " · 登录弹窗" : ""}
+            </span>
+          </button>
+        ))}
+      </div>
+      {total != null && <p className="mt-2 text-[13px] leading-5 text-muted">共 {total} 条</p>}
+      {total != null && rows.length < total && (
+        <button type="button" className="mt-2 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy}
+          onClick={() => setOffset((o) => o + ANNOUNCE_PAGE_LIMIT)}>
+          {busy ? "正在加载…" : "加载更多"}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+/** 公告（契约 #49–#52）。 */
+function AnnouncementsTab() {
+  const [selected, setSelected] = useState<AnnounceRow | null>(null);
+  const [listKey, setListKey] = useState(0);
+
+  if (selected != null) {
+    return <AnnouncementDetail row={selected} onBack={() => setSelected(null)} />;
+  }
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <AnnouncementForm initial={null} onSaved={() => setListKey((k) => k + 1)} />
+      <AnnouncementsList key={listKey} onSelect={setSelected} />
+    </div>
+  );
+}
+
+/** 操作记录（契约 #59）：读 audit_log，游戏管理里的写操作都在这里。 */
+function LogsTab() {
+  const [adminId, setAdminId] = useState("");
+  const [action, setAction] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [applied, setApplied] = useState({ adminId: "", action: "", from: "", to: "" });
+  const [rows, setRows] = useState<{ id: number; adminId: number | null; action: string | null; target: string | null; detail: unknown; ip: string | null; createdAt: number | null }[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const load = async (off: number) => {
+    setBusy(true);
+    setErr("");
+    const query: Record<string, string | number | undefined> = {
+      admin_id: applied.adminId,
+      action: applied.action,
+      limit: 50,
+      offset: off,
+    };
+    const f = toMs(applied.from);
+    const t = toMs(applied.to);
+    if (f != null) query.from = f;
+    if (t != null) query.to = t;
+    const r = await apiRequest("adminGameLogs", { query, timeoutMs: 15000 });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const body = rec(r.json);
+    const list = body && Array.isArray(body.logs) ? body.logs : [];
+    const mapped = list.map((item) => {
+      const it = rec(item);
+      return {
+        id: it ? num(it.id) ?? 0 : 0,
+        adminId: it ? num(it.admin_id) : null,
+        action: it ? str(it.action) : null,
+        target: it ? str(it.target) : null,
+        detail: it?.detail ?? null,
+        ip: it ? str(it.ip) : null,
+        createdAt: it ? num(it.created_at) : null,
+      };
+    }).filter((row) => row.id !== 0);
+    setRows((prev) => (off === 0 ? mapped : [...prev, ...mapped]));
+    setTotal(body ? num(body.total) : null);
+  };
+
+  useEffect(() => {
+    void load(offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applied, offset]);
+
+  const search = () => {
+    const aid = adminId.trim();
+    if (aid !== "" && !/^\d+$/.test(aid)) { setErr("管理员 ID 须为数字"); return; }
+    if (from && toMs(from) == null) { setErr("开始时间格式不正确"); return; }
+    if (to && toMs(to) == null) { setErr("结束时间格式不正确"); return; }
+    setApplied({ adminId: aid, action: action.trim(), from, to });
+    setOffset(0);
+  };
+
+  return (
+    <div className="space-y-3 px-4 pb-3 pt-3">
+      <Card>
+        <Field label="管理员 ID">
+          <input className={inputClass} type="text" inputMode="numeric" value={adminId} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            placeholder="数字 ID，不填为全部" onChange={(e) => setAdminId(e.target.value)} />
+        </Field>
+        <Field label="动作名">
+          <input className={inputClass} type="text" value={action} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            placeholder="如 admin.game.config.write，不填为全部" onChange={(e) => setAction(e.target.value)} />
+        </Field>
+        <Field label="开始时间">
+          <input className={inputClass} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </Field>
+        <Field label="结束时间">
+          <input className={inputClass} type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        {err && <p role="alert" className="mb-2 text-[13px] leading-5 text-danger">{err}</p>}
+        <PrimaryButton type="button" disabled={busy} onClick={search}>搜索</PrimaryButton>
+      </Card>
+      <Card>
+        {rows.length === 0 && !busy && <p className="text-[13px] leading-5 text-muted">暂无操作记录</p>}
+        <div className="divide-y divide-line">
+          {rows.map((row) => (
+            <div key={row.id} className="py-2.5">
+              <span className="text-[15px]">{row.action ?? "—"}</span>
+              <span className="mt-0.5 block text-[13px] leading-5 text-muted">
+                {fmtTime(row.createdAt)} · 管理员 {fmtNum(row.adminId)}{row.target ? ` · ${row.target}` : ""}{row.ip ? ` · ${row.ip}` : ""}
+              </span>
+              {row.detail != null && (
+                <span className="mt-0.5 block break-words text-[13px] leading-5 text-muted">
+                  {typeof row.detail === "string" ? row.detail : JSON.stringify(row.detail)}
+                </span>
+              )}
             </div>
           ))}
         </div>
+        {total != null && <p className="mt-2 text-[13px] leading-5 text-muted">共 {total} 条</p>}
+        {total != null && rows.length < total && (
+          <button type="button" className="mt-2 h-11 w-full rounded-full bg-subtle text-[15px] font-semibold" disabled={busy}
+            onClick={() => setOffset((o) => o + 50)}>
+            {busy ? "正在加载…" : "加载更多"}
+          </button>
+        )}
       </Card>
     </div>
   );
 }
 
-type GameTab = "grant" | "round" | "rewards" | "series" | "gift" | "other";
+type GameTab = "grant" | "round" | "rewards" | "series" | "gift" | "config" | "dashboard" | "players" | "items" | "announcements" | "logs";
 
 export function GameScreen() {
   const back = useAdmin((s) => s.back);
@@ -1332,7 +3320,18 @@ export function GameScreen() {
           { id: "rewards", label: "奖励档位" },
           { id: "series", label: "系列活动" },
           { id: "gift", label: "礼包码" },
-          { id: "other", label: "其他" },
+        ]}
+        onChange={(id) => setTab(id as GameTab)}
+      />
+      <Seg
+        value={tab}
+        options={[
+          { id: "config", label: "数值配置" },
+          { id: "dashboard", label: "数据看板" },
+          { id: "players", label: "玩家管理" },
+          { id: "items", label: "道具与邮件" },
+          { id: "announcements", label: "公告" },
+          { id: "logs", label: "操作记录" },
         ]}
         onChange={(id) => setTab(id as GameTab)}
       />
@@ -1341,7 +3340,12 @@ export function GameScreen() {
       {tab === "rewards" && <RewardsTab />}
       {tab === "series" && <SeriesForm />}
       {tab === "gift" && <GiftCodeTab />}
-      {tab === "other" && <PendingList />}
+      {tab === "config" && <ConfigTab />}
+      {tab === "dashboard" && <DashboardTab />}
+      {tab === "players" && <PlayersTab />}
+      {tab === "items" && <GrantItemsTab />}
+      {tab === "announcements" && <AnnouncementsTab />}
+      {tab === "logs" && <LogsTab />}
     </Screen>
   );
 }
