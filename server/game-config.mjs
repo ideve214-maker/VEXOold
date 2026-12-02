@@ -136,7 +136,7 @@ export const GAME_CONFIG = {
   // kind 是背包页 9 个页签的分组：全部/材料/经验材料/货币/进度点数/演出道具/扩建材料/盲盒/称号）
   materialDefs: [
     {key: 'lottery_ticket', name: '抽奖券', kind: '材料', icon: 'mat_draw_ticket.png', desc: '用于幸运扭蛋，每次抽奖消耗 1 张。'},
-    {key: 'starlight_fragment', name: '星光碎片', kind: '材料', icon: 'mat_starlight_fragment.png', desc: '用于兑换抽奖券、升级装备。'},
+    {key: 'star_shard', name: '星光碎片', kind: '材料', icon: 'mat_starlight_fragment.png', desc: '用于兑换抽奖券、升级装备。'}, // TEST-006 统一键：星光碎片只有一个材料键 star_shard（#29 补偿、#31 换卡、晋升、升星、全部奖励发放同键；旧键 starlight_fragment 作废，live 库 0 行无迁移；图标文件名保留）
     {key: 'starup_fragment', name: '升星碎片', kind: '材料', icon: 'mat_starup_fragment.png', desc: '用于伙伴升星。'},
     {key: 'talent_fragment', name: '人才碎片', kind: '材料', icon: 'mat_talent_fragment.png', desc: '扭蛋稀有奖品，用于抽取/兑换人才。'},
     {key: 'charm_fragment', name: '魅力碎片', kind: '材料', icon: 'mat_charm_fragment.png', desc: '用于提升艺人魅力。'},
