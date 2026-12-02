@@ -189,6 +189,10 @@ export const GAME_CONFIG = {
   // 工厂/关卡（mock FACTORY + 工厂 V5.1 公式，契约 V1.4）：单厂生鲜食品厂；收入 = incomePerSec × 等级/秒；
   // 气泡上限 bubbleCapSec（2 小时产出，客户端 levels 视图同口径按 2 小时封顶）；按压 120 次/级
   factory: {key: 'factory_1', name: '生鲜食品厂', pressesPerLevel: 120, incomePerSec: 2, bubbleCapSec: 7200},
+  // 自动研发 V1（auto-rd-v1.md）：月卡/年卡权益，系统自动按压；间隔月卡 5 分钟/次、年卡 3 分钟/次；
+  // 每天最多 120 次（和手动按压共享上限，硬上限）；只在线时进行（懒结算：levels()/state() 读时补算）；
+  // 开关默认开（可关），无卡不可用。费用/奖励与手动按压完全一致（见 levelsPress）。
+  autoRd: {intervalSec: {monthly: 300, yearly: 180}, dailyCap: 120},
 
   // 6 家店：基础收益 = 1 级每分钟钞票；每升 1 级 +10%（用户已确认）；
   // 升级费 = 当前每分钟收益 × (5 + 0.05×当前等级) 分钟
