@@ -193,6 +193,7 @@ export function createGame(db, {now, audit}) {
     onlineTouch: db.prepare('UPDATE game_online_daily SET last_seen_at=? WHERE user_id=? AND day_key=?'),
     // 商城限购计数（2026-12-02 主聊派单，商城新增 V1，迁移 089）：同一周期内同一商品只记一行，count 累加。
     storePurchaseGet: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=? AND sku=? AND period_key=?'),
+    storePurchasesAll: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=?'),
     storePurchaseBump: db.prepare('INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,sku,period_key) DO UPDATE SET count=count+1, updated_at=excluded.updated_at'),
     // 补签周 cap：本周（周一至今天，上海日期）已领的补签次数
     makeupWeekCount: db.prepare("SELECT COUNT(*) AS n FROM game_tasks WHERE user_id=? AND task_key='checkin_makeup' AND status='claimed' AND day_key>=?"),
@@ -2326,6 +2327,8 @@ export function createGame(db, {now, audit}) {
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null,
           name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
+      // 反馈 #3 ②：背包加 cards（与 state().gacha.cards 同形）；3 卡不进 materialDefs（materials 定表保持 49 项）。
+      const cards = {starlight_card: counts.get('starlight_card') || 0, charm_card: counts.get('charm_card') || 0, hr_card: counts.get('hr_card') || 0};
       const titles = [];
       for (const r of mats) {
         if (!r.material_key.startsWith('title:')) continue;
@@ -2333,7 +2336,7 @@ export function createGame(db, {now, audit}) {
         const row = q.titleOne.get(user.id, name);
         titles.push({name, obtained_at: row ? row.expires_at - CFG.leaderboardTitleDays * 86400 * 1000 : null});
       }
-      return {materials, blindbox_items, titles};
+      return {materials, blindbox_items, titles, cards};
     });
   }
 
@@ -3298,11 +3301,35 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 14. 商店列表 ----
+  // 反馈 #3 ①：store() 加 purchases（只含当前周期内有行的 sku；只含现行五店配置里的 sku——钻石礼包/商战/会馆/宴会/香水；
+  // 删档商品的旧行、过期周期的行不返；前端用 count >= item.limit.count 置灰）。
+  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop];
+  function purchasesOf(userId) {
+    const out = {};
+    const cfgBySku = new Map(SHOP_ITEMS.map(it => [it.sku, it]));
+    for (const row of q.storePurchasesAll.all(userId)) {
+      const item = cfgBySku.get(row.sku);
+      if (!item) continue;
+      if (row.period_key !== shopPeriodKey(item.limit.period, now())) continue;
+      out[row.sku] = {count: row.count, period_key: row.period_key};
+    }
+    return out;
+  }
+  // storeBuy 买完回显：只含本次买的 sku（买完后的数 + period_key）；无行（卡/VB/加速）返 {}。
+  function purchaseEcho(userId, sku) {
+    const item = SHOP_ITEMS.find(x => x.sku === sku);
+    if (!item) return {};
+    const key = shopPeriodKey(item.limit.period, now());
+    const row = q.storePurchaseGet.get(userId, sku, key);
+    if (!row) return {};
+    return {[sku]: {count: row.count, period_key: row.period_key}};
+  }
   function store(user) {
     const p = ensureProfile(user.id);
     return {
       balances: {...balancesOf(p), ...shopCoinBalances(user.id)},
       owned_cards: cardsOf(p),
+      purchases: purchasesOf(user.id),
       vb_packs: CFG.vbPacks.map(x => ({sku: x.sku, price_vb: x.priceVb, contents: x.contents})),
       cards: CFG.cards.map(x => ({sku: x.sku, name: x.name, price_vb: x.priceVb, days: x.days, offline_cap_hours: x.offlineCapHours, perks: x.perks})),
       // VB 加速卡清单（契约 V1.4 §E1，走 store/buy；VB 只走官方发放）
@@ -3484,12 +3511,12 @@ export function createGame(db, {now, audit}) {
         }
         if (!wroteLedger) recordLedger(user.id, 'store_buy', sku, idemKey);
         q.storePurchaseBump.run(user.id, sku, key, 1, now());
-        return {sku, balances: {...balancesOf(q.profile.get(user.id)), ...shopCoinBalances(user.id)}};
+        return {sku, balances: {...balancesOf(q.profile.get(user.id)), ...shopCoinBalances(user.id)}, purchases: purchaseEcho(user.id, sku)};
       }
       fail(404, 'BAD_SKU', '商品不存在');
     }, () => {
       const p = q.profile.get(user.id);
-      return {sku, balances: {...balancesOf(p), ...shopCoinBalances(user.id)}, cards: cardsOf(p), gift_staff: null, gift_star_shards: 0, boosts: activeBoosts(user.id)};
+      return {sku, balances: {...balancesOf(p), ...shopCoinBalances(user.id)}, cards: cardsOf(p), gift_staff: null, gift_star_shards: 0, purchases: purchaseEcho(user.id, sku), boosts: activeBoosts(user.id)};
     });
   }
 
@@ -4492,9 +4519,9 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // ---- 资质经验使用（P1 ③，item-usage-v1.md §二；主聊 2026-12-03 05:00 裁定：+1 按字面给 +1 aptitude_exp 货币）----
-  // 字面实现：选 1 名人才，耗 1 个资质经验、给 1 个资质经验货币，净变 0（设计“+1”与现有 staffSkillUpgrade 10×等级升一级对不上；
-  // 裁定只说给 +1 货币，未说改消耗。净 0 的后果已报回主聊，如需真有效果等再裁——不要自己改成免耗或改技能）。
+  // ---- 资质经验使用（P1 ③，item-usage-v1.md §二；主聊 2026-12-03 05:00 裁定 + 06:05 再裁：耗 1 得 10 货币）----
+  // 再裁口径：用 1 个得 10 个 aptitude_exp 货币（技能升级 1 级要 10×当前等级，10 正好是一级技能的量，道具才有意义），净 +9。
+  // 旧口径（耗 1 给 1 净 0）已废，不要再按它做。
   function staffAptitudeExp(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
@@ -4502,13 +4529,13 @@ export function createGame(db, {now, audit}) {
       const row = q.staffOne.get(user.id, staffKey);
       if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
       addMaterial(user.id, 'aptitude_exp', -1); // 不足 → 400 INSUFFICIENT_MATERIAL
-      addMaterial(user.id, 'aptitude_exp', 1);
+      addMaterial(user.id, 'aptitude_exp', 10);
       recordLedger(user.id, 'staff_aptitude_exp', staffKey, idemKey);
       const apt = q.material.get(user.id, 'aptitude_exp');
-      return {staff_key: staffKey, granted: 1, consumed: 1, aptitude_exp: apt ? apt.count : 0};
+      return {staff_key: staffKey, granted: 10, consumed: 1, aptitude_exp: apt ? apt.count : 0};
     }, () => {
       const apt = q.material.get(user.id, 'aptitude_exp');
-      return {staff_key: staffKey, granted: 1, consumed: 1, aptitude_exp: apt ? apt.count : 0};
+      return {staff_key: staffKey, granted: 10, consumed: 1, aptitude_exp: apt ? apt.count : 0};
     });
   }
 
