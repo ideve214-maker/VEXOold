@@ -405,10 +405,6 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     }
     // 福利在线时长服务端记（2026-12-02 主聊派单）：每次游戏接口调用累积一次在线时间
     game.touchOnline(s.user.id);
-    // 游戏接口按用户限流（2026-12-02 主聊派单）：运营商 NAT 下多用户共用一个 IP，按 IP 限流会误伤
-    // 已登录玩家（用户狂点工厂按压 81% 被 429）；已登录的游戏请求按 user_id 分桶（strict 300/60s/用户），
-    // 不再共用 IP 桶。未登录的请求在 auth() 已 401，不进这里。
-    if (rate) rate.check('global', 'user:' + s.user.id, new URL(req.url, 'http://x').pathname);
     return s;
   }
 
@@ -1994,7 +1990,6 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'GET /api/game/backpack'(req) { const {user} = gameAuth(req); return game.backpack(user); },
     'GET /api/game/levels'(req) { const {user} = gameAuth(req); return game.levels(user); },
     'GET /api/game/mall'(req) { const {user} = gameAuth(req); return game.mall(user); },
-    'POST /api/game/levels/collect'(req, b) { const {user} = gameAuth(req); return game.levelsCollect(user, b || {}); },
     'POST /api/game/levels/press'(req, b) { const {user} = gameAuth(req); return game.levelsPress(user, b || {}); },
     'POST /api/game/gacha/draw'(req, b) { const {user} = gameAuth(req); return game.gachaDraw(user, b || {}); },
     'GET /api/game/street'(req) { const {user} = gameAuth(req); return game.street(user); },
@@ -2228,8 +2223,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     // 2026-12-02 限流例外：/api/media/<id>/ticket|file 是高频读口（主 App 批量加载图片，每张图先拿一张票），不占 global 桶；
     // 否则图片票会把 strict global 桶（300/60s/IP）抽干，连带 /api/game/* 被 429。裸 POST /api/media（上传口，无尾斜杠）
     // 不以 /api/media/ 开头，不受此外影响，仍走 kind=upload（40/小时）。
-    // 2026-12-02 游戏接口按用户限流：/api/game/* 不走这里的 IP 桶——运营商 NAT 下多用户共用一个 IP，
-    // 按 IP 限流会误伤已登录玩家（用户狂点按压 81% 被 429）；游戏口在 gameAuth 里按 user_id 分桶（见下）。
+    // 2026-12-02 游戏接口不限流（用户原话：把游戏上的限流先全去掉，先保证游戏能正常玩）：/api/game/* 不走顶层 IP 桶，
+    // gameAuth 里也不再按 user_id 限流——已登录的游戏请求一律不限流（登录/管理端限流照旧）。
     if (rate && path !== '/api/health' && path !== '/api/version' && !path.startsWith('/legal/') && !path.startsWith('/api/media/') && !path.startsWith('/api/game/')) {
       try {
         const id = ip(req) || 'unknown';
