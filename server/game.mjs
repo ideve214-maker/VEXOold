@@ -1222,11 +1222,28 @@ export function createGame(db, {now, audit}) {
     q.cfgSet.run(key, JSON.stringify(value), adminId == null ? null : adminId, now());
     cfgCache.set(key, value);
   };
-  const DEFAULT_REWARDS = () => ({public: CFG.leaderboardRewards.public, friends: CFG.leaderboardRewards.friends, beyond: {public: CFG.leaderboardRewards.publicBeyond, friends: CFG.leaderboardRewards.friendsBeyond}});
-  function effectiveRewards() {
-    const s = cfgStoreGet('leaderboard_rewards');
-    if (s && Array.isArray(s.public) && Array.isArray(s.friends) && s.beyond && typeof s.beyond === 'object') return s;
+  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：4 个榜各一套，不再共用一个）：
+  // 新形状 {mall, popularity, income, friends, beyond: {mall, popularity, income, friends}}；
+  // 默认值三榜各复制一份 V6 公共表 9 档，好友表不动，beyond 三榜各 10,000、好友 1,000。
+  const DEFAULT_REWARDS = () => ({mall: CFG.leaderboardRewards.mall, popularity: CFG.leaderboardRewards.popularity, income: CFG.leaderboardRewards.income, friends: CFG.leaderboardRewards.friends, beyond: {mall: CFG.leaderboardRewards.mallBeyond, popularity: CFG.leaderboardRewards.popularityBeyond, income: CFG.leaderboardRewards.incomeBeyond, friends: CFG.leaderboardRewards.friendsBeyond}});
+  // 归一化：新形状原样返回；旧形状（{public, friends, beyond: {public, friends}}，含已开轮次的旧快照）
+  // 把 public 展开成三榜；形状不对返回默认值。读口/快照都走这里，旧管理端和旧轮次不断。
+  function normalizeRewards(s) {
+    if (s && typeof s === 'object' && !Array.isArray(s)) {
+      if (Array.isArray(s.mall) && Array.isArray(s.popularity) && Array.isArray(s.income) && Array.isArray(s.friends) && s.beyond && typeof s.beyond === 'object') return s;
+      if (Array.isArray(s.public) && Array.isArray(s.friends)) {
+        const pub = s.public, fr = s.friends;
+        const b = (s.beyond && typeof s.beyond === 'object') ? s.beyond : {};
+        const pubBeyond = (b.public && typeof b.public === 'object') ? b.public : {cash: 10000};
+        const frBeyond = (b.friends && typeof b.friends === 'object') ? b.friends : {cash: 1000};
+        return {mall: pub, popularity: pub, income: pub, friends: fr,
+          beyond: {mall: pubBeyond, popularity: pubBeyond, income: pubBeyond, friends: frBeyond}};
+      }
+    }
     return DEFAULT_REWARDS();
+  }
+  function effectiveRewards() {
+    return normalizeRewards(cfgStoreGet('leaderboard_rewards'));
   }
   // 功能开关（G1 switches 段，默认全开；关 → 对应玩家端接口 403 FEATURE_DISABLED）
   const FEATURE_KEYS = ['film', 'banquet', 'travel', 'business_war', 'guild', 'rounds', 'series_events'];
@@ -3221,12 +3238,12 @@ export function createGame(db, {now, audit}) {
     rows.sort((a, b) => b.popularity - a.popularity || a.user_id - b.user_id);
     return assignRanks(rows, r => r.popularity);
   }
-  // 按名次取奖励档（档 = 第一个 maxRank >= 名次的档）；公共榜 100 名外钞票 10,000，好友榜 100 名外无奖励
+  // 按名次取奖励档（档 = 第一个 maxRank >= 名次的档）；每榜读自己的表（分开 V1），
+  // 100 名外读该榜 beyond（公共三榜钞票 10,000，好友榜钞票 1,000）；未知榜名兜底读商场榜。
   // 档位表：默认读当前生效档位（store #42–#43 优先、CFG V6 默认值兜底）；结算传轮次快照（#32 开轮时写进 rewards_json）。
   function rewardForRank(rank, board, rewards) {
     const r = rewards || effectiveRewards();
-    const isFriends = board === 'friends';
-    const tiers = isFriends ? r.friends : r.public;
+    const tiers = r[board] || r.mall;
     for (const t of tiers) {
       if (rank <= t.maxRank) {
         const reward = {};
@@ -3242,12 +3259,11 @@ export function createGame(db, {now, audit}) {
         return reward;
       }
     }
-    if (!isFriends) return {...r.beyond.public};
-    return {...r.beyond.friends};
+    return {...((r.beyond && r.beyond[board]) || r.beyond.mall)};
   }
-  // 轮次快照：开轮时写进 rewards_json；旧轮次无快照时读当前生效档位。
+  // 轮次快照：开轮时写进 rewards_json；旧轮次无快照时读当前生效档位；旧快照（public 形状）展开成三榜。
   const roundRewards = round => {
-    if (round.rewards_json) { try { const s = JSON.parse(round.rewards_json); if (Array.isArray(s.public) && Array.isArray(s.friends)) return s; } catch {} }
+    if (round.rewards_json) { try { return normalizeRewards(JSON.parse(round.rewards_json)); } catch {} }
     return effectiveRewards();
   };
   const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币'};
@@ -3958,20 +3974,23 @@ export function createGame(db, {now, audit}) {
     const board = b.board == null ? 'all' : String(b.board);
     if (!['all', 'mall', 'popularity', 'income', 'friends'].includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 all/mall/popularity/income/friends');
     const cur = effectiveRewards();
-    const next = {public: cur.public, friends: cur.friends, beyond: cur.beyond};
+    const next = {mall: cur.mall, popularity: cur.popularity, income: cur.income, friends: cur.friends,
+      beyond: {mall: cur.beyond.mall, popularity: cur.beyond.popularity, income: cur.beyond.income, friends: cur.beyond.friends}};
+    const BOARDS = ['mall', 'popularity', 'income', 'friends'];
     if (board === 'all') {
-      if (b.public != null) { validateTierList(b.public); checkVbSize(b.public, b.confirm_over_limit); next.public = b.public; }
-      if (b.friends != null) { validateTierList(b.friends); checkVbSize(b.friends, b.confirm_over_limit); next.friends = b.friends; }
+      // 旧管理端兼容：public 一次写三榜（旧“改一个 = 三榜同步改”）；新管理端传各榜自己的键，优先于 public。
+      if (b.public != null) { validateTierList(b.public); checkVbSize(b.public, b.confirm_over_limit); next.mall = next.popularity = next.income = b.public; }
+      for (const k of BOARDS) if (b[k] != null) { validateTierList(b[k]); checkVbSize(b[k], b.confirm_over_limit); next[k] = b[k]; }
       if (b.beyond != null) {
-        if (b.beyond.public == null || b.beyond.friends == null) fail(400, 'BAD_TIER', 'beyond 须同时给 public 与 friends');
-        validateBeyond(b.beyond.public); validateBeyond(b.beyond.friends); next.beyond = b.beyond;
+        if (b.beyond.public != null) { validateBeyond(b.beyond.public); next.beyond.mall = next.beyond.popularity = next.beyond.income = b.beyond.public; }
+        for (const k of BOARDS) if (b.beyond[k] != null) { validateBeyond(b.beyond[k]); next.beyond[k] = b.beyond[k]; }
       }
-    } else if (board === 'friends') {
-      if (b.friends == null) fail(400, 'BAD_PARAM', '改 friends 榜须传 friends 档位');
-      validateTierList(b.friends); checkVbSize(b.friends, b.confirm_over_limit); next.friends = b.friends;
     } else {
-      if (b.public == null) fail(400, 'BAD_PARAM', '改公共榜须传 public 档位');
-      validateTierList(b.public); checkVbSize(b.public, b.confirm_over_limit); next.public = b.public;
+      // 单榜只改该榜：新键 b[board] 优先；旧键 b.public 是别名（旧管理端单榜写 public 仍只改该榜，不再连带三榜）。
+      const tiers = b[board] != null ? b[board] : b.public;
+      if (tiers == null) fail(400, 'BAD_PARAM', `改 ${board} 榜须传 ${board} 档位`);
+      validateTierList(tiers); checkVbSize(tiers, b.confirm_over_limit); next[board] = tiers;
+      if (b.beyond != null) { validateBeyond(b.beyond); next.beyond[board] = b.beyond; }
     }
     return writeOp(admin.id, idemKey, () => {
       cfgStoreSet('leaderboard_rewards', next, admin.id);
