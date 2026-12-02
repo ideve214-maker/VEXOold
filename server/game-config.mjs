@@ -155,7 +155,9 @@ export const GAME_CONFIG = {
     {key: 'magnifier', name: '放大镜', kind: '扩建材料', icon: 'mat_magnifier.png', desc: '扩建材料，用于扩建店铺。'},
     {key: 'cheer_stick', name: '应援荧光棒', kind: '演出道具', icon: 'mat_lightstick.png', desc: '演出道具，用于艺人应援。'},
     {key: 'blueprint', name: '拓展图纸', kind: '扩建材料', icon: 'mat_blueprint.png', desc: '扩建材料，用于扩建店铺。'},
-    {key: 'perfume_common', name: '香水·普通', kind: '演出道具', icon: 'mat_perfume_common.png', desc: '演出道具，送给艺人提升好感。'},
+    {key: 'perfume_common', name: '香水·普通', kind: '演出道具', icon: 'mat_perfume_common.png', desc: '演出道具，送给艺人提升魅力 +1。'},
+    {key: 'perfume_collection', name: '香水·典藏', kind: '演出道具', icon: 'mat_perfume_collection.png', desc: '演出道具，送给艺人提升魅力 +10。'},
+    {key: 'perfume_supreme', name: '香水·至臻', kind: '演出道具', icon: 'mat_perfume_supreme.png', desc: '演出道具，送给艺人提升魅力 +20。'},
     {key: 'toolbox', name: '工具箱', kind: '扩建材料', icon: 'mat_toolbox.png', desc: '扩建材料，用于店铺装修。'},
     {key: 'furniture_coin', name: '家具币', kind: '货币', icon: 'mat_coin_furniture.png', desc: '用于购买家具装饰。'},
     {key: 'club_coin', name: '会馆币', kind: '货币', icon: 'mat_coin_club.png', locked: true, lockText: '未解锁', desc: '会馆货币，加入会馆后获得。'},
@@ -588,14 +590,15 @@ export const GAME_CONFIG = {
     pityThreshold: 500,
     tierNames: {common: '普通', rare: '稀有', epic: '史诗'},
     pool: [
-      {key: 'star_shard', name: '星光碎片', count: 5, tier: 'common', weight: 12250},
-      {key: 'lottery_ticket', name: '抽奖券', count: 1, tier: 'common', weight: 12250},
-      {key: 'starup_fragment', name: '升星碎片', count: 1, tier: 'common', weight: 12250},
-      {key: 'partner_exp', name: '伙伴经验', count: 10, tier: 'common', weight: 12250},
-      {key: 'freshness', name: '新鲜度', count: 5, tier: 'common', weight: 12250},
-      {key: 'aptitude_exp', name: '资质经验', count: 10, tier: 'common', weight: 12250},
-      {key: 'charm_point', name: '魅力点', count: 5, tier: 'common', weight: 12250},
-      {key: 'random_material', name: '随机材料', count: 1, tier: 'common', weight: 12245},
+      {key: 'star_shard', name: '星光碎片', count: 5, tier: 'common', weight: 12000},
+      {key: 'lottery_ticket', name: '抽奖券', count: 1, tier: 'common', weight: 12000},
+      {key: 'starup_fragment', name: '升星碎片', count: 1, tier: 'common', weight: 12000},
+      {key: 'partner_exp', name: '伙伴经验', count: 10, tier: 'common', weight: 12000},
+      {key: 'freshness', name: '新鲜度', count: 5, tier: 'common', weight: 12000},
+      {key: 'aptitude_exp', name: '资质经验', count: 10, tier: 'common', weight: 12000},
+      {key: 'charm_point', name: '魅力点', count: 5, tier: 'common', weight: 12000},
+      {key: 'random_material', name: '随机材料', count: 1, tier: 'common', weight: 11995},
+      {key: 'perfume_common', name: '香水·普通', count: 1, tier: 'common', weight: 2000},
       {key: 'talent_fragment', name: '人才碎片', count: 2, tier: 'rare', weight: 2000},
       {key: 'starlight_card', name: '星光卡', count: 1, tier: 'epic', weight: 2},
       {key: 'charm_card', name: '魅力卡', count: 1, tier: 'epic', weight: 2},
@@ -682,6 +685,14 @@ export const GAME_CONFIG = {
                   title: {name: '钻石大亨', days: 30}},
       limit: {period: 'daily', count: 1}},
   ],
+  // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
+  perfumeShop: [
+    {sku: 'perfume_common', name: '香水·普通', price_diamond: 10, contents: {materials: {perfume_common: 1}}, limit: {period: 'daily', count: 10}},
+    {sku: 'perfume_collection', name: '香水·典藏', price_diamond: 50, contents: {materials: {perfume_collection: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'perfume_supreme', name: '香水·至臻', price_diamond: 100, contents: {materials: {perfume_supreme: 1}}, limit: {period: 'daily', count: 3}},
+  ],
+  // 香水使用加魅力（perfume-three-tiers-v1.md §一）：普通 +1、典藏 +10、至臻 +20，不限每天使用次数。
+  perfumeCharm: {perfume_common: 1, perfume_collection: 10, perfume_supreme: 20},
   // 商战商城：花商战币，身份 60 级开（storeBuy 校验 level >= 60，否则 LEVEL_LOW）。
   warShop: [
     {sku: 'war_challenge_card', name: '挑战卡 ×1', price_war_coin: 50, contents: {materials: {challenge_card: 1}}, limit: {period: 'daily', count: 5}},
@@ -722,7 +733,7 @@ export const GAME_CONFIG = {
     {sku: 'guild_bubble_gold', name: '会馆限定聊天气泡「会馆金泡」', price_guild_coin: 10000, contents: {title: {name: '会馆金泡', days: 30, kind: 'bubble'}}, limit: {period: 'monthly', count: 1}, unlock_level: 7},
     {sku: 'guild_random_material_3', name: '随机材料 ×3', price_guild_coin: 100, contents: {materials: {random_material: 3}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
   ],
-  // 宴会商城（Banquet V3 §四，15 件）：花宴会币，钻石区 3 件花钻石。
+  // 宴会商城（Banquet V3 §四，18 件：原 15 件 + P1 ② 香水三档）：花宴会币，钻石区 3 件花钻石。
   // 本批只放配置进 store() 供展示；购买口随宴会系统（item 4）一起落——宴会币要靠办宴/随礼得，现在没宴会系统发不了。
   banquetShop: [
     {sku: 'banquet_outfit_low', name: '低级衣服', price_banquet_coin: 100, contents: {materials: {outfit_low: 1}}, limit: {period: 'daily', count: 20}},
@@ -737,6 +748,9 @@ export const GAME_CONFIG = {
     {sku: 'banquet_film_roll', name: '胶卷', price_banquet_coin: 5, contents: {materials: {film_roll: 1}}, limit: {period: 'daily', count: 20}},
     {sku: 'banquet_charm_point_10', name: '魅力点 ×10', price_banquet_coin: 100, contents: {materials: {charm_point: 10}}, limit: {period: 'daily', count: 5}},
     {sku: 'banquet_cheer_stick_1', name: '应援荧光棒 ×1', price_banquet_coin: 200, contents: {materials: {cheer_stick: 1}}, limit: {period: 'daily', count: 2}},
+    {sku: 'banquet_perfume_common', name: '香水·普通', price_banquet_coin: 50, contents: {materials: {perfume_common: 1}}, limit: {period: 'daily', count: 10}},
+    {sku: 'banquet_perfume_collection', name: '香水·典藏', price_banquet_coin: 200, contents: {materials: {perfume_collection: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_perfume_supreme', name: '香水·至臻', price_banquet_coin: 500, contents: {materials: {perfume_supreme: 1}}, limit: {period: 'daily', count: 3}},
     {sku: 'banquet_fish_small', name: '清蒸鲈鱼（小鱼）', price_diamond: 200, contents: {materials: {fish_small: 1}}, limit: {period: 'daily', count: 3}},
     {sku: 'banquet_wine_small', name: '桂花米酒（小酒）', price_diamond: 200, contents: {materials: {wine_small: 1}}, limit: {period: 'daily', count: 3}},
     {sku: 'banquet_gift_pack_small', name: '小档随礼礼包', price_diamond: 388, contents: {materials: {gift_pack_small: 1}}, limit: {period: 'daily', count: 2}},
