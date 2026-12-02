@@ -42,7 +42,7 @@ test('mall() Lv.1：income_bonus_pct 1 + 人气 7000 + 升级费 1864 + 新号�
   assert.equal(m.j.popularity, 7000, '快餐 Lv.1 ×2000 + 林小满 1 名 ×5000 + 安琪魅力 0');
   assert.equal(m.j.popularity_cap, 100000);
   assert.equal(m.j.shop_limit, 6);
-  assert.equal(m.j.shop_limit_defined, 6);
+  assert.equal(m.j.shop_limit_defined, 20, '已定义店 20 家（2026-12-03 20 店全上）');
   assert.equal(m.j.income_bonus_pct, 1, '商场等级 ×1%');
   assert.equal(m.j.upgrade.cash_cost, 1864, '升级费 = 全店每分钟收益 ×60 分钟：0.51775/秒 ×60 ×60 = 1863.9 → 1864（设计算例 1846 是商场加成进 eps 之前的数，公式含商场加成，见设计 §2.2）');
   assert.equal(m.j.upgrade.diamond_cost, 0, 'Lv.1–9 钻石 0');
@@ -137,7 +137,7 @@ test('钻石档位 + 店上限 + 满级：Lv.9 钻石 0 / 30 级 100 / 50 级 15
     assert.equal(m.j.income_bonus_pct, lvl, `Lv.${lvl} income_bonus_pct ${lvl}`);
   }
   setMall(uid, 6);
-  assert.equal((await mall(tok)).j.shop_limit, 6, 'Lv.6 公式上限 7 家，但已定义店只有 6 家，min 截住还是 6 家（设计 OQ-03：实际可开上限 = min(公式上限, 已定义店数））');
+  assert.equal((await mall(tok)).j.shop_limit, 7, 'Lv.6 公式上限 7 家，已定义店 20 家不再截住（设计 OQ-03：实际可开上限 = min(公式上限, 已定义店数））');
   setMall(uid, 1);
   assert.equal((await mall(tok)).j.shop_limit, 6, 'Lv.1 店上限 6 家');
   setMall(uid, 100);
