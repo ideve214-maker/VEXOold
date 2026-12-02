@@ -222,6 +222,17 @@ export function createGame(db, {now, audit}) {
     guildCooldown: db.prepare('SELECT * FROM game_guild_cooldowns WHERE user_id=?'),
     upsertGuildCooldown: db.prepare('INSERT INTO game_guild_cooldowns(user_id,cooldown_until) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET cooldown_until=excluded.cooldown_until'),
     delGuildCooldown: db.prepare('DELETE FROM game_guild_cooldowns WHERE user_id=?'),
+    // 宴会系统（2026-12-02 主聊派单，item 4 宴会后；Banquet V3 已批，迁移 091）
+    banquetById: db.prepare('SELECT * FROM game_banquets WHERE id=?'),
+    banquetActiveByHost: db.prepare("SELECT * FROM game_banquets WHERE host_id=? AND status='active'"),
+    banquetHostedWeekCount: db.prepare('SELECT COUNT(*) AS n FROM game_banquets WHERE host_id=? AND week_key=? AND is_auto=0'),
+    banquetActiveList: db.prepare("SELECT * FROM game_banquets WHERE status='active' ORDER BY ends_at ASC LIMIT ?"),
+    banquetExpiredActive: db.prepare("SELECT * FROM game_banquets WHERE status='active' AND ends_at<=?"),
+    insBanquet: db.prepare('INSERT INTO game_banquets(host_id,tier,status,is_auto,week_key,starts_at,ends_at,created_at) VALUES(?,?,?,?,?,?,?,?)'),
+    updBanquetSettled: db.prepare("UPDATE game_banquets SET status='settled', settled_at=?, popularity_gained=? WHERE id=?"),
+    banquetGiftOne: db.prepare('SELECT * FROM game_banquet_gifts WHERE banquet_id=? AND guest_id=?'),
+    banquetGiftCount: db.prepare('SELECT COUNT(*) AS n FROM game_banquet_gifts WHERE banquet_id=?'),
+    insBanquetGift: db.prepare('INSERT INTO game_banquet_gifts(banquet_id,guest_id,kind,gain,created_at) VALUES(?,?,?,?,?)'),
     usernameById: db.prepare('SELECT username FROM users WHERE id=?'),
     guildRanking: db.prepare('SELECT id,name,level,contribution_week FROM game_guilds ORDER BY contribution_week DESC LIMIT ?'),
     guildMembersAll: db.prepare('SELECT user_id FROM game_guild_members WHERE guild_id=?'),
@@ -911,6 +922,195 @@ export function createGame(db, {now, audit}) {
     q.updGuildTask.run(progress, status, userId, my.guild_id, today, taskKey);
   }
 
+  // ---- 宴会系统（Banquet V3 已批，item 4 宴会后；迁移 091）----
+  // 前端只调 4 个口（api.js）：GET /api/game/banquet、POST /banquet/host、POST /banquet/gift、
+  // POST /banquet/shop/buy。人才服装装备/合成（Banquet V3 §四/§七）前端无调用、无界面，
+  // 本批不落——等前端 api.js + 装备界面先定形状再接（abilityOf 里的 outfitBonus 目前也是 0 占位）。
+  // 结算：6 小时后懒结算（banquet() 读时 + host/gift 触到过期宴会时），按场结、状态翻 settled 后不再重结。
+  const BANQUET = CFG.banquet;
+  const banquetTier = key => BANQUET.tiers.find(t => t.tier === key) || null;
+  const banquetDurationMs = BANQUET.durationHours * 3600 * 1000;
+  // 宴会展示形（前端 banquet.js 读的字段：myBanquet/banquets 都是 {id, tier, tier_name, ends_at, guests, gifts}；
+  // guests 是客人人数（不含主人），gifts 是随礼次数（每人每宴 1 次，所以 gifts == guests）。
+  function banquetView(b) {
+    const t = banquetTier(b.tier);
+    const n = q.banquetGiftCount.get(b.id).n;
+    return {id: b.id, tier: b.tier, tier_name: t ? t.name : b.tier, ends_at: b.ends_at, guests: n, gifts: n,
+      host: usernameOf(b.host_id), is_auto: !!b.is_auto, status: b.status,
+      popularity_gained: b.popularity_gained || 0};
+  }
+  // 单场结算（事务内调用）：档位奖（抽奖券 ×N、随机材料 ×N、豪华钻石 ×50）+ 保底 +100 宴会币直接发主人
+  // （单主人，不走邮件，与会馆多成员结算走可领邮件不同口径）；人气按到场比例记 popularity_gained（仅展示，
+  // 不进 popularityOf/榜单口径）。随礼收益已在随礼时实时进账，结算不再重复发随礼币。
+  // 流水键 banquet:settle:<id> 全局唯一（game_ledger.idem_key UNIQUE）：钻石档 applyDelta 已写一行时
+  // 不再补 recordLedger，否则唯一键冲突回滚整场结算。
+  function settleBanquet(b) {
+    if (b.status !== 'active') return b;
+    const t = banquetTier(b.tier);
+    if (!t) return b;
+    const gifts = q.banquetGiftCount.get(b.id).n;
+    const attended = Math.min(t.guests, gifts + 1); // 到场 = 主人 1 名 + 随礼客人
+    const popularity = Math.round(t.popularity * attended / t.guests);
+    let wroteLedger = false;
+    const hp = q.profile.get(b.host_id);
+    if (hp) {
+      const mats = {lottery_ticket: t.lottery_ticket};
+      if (t.random_material) mats.random_material = t.random_material;
+      grantMaterials(b.host_id, mats);
+      if (t.diamond) {
+        applyDelta(q.profile.get(b.host_id), {diamond: t.diamond}, 'banquet_settle', `banquet:${b.id}`, `banquet:settle:${b.id}`, {admin: true});
+        wroteLedger = true;
+      }
+      addMaterial(b.host_id, 'banquet_coin', BANQUET.settleBonusCoin);
+      if (!wroteLedger) recordLedger(b.host_id, 'banquet_settle', `banquet:${b.id}`, `banquet:settle:${b.id}`,
+        `宴会结算：${t.name}，到场 ${attended}/${t.guests} 人，人气 +${popularity}，保底宴会币 +${BANQUET.settleBonusCoin}`);
+    }
+    q.updBanquetSettled.run(now(), popularity, b.id);
+    return {...b, status: 'settled', settled_at: now(), popularity_gained: popularity};
+  }
+  // 过期未结的先结一场（事务内；已结过的不重结）。
+  function settleIfExpired(b) {
+    if (b.status === 'active' && b.ends_at <= now()) {
+      return withTx(() => settleBanquet(b));
+    }
+    return b;
+  }
+  // 读时懒结算全部过期宴会（与会馆 settleGuildWeek 同口径：读到才结，同一场只结一次）。
+  function settleExpiredBanquets() {
+    for (const b of q.banquetExpiredActive.all(now())) withTx(() => settleBanquet(b));
+  }
+  // 进行中宴会的收益加成（Banquet V3 §二：6 小时内全店收益 +5%/+8%/+15%/+20%，进 +300% 池）：
+  // 只看自己的进行中宴会；结算后/过期后为 0。loadEconomy 里调，不触发结算（热路径不写库）。
+  function banquetActiveBonusPct(userId) {
+    const b = q.banquetActiveByHost.get(userId);
+    if (!b || b.ends_at <= now()) return 0;
+    const t = banquetTier(b.tier);
+    return t ? t.income_bonus_pct : 0;
+  }
+  // ---- 宴会读（GET /api/game/banquet；前端 getBanquet() 的形状，与 mock.banquet() 同字段）----
+  function banquet(user) {
+    const p = ensureProfile(user.id);
+    settleExpiredBanquets();
+    const my = q.banquetActiveByHost.get(user.id);
+    const hostedWeek = q.banquetHostedWeekCount.get(user.id, weekStartKey(now())).n;
+    const coinRow = q.material.get(user.id, 'banquet_coin');
+    const others = q.banquetActiveList.all(50)
+      .filter(b => b.host_id !== user.id && b.ends_at > now())
+      .map(b => banquetView(b));
+    return {
+      unlocked: p.level >= BANQUET.unlockLevel,
+      level: p.level,
+      tiers: BANQUET.tiers,
+      myBanquet: my ? banquetView(my) : null,
+      banquets: others,
+      shop: CFG.banquetShop,
+      coins: {banquet_coin: coinRow ? coinRow.count : 0},
+      hosted_this_week: hostedWeek,
+      host_limit_weekly: BANQUET.hostLimitWeekly,
+    };
+  }
+  // ---- 办宴会（POST /api/game/banquet/host；校验顺序与 mock hostBanquet 同序：档位 → 等级 → 周限 → 道具）----
+  // 一人同时只能有 1 场进行中的宴会（两场叠加会双算收入加成；mock 没拦，live 补 BANQUET_ACTIVE）。
+  function banquetHost(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const tierKey = typeof b.tier === 'string' ? b.tier.trim() : '';
+    const t = banquetTier(tierKey);
+    if (!t) fail(400, 'BAD_PARAM', '宴会档位不存在');
+    settleExpiredBanquets();
+    return writeOp(user.id, idemKey, () => {
+      const p = ensureProfile(user.id);
+      if (p.level < t.level) fail(400, 'LEVEL_LOW', `该档宴会需要 ${t.level} 级`);
+      const wk = weekStartKey(now());
+      const hosted = q.banquetHostedWeekCount.get(user.id, wk).n;
+      if (hosted >= BANQUET.hostLimitWeekly) fail(400, 'BANQUET_LIMIT', '本周办宴次数已用完');
+      if (q.banquetActiveByHost.get(user.id)) fail(400, 'BANQUET_ACTIVE', '已有进行中的宴会，结算后再办');
+      const fish = q.material.get(user.id, t.fish_key);
+      const wine = q.material.get(user.id, t.wine_key);
+      if (!fish || fish.count < 1 || !wine || wine.count < 1) fail(400, 'INSUFFICIENT_MATERIAL', `缺少宴会道具，需要 1 个${t.fish} + 1 个${t.wine}`);
+      const start = now();
+      addMaterial(user.id, t.fish_key, -1);
+      addMaterial(user.id, t.wine_key, -1);
+      const info = q.insBanquet.run(user.id, t.tier, 'active', 0, wk, start, start + banquetDurationMs, start);
+      recordLedger(user.id, 'banquet_host', `banquet:${info.lastInsertRowid}`, idemKey);
+      const row = q.banquetById.get(Number(info.lastInsertRowid));
+      return {banquet: banquetView(row), hosted_this_week: hosted + 1};
+    }, () => {
+      const my = q.banquetActiveByHost.get(user.id);
+      return {banquet: my ? banquetView(my) : null, hosted_this_week: q.banquetHostedWeekCount.get(user.id, weekStartKey(now())).n};
+    });
+  }
+  // ---- 随礼（POST /api/game/banquet/gift；前端 kind：diamond / gift_small / gift_medium / gift_high / gift_luxury）----
+  // 主客同得宴会币（100/50/100/200/1000），实时进账；主人另得 +50 阅历（grantExp，固定不随档位变）；
+  // 每人每宴只能随礼 1 次（UNIQUE(banquet_id, guest_id) + BANQUET_ALREADY_GIFTED），防重复随礼刷币；
+  // 到场上限 = 档位总人数 − 1（主人占 1 名）。主人流水键用 banquet:gift:host:<宴会>:<客人>，
+  // 与客人流水键（请求 idem_key）不同——game_ledger.idem_key 全局唯一，同键两行会冲突。
+  function banquetGift(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const banquetId = Number(b.banquet_id);
+    if (!banquetId) fail(400, 'BAD_PARAM', '缺少宴会 id');
+    const kind = typeof b.kind === 'string' ? b.kind.trim() : '';
+    const gain = BANQUET.giftGains[kind];
+    if (gain == null) fail(400, 'BAD_PARAM', '随礼方式不存在');
+    return writeOp(user.id, idemKey, () => {
+      let bq = q.banquetById.get(banquetId);
+      if (!bq) fail(404, 'BANQUET_NOT_FOUND', '宴会不存在');
+      bq = settleIfExpired(bq);
+      if (bq.status !== 'active') fail(400, 'BANQUET_ENDED', '宴会已结算');
+      if (bq.host_id === user.id) fail(400, 'BANQUET_OWN', '不能给自己的宴会随礼');
+      const t = banquetTier(bq.tier);
+      const guests = q.banquetGiftCount.get(banquetId).n;
+      if (guests >= (t ? t.guests : 6) - 1) fail(400, 'BANQUET_FULL', '宴会已满员');
+      if (q.banquetGiftOne.get(banquetId, user.id)) fail(400, 'BANQUET_ALREADY_GIFTED', '已随过礼');
+      const p = ensureProfile(user.id);
+      if (kind === 'diamond') {
+        if (p.diamond < 100) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足，随礼需要 100 钻石');
+      } else {
+        const packKey = BANQUET.giftPackKeys[kind];
+        const have = q.material.get(user.id, packKey);
+        if (!have || have.count < 1) fail(400, 'INSUFFICIENT_MATERIAL', '随礼礼包不足');
+      }
+      if (kind === 'diamond') {
+        applyDelta(p, {diamond: -100}, 'banquet_gift', `banquet:${banquetId}`, idemKey);
+      } else {
+        addMaterial(user.id, BANQUET.giftPackKeys[kind], -1);
+        recordLedger(user.id, 'banquet_gift', `banquet:${banquetId}`, idemKey);
+      }
+      addMaterial(user.id, 'banquet_coin', gain);
+      addMaterial(bq.host_id, 'banquet_coin', gain);
+      const hp = q.profile.get(bq.host_id);
+      if (hp) grantExp(hp, BANQUET.hostExpPerGift);
+      q.insBanquetGift.run(banquetId, user.id, kind, gain, now());
+      recordLedger(bq.host_id, 'banquet_gift_host', `banquet:${banquetId}`, `banquet:gift:host:${banquetId}:${user.id}`);
+      const coinRow = q.material.get(user.id, 'banquet_coin');
+      return {banquet_id: banquetId, kind, host_gained: gain, host_exp_gained: BANQUET.hostExpPerGift,
+        guest_gained: gain, banquet_coin: coinRow ? coinRow.count : 0};
+    }, () => {
+      const g = q.banquetGiftOne.get(banquetId, user.id);
+      const coinRow = q.material.get(user.id, 'banquet_coin');
+      return {banquet_id: banquetId, kind, host_gained: g ? g.gain : gain, host_exp_gained: BANQUET.hostExpPerGift,
+        guest_gained: g ? g.gain : gain, banquet_coin: coinRow ? coinRow.count : 0};
+    });
+  }
+  // ---- 宴会商店购买（POST /api/game/banquet/shop/buy；只卖宴会商城的 15 件，走 storeBuy 同一套限购/扣费）----
+  function banquetShopBuy(user, b = {}) {
+    const sku = reqStr(b, 'sku');
+    if (!CFG.banquetShop.find(x => x.sku === sku)) fail(404, 'BAD_SKU', '商品不存在');
+    return storeBuy(user, b);
+  }
+  // ---- 宴会触发（Banquet V3 §五）：得新艺人或拍出 ≥8 星作品时，自动开 1 场小型宴会 ----
+  // 不耗道具、不占每周 2 次名额；只在身份 ≥30 级且没有进行中宴会时触发（已有进行中宴会时跳过，
+  // 不排队、不叠加收入加成）。在调用方的事务内跑（withTx 可重入），不单独开幂等——
+  // 触发是附带动作，重放由调用方 writeOp 兜底（重放不重跑触发体）。
+  function triggerBanquet(userId) {
+    const p = q.profile.get(userId);
+    if (!p || p.level < BANQUET.unlockLevel) return null;
+    if (q.banquetActiveByHost.get(userId)) return null;
+    const start = now();
+    const info = q.insBanquet.run(userId, 'small', 'active', 1, weekStartKey(start), start, start + banquetDurationMs, start);
+    recordLedger(userId, 'banquet_trigger', `banquet:${info.lastInsertRowid}`, `banquet:trigger:${info.lastInsertRowid}`);
+    return q.banquetById.get(Number(info.lastInsertRowid));
+  }
+
   // ---- 档案 ----
   // 新档种子（建档时一次写全）：档案 + 快餐店 + 开快餐店解锁的伙伴 + 40 个主线任务
   function seedNewProfile(userId, t) {
@@ -1346,7 +1546,7 @@ export function createGame(db, {now, audit}) {
   // 打理 = 资质 × 星级 × 0.01% × 打理等级（只加派驻的那家店）；休假伙伴两项都不加。旧“对口全额/不对口一半”口径随两技能作废。
   // 每日收益加成上限（资质 × 星级 × 店等级 × 1,000 钞票/天）按费率折算进 eps：上限 ÷ 86400 秒，逐人每店封顶（委派+打理合计封顶）。
   // 年卡离线 +20% 与收益 ×2 都不进这个池：离线结算时单独乘系数，见 settleOffline；进货成本按本函数的基础收益算（OQ-16）。
-  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0, mallBonusFrac = 0) {
+  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0, banquetBonusFrac = 0, mallBonusFrac = 0) {
     const cfg = CFG.shops[shopRow.shop_key];
     const base = cfg.baseCashPerMin * growthMultiplier(shopRow.level) / 60;
     const itemLv = (itemsByShop[shopRow.shop_key] || []).reduce((s, r) => s + r.level, 0);
@@ -1366,8 +1566,9 @@ export function createGame(db, {now, audit}) {
     }
     // 艺人店铺加成（§C2/§J 影视城落地）：全部已拥有艺人的 shopBonusPct 相加进 +300% 池（与派工/设备加成相加、不连乘）
     // 会馆派遣加成（Guild V1.2 §九）：管理层人才能力值 / 40,000 % 求和，同样进 +300% 池（超了不溢出）。
+    // 宴会加成（Banquet V3 §二）：自己进行中宴会的档位加成（+5%/+8%/+15%/+20%），同样进 +300% 池；6 小时窗口外为 0。
     // 商场加成（商场升级 V1 §2.4，主聊 2026-12-02 22:23 定进 eps）：商场等级 ×1%，同样进 +300% 池；Lv.1 +1%，Lv.100 +100%。
-    bonus += artistShopBonusFrac + guildBonusFrac + mallBonusFrac;
+    bonus += artistShopBonusFrac + guildBonusFrac + banquetBonusFrac + mallBonusFrac;
     bonus = Math.min(bonus, CFG.bonusCap);
     return base * (1 + bonus);
   }
@@ -1395,12 +1596,14 @@ export function createGame(db, {now, audit}) {
     // 会馆派遣加成（Guild V1.2 §九）：管理层 % 总和（能力值 / 40,000 %），进 +300% 池；未加会馆为 0。
     const myGuild = myGuildRow(userId);
     const guildBonusFrac = myGuild ? guildDispatchBonusPct(myGuild.guild_id) / 100 : 0;
-    // 商场加成（商场升级 V1 §2.4，主聊 2026-12-02 22:23 定进 eps）：商场等级 ×1%（Lv.1 +1%），进 +300% 池，与会馆加成相加、不连乘。
+    // 宴会加成（Banquet V3 §二）：自己进行中宴会的档位加成（+5%/+8%/+15%/+20%），进 +300% 池；无进行中宴会为 0。
+    const banquetBonusFrac = banquetActiveBonusPct(userId) / 100;
+    // 商场加成（商场升级 V1 §2.4，主聊 2026-12-02 22:23 定进 eps）：商场等级 ×1%（Lv.1 +1%），进 +300% 池，与宴会/会馆加成相加、不连乘。
     // 注意：这里只读不建行（q.mallOne.get，缺行当 1 级）——loadEconomy 是热路径读口，建行会改写 game_mall 的存在性：
     // settleOneDay 的新人保护看 mallLevel（≤3 级免清算），测试用 INSERT OR IGNORE 置 5 级的前提就是行还不存在；用 mallLevelOf/getMall 在此建行会把新人保护误触发（2026-12-02 清算测试实测：行被提前建出 → mall 1 级 → 免清算 → warn_red）。
     const mallRow = q.mallOne.get(userId);
     const mallBonusFrac = ((mallRow && mallRow.mall_level) || 1) / 100;
-    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus, guildBonusFrac, mallBonusFrac)}));
+    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus, guildBonusFrac, banquetBonusFrac, mallBonusFrac)}));
     const epsTotal = epsByShop.reduce((a, b) => a + b.eps, 0);
     // 工厂收入进总收入（2026-12-02 用户定）：工厂产量 2/秒 × 级别加进玩家每秒总收入，
     // 和店铺收入一起算总 eps，只走主界面一个一键收取。epsTotal 仍是纯店铺口径——
@@ -2567,14 +2770,13 @@ export function createGame(db, {now, audit}) {
       // 钻石/钞票进同一笔流水（reason 'store_buy'，ref = sku）；钻石礼包的钞票、商战/会馆商城的钻石 ×50/×200 都是具名定额，
       // {admin: true}——钻石数是服务端按商品档定额的，不是玩家自选（与 VB 礼包、mailClaim 的具名奖励同口径）。
       // 纯材料交易（不走 applyDelta）也要 recordLedger 写一行零流水锚定 idem_key，否则重放会双扣双发。
-      // 宴会商城的 sku 本批不卖（买口随 item 4 宴会系统落）→ 409 SHOP_NOT_READY，前端按 locked_text 显示锁定态。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku);
-      if (!mallItem) {
-        if (CFG.banquetShop.find(x => x.sku === sku)) fail(409, 'SHOP_NOT_READY', '宴会商城随宴会系统上线');
-      }
+      // 宴会商城：15 件随 item 4 宴会系统落（Banquet V3 §四）：宴会币商品扣 banquet_coin 材料，
+      // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku);
       if (mallItem) {
         const isDiamond = mallItem.price_diamond != null;
         const isGuild = mallItem.price_guild_coin != null;
+        const isBanquetItem = CFG.banquetShop.some(x => x.sku === sku);
         const key = shopPeriodKey(mallItem.limit.period, now());
         const bought = q.storePurchaseGet.get(user.id, sku, key);
         if (bought && bought.count >= mallItem.limit.count) {
@@ -2586,6 +2788,8 @@ export function createGame(db, {now, audit}) {
           if (!my) fail(400, 'NOT_IN_GUILD', '未加入会馆');
           const g = refreshGuildWeek(guildRow(my.guild_id));
           if (g.level < (mallItem.unlock_level || 1)) fail(400, 'LEVEL_LOW', `该商品需要会馆 ${mallItem.unlock_level} 级`);
+        } else if (isBanquetItem) {
+          if (p.level < BANQUET.unlockLevel) fail(400, 'LEVEL_LOW', '宴会商城需要 30 级');
         } else if (!isDiamond && p.level < 60) fail(400, 'LEVEL_LOW', '商战商城需要 60 级');
         let wroteLedger = false;
         if (isDiamond) {
@@ -2600,6 +2804,10 @@ export function createGame(db, {now, audit}) {
             p = applyDelta(p, {diamond: mallItem.contents.diamond}, 'store_buy', sku, idemKey, {admin: true});
             wroteLedger = true;
           }
+        } else if (isBanquetItem) {
+          const have = q.material.get(user.id, 'banquet_coin');
+          if (!have || have.count < mallItem.price_banquet_coin) fail(400, 'INSUFFICIENT_BANQUET_COIN', '宴会币不足');
+          addMaterial(user.id, 'banquet_coin', -mallItem.price_banquet_coin);
         } else {
           const have = q.material.get(user.id, 'war_coin');
           if (!have || have.count < mallItem.price_war_coin) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
@@ -3192,6 +3400,8 @@ export function createGame(db, {now, audit}) {
       if (compStar) addMaterial(user.id, 'star_shard', compStar);
       if (compCharm) addMaterial(user.id, 'charm_fragment', compCharm);
       addMaterial(user.id, seriesCardKey(seriesId), 1);
+      // 宴会触发（Banquet V3 §五）：本系兑换得新艺人时自动开 1 场小型宴会。
+      if (membersNew.some(k => def.members.some(m => m.key === k && m.kind === 'artist'))) triggerBanquet(user.id);
       q.markSeriesCard.run(user.id, seriesId, t);
       recordLedger(user.id, 'series_exchange', seriesId, idemKey);
       const compensation = {};
@@ -3264,6 +3474,8 @@ export function createGame(db, {now, audit}) {
       const t = now();
       if (kind === 'staff') q.insStaff.run(user.id, targetKey, 1, null, t, 'card');
       else q.insArtist.run(user.id, targetKey, tier, CFG.artistCharmAtTier[tier], 'card', t);
+      // 宴会触发（Banquet V3 §五）：兑换得新艺人时自动开 1 场小型宴会。
+      if (kind === 'artist') triggerBanquet(user.id);
       refreshSeriesCompletion(user.id);
       recordLedger(user.id, 'cards_exchange', `${card}:${targetKey}`, idemKey);
       return {target_key: targetKey, kind, tier, fragments_left: matCount(user.id, fragKey)};
@@ -3360,6 +3572,8 @@ export function createGame(db, {now, audit}) {
       addEarned(user.id, income);
       // 会馆任务：拍戏 1 部（Guild V1.2 §四）。
       advanceGuildTask(user.id, 'guild_film', 1);
+      // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
+      if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
         supporting}, cash: p.cash};
     }, () => {
@@ -4206,6 +4420,7 @@ export function createGame(db, {now, audit}) {
     guild, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
     guildManagers, settleGuildRanking,
+    banquet, banquetHost, banquetGift, banquetShopBuy,
     roundsList, roundsDetail, roundsSettle, grantsList, rewardsRead, rewardsWrite, dashboard,
     configRead, configWrite, grantItems, adminMailSend,
     announcementCreate, announcementUpdate, announcementRetract, announcementsList, announcementsPlayer,
