@@ -83,6 +83,7 @@ export function createGame(db, {now, audit}) {
     // last_press_at 存 game_auto_rd（无行 = 开关默认开，首次 tick 只锚定不补算）。
     pressesToday: db.prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason IN ('factory_press','factory_press_auto') AND created_at>=?"),
     autoRdGet: db.prepare('SELECT * FROM game_auto_rd WHERE user_id=?'),
+    autoRdClear: db.prepare('UPDATE game_auto_rd SET last_press_at=NULL WHERE user_id=?'),
     autoRdUpsert: db.prepare('INSERT INTO game_auto_rd(user_id,enabled,last_press_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, last_press_at=excluded.last_press_at'),
     boostActive: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND boost_key=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC LIMIT 1'),
     boostsAll: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at'),
@@ -1977,7 +1978,7 @@ export function createGame(db, {now, audit}) {
   function state(user) {
     return withTx(() => {
       ensureProfile(user.id);
-      tickAutoRd(user.id);
+      tickAutoRd(user.id, 'state');
       accrueShops(user.id);
       const {epsByShop, factoryEps, totalEps} = loadEconomy(user.id);
       const epsMap = Object.fromEntries(epsByShop.map(e => [e.shop_key, e.eps]));
@@ -2112,7 +2113,7 @@ export function createGame(db, {now, audit}) {
     return withTx(() => {
       ensureProfile(user.id);
       ensureFactory(user.id);
-      tickAutoRd(user.id);
+      tickAutoRd(user.id, 'levels');
       const f = q.factoryGet.get(user.id, CFG.factory.key);
       return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
@@ -2124,7 +2125,7 @@ export function createGame(db, {now, audit}) {
 
   // 工厂按压（POST /api/game/levels/press，2026-12-02 后端补口；与客户端 mock press() 同规则）：
   // 每级 120 次按压，收入 2/秒 × 级别，气泡上限 2 小时（工厂 V5.1 公式，见 levels()）；
-  // 每次按压花下次按压费（next_press_cost），+伙伴经验（费用 1%，下取整，最少 1、最多 30）；
+  // 每次按压花下次按压费（next_press_cost），+伙伴经验（随关卡走，partner-exp-recalc-v1.md §二表）；
   // 每 20 次按压完成一条生产线，阅历 +10（走 grantExp，§E8 双门槛）；满 120 次升 1 级、按压清零。
   // 培训按钮调同一口（前端只改 toast 文案）。幂等：重放返回当前工厂状态，不重复扣费。
   // 自动研发 V1（auto-rd-v1.md）：每天最多 120 次（手动+自动共享硬上限，超了不再按压，见 PRESS_DAILY_CAP）。
@@ -2132,32 +2133,45 @@ export function createGame(db, {now, audit}) {
     return q.pressesToday.get(userId, dayStartMs(dayKey(now()))).n;
   }
   // 单次按压（手动/自动共用，费用/奖励/升线/升关完全一致；调用方包在 writeOp 或 withTx 里）：
-  // 成本 = a(L) + 0.1×已按压；伙伴经验 = max(1, min(30, floor(成本×0.01)))；每 20 次阅历 +10；
-  // 满 120 次升 1 级、按压清零。钞票不足返回 {ok:false}（不扣费、不记数），调用方转 CASH_SHORT。
-  function applyOnePress(userId, idemKey, reason) {
+  // 成本 = a(L) + 0.1×已按压；伙伴经验随关卡走（partner-exp-recalc-v1.md §二表，L1–10 +10 … L201–300 +2,000,000，
+  // 300 关以上按最后一档）；特训（training=true）耗特训感悟 ×1，本次伙伴经验翻倍（自动按压不用特训）；
+  // 每 20 次阅历 +10；满 120 次升 1 级、按压清零。钞票/特训感悟不足返回 {ok:false, code}（不扣费、不记数）。
+  function factoryPartnerExp(level) {
+    for (const [max, xp] of CFG.partnerExpByLevel) if (level <= max) return xp;
+    return CFG.partnerExpByLevel[CFG.partnerExpByLevel.length - 1][1];
+  }
+  function applyOnePress(userId, idemKey, reason, training) {
     const f = ensureFactory(userId);
     const cost = factoryNextPressCost(f.level, f.presses);
     let p = q.profile.get(userId);
-    if (p.cash < cost) return {ok: false, cost};
+    if (p.cash < cost) return {ok: false, code: 'CASH_SHORT', cost};
+    let xp = factoryPartnerExp(f.level);
+    if (training) {
+      const have = q.material.get(userId, 'training_insight');
+      if (!have || have.count < 1) return {ok: false, code: 'TRAINING_INSIGHT_SHORT', cost};
+      addMaterial(userId, 'training_insight', -1);
+      xp *= 2;
+    }
     p = applyDelta(p, {cash: -cost}, reason, f.factory_key, idemKey);
-    const presses = f.presses + 1;
-    const xp = Math.max(1, Math.min(30, Math.floor(cost * 0.01)));
     addMaterial(userId, 'partner_exp', xp);
+    const presses = f.presses + 1;
     let expGained = 0, leveledUp = false, level = f.level;
     if (presses % 20 === 0) { p = grantExp(p, 10); expGained = 10; }
     if (presses >= CFG.factory.pressesPerLevel) { level = f.level + 1; leveledUp = true; }
     q.updFactoryPress.run(level, leveledUp ? 0 : presses, now(), userId, f.factory_key);
     return {ok: true, factory_key: f.factory_key, level, presses: leveledUp ? 0 : presses,
-      press_cost: cost, partner_exp_gained: xp, exp_gained: expGained, leveled_up: leveledUp,
+      press_cost: cost, partner_exp_gained: xp, training_doubled: !!training,
+      exp_gained: expGained, leveled_up: leveledUp,
       cash: p.cash, next_press_cost: factoryNextPressCost(level, leveledUp ? 0 : presses)};
   }
   function levelsPress(user, b = {}) {
     const idemKey = reqIdem(b);
+    const training = b.training === true;
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       if (pressesTodayCount(user.id) >= CFG.autoRd.dailyCap) fail(400, 'PRESS_DAILY_CAP', '今日研发按压已达上限（120 次/天）');
-      const r = applyOnePress(user.id, idemKey, 'factory_press');
-      if (!r.ok) fail(400, 'CASH_SHORT', '钞票不足');
+      const r = applyOnePress(user.id, idemKey, 'factory_press', training);
+      if (!r.ok) fail(400, r.code, r.code === 'CASH_SHORT' ? '钞票不足' : '特训感悟不足');
       const {ok, ...rest} = r;
       return {...rest, presses_per_level: CFG.factory.pressesPerLevel};
     }, () => {
@@ -2170,31 +2184,42 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // 自动研发 V1（auto-rd-v1.md）：月卡/年卡权益，系统自动按压；间隔月卡 5 分钟/次、年卡 3 分钟/次；
-  // 每天最多 120 次（与手动按压共享硬上限）；只在线时进行——无后台定时器，懒结算：
-  // levels()/state() 读时按 elapsed 补算（首次 tick 只锚定 last_press_at，不补算过往；
-  // 开关关着期间不补算——重开时锚定到当前时间；钞票不够停在当次，不欠费；到上限的按压不排队，下次不补）。
-  function autoRdIntervalSec(cards) {
+  // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 重写版）：月卡/年卡都是一秒按一次；
+  // 年卡只要在线就按（任意界面都按），月卡必须待在工厂界面才按（离开停）——懒结算：
+  // levels()（工厂页读）两种卡都补算，state()（主界面读）只补算年卡；首次 tick 只锚定，不补算过往；
+  // 开关关着期间不补算——重开时锚定到当前时间；钞票不够停在当次，不欠费；到上限的按压不排队，下次不补。
+  // 每天最多 120 次（与手动按压共享硬上限，1 秒/次 → 2 分钟按完）。
+  function autoRdScope(cards) {
+    return cards.yearly ? 'anywhere' : (cards.monthly ? 'factory' : 'none');
+  }
+  function autoRdIntervalSec(cards, scope) {
     if (cards.yearly) return CFG.autoRd.intervalSec.yearly;
-    if (cards.monthly) return CFG.autoRd.intervalSec.monthly;
+    if (cards.monthly && scope === 'levels') return CFG.autoRd.intervalSec.monthly;
     return 0;
   }
   function autoRdStatus(userId) {
     const p = q.profile.get(userId);
     const cards = p ? activeCards(p) : {monthly: false, yearly: false};
-    const interval = autoRdIntervalSec(cards);
+    const interval = cards.yearly ? CFG.autoRd.intervalSec.yearly : (cards.monthly ? CFG.autoRd.intervalSec.monthly : 0);
     const row = q.autoRdGet.get(userId);
     const enabled = row ? !!row.enabled : true;
-    return {available: interval > 0, enabled, interval_sec: interval,
+    return {available: interval > 0, enabled, interval_sec: interval, scope: autoRdScope(cards),
       presses_today: pressesTodayCount(userId), presses_limit: CFG.autoRd.dailyCap,
       next_press_at: (interval > 0 && enabled && row && row.last_press_at) ? row.last_press_at + interval * 1000 : null,
       last_press_at: row ? row.last_press_at : null};
   }
-  function tickAutoRd(userId) {
+  function tickAutoRd(userId, scope) {
     const p = q.profile.get(userId);
     if (!p) return null;
-    const interval = autoRdIntervalSec(activeCards(p));
-    if (!interval) return null;
+    const cards = activeCards(p);
+    if (!cards.monthly && !cards.yearly) {
+      // 卡没了（过期/未开卡）：清锚点，下次开卡从当前时间起算，不补算断卡期间。
+      const row0 = q.autoRdGet.get(userId);
+      if (row0 && row0.last_press_at != null) q.autoRdClear.run(userId);
+      return null;
+    }
+    const interval = autoRdIntervalSec(cards, scope);
+    if (!interval) return null; // 月卡在非工厂页：不补算，也不清锚点
     const row = q.autoRdGet.get(userId);
     if (row && !row.enabled) return null;
     const t = now();
@@ -2846,7 +2871,8 @@ export function createGame(db, {now, audit}) {
         return {sku, balances: balancesOf(q.profile.get(user.id)), boosts: activeBoosts(user.id)};
       }
       // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件。
-      // 钻石礼包：扣 profile.diamond（花钻石买钞票 + 材料，不返钻石）；商战商城：扣 war_coin 材料，身份 60 级开；
+      // 钻石礼包：扣 profile.diamond（花钻石买钞票 + 材料，不返钻石）；商战商城：扣 war_coin 材料，
+      // 商战解锁 V1（business-war-unlock-v1.md，用户 2026-12-02 23:18 定死）：拥有 3 名以上人才开（不是 60 级）；
       // 会馆商城：扣会馆币材料（club_coin），要加入会馆 + 会馆等级达到 unlock_level（item 4 会馆系统落）。
       // 限购：每件按 limit.period（日/周/月）+ count 计数，超了 → 400 LIMIT_REACHED；买完记一行 game_store_purchases。
       // 校验顺序：限购 → 等级门 → 余额（与前端 mock 同序）。
@@ -2874,7 +2900,7 @@ export function createGame(db, {now, audit}) {
           if (g.level < (mallItem.unlock_level || 1)) fail(400, 'LEVEL_LOW', `该商品需要会馆 ${mallItem.unlock_level} 级`);
         } else if (isBanquetItem) {
           if (p.level < BANQUET.unlockLevel) fail(400, 'LEVEL_LOW', '宴会商城需要 30 级');
-        } else if (!isDiamond && p.level < 60) fail(400, 'LEVEL_LOW', '商战商城需要 60 级');
+        } else if (!isDiamond && q.staffCount.get(user.id).n < 3) fail(400, 'WAR_LOCKED', '拥有 3 名以上人才可解锁商战');
         let wroteLedger = false;
         if (isDiamond) {
           if (p.diamond < mallItem.price_diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
