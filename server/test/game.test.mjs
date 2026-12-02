@@ -41,77 +41,77 @@ test('未登录 401；首次 profile 自动建档 cash=0、快餐店 1 级 accru
   assert.equal(st.j.tasks.filter(t => t.day_key !== 'main').length, 18, '5 个每日任务 + 13 个福利任务（在线 5 + 签到 7 + 补签 1）');
 });
 
-test('离线无卡 10h 按 6h 截断：11075 钞票（开局 +2.55%）；月卡过期分段：前 8h 按 12h、后 2h 按 6h，共 18459 钞票', async () => {
+test('离线无卡 10h 按 6h 截断：11183 钞票（开局 +2.55% + 商场 Lv.1 +1%）；月卡过期分段：前 8h 按 12h、后 2h 按 6h，共 18639 钞票', async () => {
   db().prepare('UPDATE game_profiles SET last_seen_at=? WHERE user_id=?').run(Date.now() - 10 * H, uid);
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.cash, 11075, JSON.stringify(r.j.offline));
+  assert.equal(r.j.offline.cash, 11183, JSON.stringify(r.j.offline));
   assert.equal(r.j.offline.segments.length, 1);
   assert.equal(r.j.offline.segments[0].segment, 'none');
   assert.equal(r.j.offline.segments[0].hours_settled, 6);
-  assert.equal(r.j.cash, 11075);
+  assert.equal(r.j.cash, 11183);
   // 月卡：2 小时前过期，离线 10h → A 段 8h（旧卡 12h 上限不截）+ B 段 2h（6h 上限不截）
   // 同一 now 取两个时刻，避免两次 Date.now() 跨毫秒导致段长差 1ms
   const now2 = Date.now();
   db().prepare('UPDATE game_profiles SET monthly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now2 - 2 * H, now2 - 10 * H, uid);
   const r2 = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r2.j.offline.cash, 18459, JSON.stringify(r2.j.offline));
+  assert.equal(r2.j.offline.cash, 18639, JSON.stringify(r2.j.offline));
   assert.equal(r2.j.offline.segments.length, 2);
   assert.equal(r2.j.offline.segments[0].segment, 'monthly');
   assert.equal(r2.j.offline.segments[0].hours_settled, 8);
   assert.equal(r2.j.offline.segments[1].segment, 'none');
   assert.equal(r2.j.offline.segments[1].hours_settled, 2);
-  assert.equal(r2.j.cash, 29534);
+  assert.equal(r2.j.cash, 29822);
   db().prepare('UPDATE game_profiles SET monthly_expires_at=NULL WHERE user_id=?').run(uid);
 });
 
-test('离线年卡 30h 按 24h 截断且 +20%：53161 钞票', async () => {
+test('离线年卡 30h 按 24h 截断且 +20%：53680 钞票', async () => {
   const now3 = Date.now();
   db().prepare('UPDATE game_profiles SET yearly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now3 + 300 * 24 * H, now3 - 30 * H, uid);
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.cash, 53161, JSON.stringify(r.j.offline));
+  assert.equal(r.j.offline.cash, 53680, JSON.stringify(r.j.offline));
   assert.equal(r.j.offline.segments.length, 1);
   assert.equal(r.j.offline.segments[0].segment, 'yearly');
   assert.equal(r.j.offline.segments[0].hours_settled, 24);
-  assert.equal(r.j.cash, 82695);
+  assert.equal(r.j.cash, 83502);
   db().prepare('UPDATE game_profiles SET yearly_expires_at=NULL WHERE user_id=?').run(uid);
 });
 
-test('离线双卡分段：月卡中途过期、年卡全程生效，两段都按年卡 24h 上限 +20%，10h 共 22150 钞票', async () => {
+test('离线双卡分段：月卡中途过期、年卡全程生效，两段都按年卡 24h 上限 +20%，10h 共 22366 钞票', async () => {
   const now4 = Date.now();
   db().prepare('UPDATE game_profiles SET monthly_expires_at=?, yearly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now4 - 2 * H, now4 + 300 * 24 * H, now4 - 10 * H, uid);
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.cash, 22150, JSON.stringify(r.j.offline));
+  assert.equal(r.j.offline.cash, 22366, JSON.stringify(r.j.offline));
   assert.equal(r.j.offline.segments.length, 2);
   assert.equal(r.j.offline.segments[0].segment, 'yearly');
   assert.equal(r.j.offline.segments[0].hours_settled, 8);
   assert.equal(r.j.offline.segments[1].segment, 'yearly');
   assert.equal(r.j.offline.segments[1].hours_settled, 2);
-  assert.equal(r.j.cash, 104845);
+  assert.equal(r.j.cash, 105868);
   db().prepare('UPDATE game_profiles SET monthly_expires_at=NULL, yearly_expires_at=NULL WHERE user_id=?').run(uid);
 });
 
-test('收钱：1h 气泡 1845 + 初始 10 = 1855；同 idem_key 重放返回首次结果且不重复扣；再收为 0', async () => {
+test('收钱：1h 气泡 1863 + 初始 10 = 1873；同 idem_key 重放返回首次结果且不重复扣；再收为 0', async () => {
   db().prepare('UPDATE game_shops SET accrued_updated_at=? WHERE user_id=? AND shop_key=?').run(Date.now() - H, uid, 'fastfood');
   const k1 = idem();
   const r = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: k1}, tok);
-  assert.equal(r.j.collected_cash, 1855, JSON.stringify(r.j));
-  assert.equal(r.j.cash, 106700);
+  assert.equal(r.j.collected_cash, 1873, JSON.stringify(r.j));
+  assert.equal(r.j.cash, 107741);
   const replay = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: k1}, tok);
   assert.equal(replay.j.idempotent, true);
-  assert.equal(replay.j.collected_cash, 1855);
-  assert.equal(replay.j.cash, 106700);
+  assert.equal(replay.j.collected_cash, 1873);
+  assert.equal(replay.j.cash, 107741);
   const r2 = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: idem()}, tok);
   assert.equal(r2.j.collected_cash, 0);
 });
 
-test('升级：店铺 311→346（费用 = 当前每分钟收益 × (10+0.1×等级) 分钟；开局 +2.55%）；设备 600；钞票不足被拒', async () => {
+test('升级：店铺 314→349（费用 = 当前每分钟收益 × (10+0.1×等级) 分钟；开局 +2.55% + 商场 Lv.1 +1%）；设备 600；钞票不足被拒', async () => {
   db().prepare('UPDATE game_profiles SET cash=10000 WHERE user_id=?').run(uid);
   const u1 = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
-  assert.equal(u1.j.level, 2); assert.equal(u1.j.cash, 9689, JSON.stringify(u1.j));
+  assert.equal(u1.j.level, 2); assert.equal(u1.j.cash, 9686, JSON.stringify(u1.j));
   const u2 = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
-  assert.equal(u2.j.level, 3); assert.equal(u2.j.cash, 9343);
+  assert.equal(u2.j.level, 3); assert.equal(u2.j.cash, 9337);
   const it = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'item', item_key: 'item_1', idem_key: idem()}, tok);
-  assert.equal(it.j.level, 1); assert.equal(it.j.cash, 8743);
+  assert.equal(it.j.level, 1); assert.equal(it.j.cash, 8737);
   db().prepare('UPDATE game_profiles SET cash=0 WHERE user_id=?').run(uid);
   const bad = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
   assert.equal(bad.j.error.code, 'INSUFFICIENT_CASH');
@@ -179,13 +179,13 @@ test('派工：苏棠去超市；跨领域被拒；第二工位要身份 10 级�
   assert.equal(draw.j.tickets_left, 1);
 });
 
-test('加成相加不连乘：设备 3 级 (+20%) + 林小满 5 星委派 8.5% + 打理 4.25% + 苏棠委派 2%（派驻超市，全店都吃）= ×1.3475，不是 ×1.2×1.3', async () => {
+test('加成相加不连乘：设备 3 级 (+20%) + 林小满 5 星委派 8.5% + 打理 4.25% + 苏棠委派 2%（派驻超市，全店都吃）+ 商场 Lv.1 1% = ×1.3575，不是 ×1.2×1.3', async () => {
   db().prepare('UPDATE game_shop_items SET level=3 WHERE user_id=? AND shop_key=? AND item_key=?').run(uid, 'fastfood', 'item_1');
   db().prepare('UPDATE game_staff SET star=5 WHERE user_id=? AND staff_key=?').run(uid, 'linxiaoman');
   const st = await call('GET', '/api/game/state', null, tok);
   const eps = st.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  // 快餐店 3 级基础 30×1.1²/60；加成 0.2 + 林小满委派 85×5×0.02% (0.085) + 打理 85×5×0.01% (0.0425) + 苏棠委派 100×1×0.02% (0.02) = 0.3475 → ×1.3475（日上限折算不触发：上限率 14.76/秒 >> 基础 0.605）
-  const expected = 30 * 1.1 * 1.1 / 60 * 1.3475;
+  // 快餐店 3 级基础 30×1.1²/60；加成 0.2 + 林小满委派 85×5×0.02% (0.085) + 打理 85×5×0.01% (0.0425) + 苏棠委派 100×1×0.02% (0.02) + 商场 Lv.1 1% (0.01) = 0.3575 → ×1.3575（日上限折算不触发：上限率 14.76/秒 >> 基础 0.605）
+  const expected = 30 * 1.1 * 1.1 / 60 * 1.3575;
   assert.ok(Math.abs(eps - expected) < 1e-9, `eps ${eps} vs 预期 ${expected}`);
   // 恢复：设备回 1 级、林小满回 2 星
   db().prepare('UPDATE game_shop_items SET level=1 WHERE user_id=? AND shop_key=? AND item_key=?').run(uid, 'fastfood', 'item_1');
@@ -434,24 +434,24 @@ test('年卡离线+20%是结算外乘系数：不进eps、不进升级定价、�
   const savedLevel = db().prepare('SELECT level FROM game_shops WHERE user_id=? AND shop_key=?').get(uid, 'fastfood').level;
   const savedItem = db().prepare('SELECT level FROM game_shop_items WHERE user_id=? AND shop_key=? AND item_key=?').get(uid, 'fastfood', 'item_1')?.level || 0;
   const savedStar = db().prepare('SELECT star FROM game_staff WHERE user_id=? AND staff_key=?').get(uid, 'linxiaoman').star;
-  // 快餐店 3 级 + 设备 3 级 (+20%) + 林小满 5 星委派 8.5% + 打理 4.25% + 苏棠委派 2%：加成池 0.3475，eps = 30×1.1²/60×1.3475 ≈ 0.81524
+  // 快餐店 3 级 + 设备 3 级 (+20%) + 林小满 5 星委派 8.5% + 打理 4.25% + 苏棠委派 2% + 商场 Lv.1 1%：加成池 0.3575，eps = 30×1.1²/60×1.3575 ≈ 0.82129
   db().prepare('UPDATE game_shops SET level=3 WHERE user_id=? AND shop_key=?').run(uid, 'fastfood');
   db().prepare('INSERT INTO game_shop_items(user_id,shop_key,item_key,level) VALUES(?,?,?,?) ON CONFLICT(user_id,shop_key,item_key) DO UPDATE SET level=excluded.level').run(uid, 'fastfood', 'item_1', 3);
   db().prepare('UPDATE game_staff SET star=5 WHERE user_id=? AND staff_key=?').run(uid, 'linxiaoman');
   const now = Date.now();
   db().prepare('UPDATE game_profiles SET monthly_expires_at=NULL, yearly_expires_at=?, last_seen_at=? WHERE user_id=?').run(now + 300 * 24 * H, now - 10 * H, uid);
-  // eps 不含离线 +20%：仍是 0.81524…（若 +20% 在池子里会是 0.97828…）
+  // eps 不含离线 +20%：仍是 0.82129…（若 +20% 在池子里会是 0.94229…）
   const st = await call('GET', '/api/game/state', null, tok);
   const eps = st.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(eps - 30 * 1.1 * 1.1 / 60 * 1.3475) < 1e-9, `eps ${eps}`);
-  // 离线 10h：快餐店 per_shop = floor(36000 × 0.81524… × 1.2) = 35218
+  assert.ok(Math.abs(eps - 30 * 1.1 * 1.1 / 60 * 1.3575) < 1e-9, `eps ${eps}`);
+  // 离线 10h：快餐店 per_shop = floor(36000 × 0.82129… × 1.2) = 35479
   const r = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(r.j.offline.per_shop.find(s => s.shop_key === 'fastfood').cash, 35218, JSON.stringify(r.j.offline));
-  // 升级定价不含离线 +20%：3 级升 4 级费用 = ceil(48.9143 × 10.3) = 504
+  assert.equal(r.j.offline.per_shop.find(s => s.shop_key === 'fastfood').cash, 35479, JSON.stringify(r.j.offline));
+  // 升级定价不含离线 +20%：3 级升 4 级费用 = ceil(49.2773 × 10.3) = 508
   const cashBefore = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash;
   const up = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
   assert.equal(up.j.level, 4, JSON.stringify(up.j));
-  assert.equal(cashBefore - up.j.cash, 504, JSON.stringify(up.j));
+  assert.equal(cashBefore - up.j.cash, 508, JSON.stringify(up.j));
   // 恢复
   db().prepare('UPDATE game_shops SET level=? WHERE user_id=? AND shop_key=?').run(savedLevel, uid, 'fastfood');
   db().prepare('UPDATE game_shop_items SET level=? WHERE user_id=? AND shop_key=? AND item_key=?').run(savedItem, uid, 'fastfood', 'item_1');
@@ -791,11 +791,11 @@ test('§E8 扣费升级：阅历 5899 扣到 29 级剩 299；补到 300 升 30 �
   assert.equal(p0.j.identity.exp_threshold_next, 120, '下一级单级费用 120（表① ×1.2）');
   assert.equal(p0.j.identity.exp_gap, 120);
   assert.equal(p0.j.identity.income_threshold_next, 0.5, '升 2 级赚速门 0.5/秒（表②显示值）');
-  assert.equal(p0.j.identity.income_gap, 0, '新号赚速 0.5128/秒过 L2 门（公式精确值 0.5）');
-  assert.equal(p0.j.identity.income_per_sec, 0.5128, '新号快餐店 1 级 + 林小满已派驻（委派 1.7% + 打理 0.85%）');
+  assert.equal(p0.j.identity.income_gap, 0, '新号赚速 0.5178/秒过 L2 门（公式精确值 0.5）');
+  assert.equal(p0.j.identity.income_per_sec, 0.5178, '新号快餐店 1 级 + 林小满已派驻（委派 1.7% + 打理 0.85%）+ 商场 Lv.1 +1%');
   assert.deepEqual(p0.j.identity.next_unlock, {level: 5, text: '生鲜超市 + 自动经营'});
   assert.equal(p0.j.identity.unlock_at_level, '快餐店（初始店）');
-  // 赚速门卡住：阅历 7080 够升到 30 级，但新号赚速 0.5128/秒只过 L2 门（0.55 的 L3 门过不去）→ 只升 2 级，阅历不扣
+  // 赚速门卡住：阅历 7080 够升到 30 级，但新号赚速 0.5178/秒只过 L2 门（0.55 的 L3 门过不去）→ 只升 2 级，阅历不扣
   db().prepare('UPDATE game_profiles SET exp=7080 WHERE user_id=?').run(uid4);
   const pGate = await call('GET', '/api/game/profile', null, tok4);
   assert.equal(pGate.j.level, 2, JSON.stringify(pGate.j.identity));
@@ -804,7 +804,7 @@ test('§E8 扣费升级：阅历 5899 扣到 29 级剩 299；补到 300 升 30 �
   assert.equal(pGate.j.identity.exp_threshold_next, 120);
   assert.equal(pGate.j.identity.exp_gap, 0, '阅历够，卡的是赚速');
   assert.equal(pGate.j.identity.income_threshold_next, 0.55, 'L3 门 0.55/秒');
-  assert.equal(pGate.j.identity.income_gap, 0.0373, '还差 0.0373/秒（L3 门 0.55 − 新号赚速 0.51275，精确值算）');
+  assert.equal(pGate.j.identity.income_gap, 0.0323, '还差 0.0323/秒（L3 门 0.55 − 新号赚速 0.51775，精确值算）');
   // 快餐店拉到 100 级（赚速约 6264/秒，过 30 级门 43.26）→ 2 级剩的 6960 正好扣完 3–30 级费用（6960），升 30 级剩 0，发称号 + 换装
   db().prepare("UPDATE game_shops SET level=100 WHERE user_id=? AND shop_key='fastfood'").run(uid4);
   const p30 = await call('GET', '/api/game/profile', null, tok4);
@@ -873,7 +873,7 @@ test('§E8 累计收入：收钱 + 小游戏计入，卖店变现不计', async 
   assert.equal(fin.j.cash_earned, 600, JSON.stringify(fin.j));
   const p2 = await call('GET', '/api/game/profile', null, tok6);
   assert.equal(p2.j.total_earned, got + 600, '小游戏收入计入累计收入');
-  // 开超市（500）升 1 级（555）再卖掉：变现 277.5 钞票进现金，但不计累计收入（超市每分钟 54×1.017=54.918，升级费 ceil(54.918×10.1)=555）
+  // 开超市（500）升 1 级（561）再卖掉：变现 280.5 钞票进现金，但不计累计收入（超市每分钟 54×1.027=55.458（含商场 Lv.1 +1%），升级费 ceil(55.458×10.1)=561）
   db().prepare('UPDATE game_profiles SET level=5, cash=100000 WHERE user_id=?').run(uid6);
   const un = await call('POST', '/api/game/shop/unlock', {shop_key: 'supermarket', idem_key: idem()}, tok6);
   assert.equal(un.j.unlocked, 'supermarket');
@@ -882,8 +882,8 @@ test('§E8 累计收入：收钱 + 小游戏计入，卖店变现不计', async 
   const sell = await call('POST', '/api/game/shop/sell', {shop_key: 'supermarket', idem_key: idem()}, tok6);
   assert.equal(sell.s, 200, JSON.stringify(sell.j));
   const p3 = await call('GET', '/api/game/profile', null, tok6);
-  assert.equal(p3.j.cash, 99222.5, JSON.stringify(p3.j));
-  assert.equal(p3.j.total_earned, got + 600, '卖店变现 277.5 不计累计收入');
+  assert.equal(p3.j.cash, 99219.5, JSON.stringify(p3.j));
+  assert.equal(p3.j.total_earned, got + 600, '卖店变现 280.5 不计累计收入');
 });
 
 test('§E8 开店门：超市 5 / 服装 10 / 玩具 15 / 甜品 20 / 美妆 25；2 层 15', async () => {
@@ -971,7 +971,7 @@ test('§E8 赚速门全表：identity 回显的 2–100 级门槛与表② 99 �
   assert.equal(reg.s, 200, JSON.stringify(reg.j));
   const tok = reg.j.token, uid = reg.j.user.id;
   const p1 = await call('GET', '/api/game/profile', null, tok);
-  assert.equal(p1.j.identity.income_per_sec, 0.5128, '新号赚速 0.5128/秒（林小满已派驻）');
+  assert.equal(p1.j.identity.income_per_sec, 0.5178, '新号赚速 0.5178/秒（林小满已派驻 + 商场 Lv.1 +1%）');
   assert.equal(p1.j.identity.income_threshold_next, RATE_TABLE[0], 'L2 门 0.5');
   for (let L = 2; L <= 99; L++) {
     db().prepare('UPDATE game_profiles SET level=?, exp=0 WHERE user_id=?').run(L, uid);
@@ -999,16 +999,16 @@ test('跟修 TEST-002/003：#18 响应补字段（boxes_max 是契约名）；�
   assert.equal(r.j.boxes_max, 4, '契约名 boxes_max（boxes_per_session 已按主聊要求去掉）');
   assert.equal(r.j.cash, 99500, '100000 - 500 开店');
   assert.equal(r.j.restock_left, 9);
-  // TEST-003：年卡自动进货按小时收费（余 2h 补 10h：满价 23724.576 × 10/12 ≈ 19771，不是按 4 箱收满价；超市每分钟 54×1.017=54.918，林小满委派 +1.7%）
+  // TEST-003：年卡自动进货按小时收费（余 2h 补 10h：满价 23957.856 × 10/12 ≈ 19965，不是按 4 箱收满价；超市每分钟 54×1.027=55.458（含商场 Lv.1 +1%），林小满委派 +1.7%）
   db().prepare('UPDATE game_profiles SET yearly_expires_at=?, auto_restock_on=1, auto_restock_at=0 WHERE user_id=?').run(Date.now() + 30 * 86400000, uid10);
   const before = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid10).cash;
   const p = await call('GET', '/api/game/profile', null, tok10);
   const stockAfter = db().prepare('SELECT stock_hours FROM game_shop_stock WHERE user_id=? AND shop_key=?').get(uid10, 'supermarket').stock_hours;
   assert.ok(Math.abs(stockAfter - 12) < 0.01, `货架应补满 12h，实际 ${stockAfter}（profile 离线结算会卖掉毫秒级货，须容差）`);
-  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid10).cash, before - 19771);
+  assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid10).cash, before - 19965);
   assert.equal(p.j.restock.left, 8, '手动进货 1 次 + 自动进货 1 次');
   const row = db().prepare("SELECT delta_cash FROM game_ledger WHERE user_id=? AND reason='restock' AND ref_id='auto:supermarket'").get(uid10);
-  assert.equal(row.delta_cash, -19771);
+  assert.equal(row.delta_cash, -19965);
 });
 
 test('跟修 TEST-004：小游戏阅历按星给（1★ 10 / 2★ 15 / 3★ 20 / 0★ 0），进货对局同规则', async () => {
@@ -1465,7 +1465,7 @@ test('§系列 #30 活动领奖：未开/开活动/每日上限/跨天/关活动
 test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 进 eps', async () => {
   const {tok: tok22, uid: uid22} = await regUser(22);
   await call('GET', '/api/game/profile', null, tok22);
-  // 高永年 T7 500 碎片换来，派到主场快餐店（餐饮），集齐前 eps = 1/2×(1+0.075)（高永年委派 0.033 + 打理 0.0165 + 林小满委派 0.017 + 打理 0.0085）
+  // 高永年 T7 500 碎片换来，派到主场快餐店（餐饮），集齐前 eps = 1/2×(1+0.075+0.01 商场）（高永年委派 0.033 + 打理 0.0165 + 林小满委派 0.017 + 打理 0.0085 + 商场 Lv.1 0.01）
   grantMat(uid22, 'star_shard', 500);
   const g = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'gaoyongnian', idem_key: idem()}, tok22);
   assert.equal(g.s, 200, JSON.stringify(g.j));
@@ -1475,7 +1475,7 @@ test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 �
   assert.equal(asg.s, 200, JSON.stringify(asg.j));
   const st1 = await call('GET', '/api/game/state', null, tok22);
   const epsBefore = st1.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(epsBefore - (1 / 2) * 1.075) < 0.001, `集齐前 eps ${epsBefore}`);
+  assert.ok(Math.abs(epsBefore - (1 / 2) * 1.085) < 0.001, `集齐前 eps ${epsBefore}`);
   // 换齐其余 3 人 → 集齐
   grantMat(uid22, 'star_shard', 350);
   for (const key of ['zhangjinsong', 'cuijianjun', 'zhaodahai']) {
@@ -1487,7 +1487,7 @@ test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 �
   assert.equal(jx.completed, true); assert.equal(jx.bonus_active, true);
   const st2 = await call('GET', '/api/game/state', null, tok22);
   const epsAfter = st2.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(epsAfter - (1 / 2) * 1.07995) < 0.001, `集齐后 eps ${epsAfter}`);
+  assert.ok(Math.abs(epsAfter - (1 / 2) * 1.08995) < 0.001, `集齐后 eps ${epsAfter}`);
   assert.ok(epsAfter > epsBefore);
 });
 
@@ -1549,12 +1549,12 @@ test('伙伴 V2 技能升级 + 能力值新公式：委派/打理各 1–10 级�
   const maxed = await call('POST', '/api/game/staff/skill/upgrade', {staff_key: 'linxiaoman', skill: 'manage', idem_key: idem()}, tok);
   assert.equal(maxed.j.error.code, 'SKILL_MAXED');
   db().prepare('UPDATE game_staff SET skill_manage=1 WHERE user_id=? AND staff_key=?').run(u25, 'linxiaoman');
-  // 派驻快餐店后 eps：委派 3 级 85×1×0.02%×3=5.1%、打理 1 级 0.85% → ×1.0595
+  // 派驻快餐店后 eps：委派 3 级 85×1×0.02%×3=5.1%、打理 1 级 0.85% + 商场 Lv.1 1% → ×1.0695
   const asg = await call('POST', '/api/game/staff/assign', {staff_key: 'linxiaoman', shop_key: 'fastfood', idem_key: idem()}, tok);
   assert.equal(asg.s, 200, JSON.stringify(asg.j));
   const st2 = await call('GET', '/api/game/state', null, tok);
   const epsFF = st2.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(epsFF - (1 / 2) * 1.0595) < 0.001, `快餐店 eps ${epsFF}`);
+  assert.ok(Math.abs(epsFF - (1 / 2) * 1.0695) < 0.001, `快餐店 eps ${epsFF}`);
   // 能力值公式：DB 置派驻 3 级、星 2、人才等级 5、晋升 1 → (3+2)×1000+50+500=5550
   db().prepare('UPDATE game_staff SET dispatch_level=3, star=2, talent_level=5, promotions=1 WHERE user_id=? AND staff_key=?').run(u25, 'linxiaoman');
   const st3 = await call('GET', '/api/game/state', null, tok);
@@ -1969,7 +1969,7 @@ test('商场 GET /api/game/mall：#19 读口，人气实时算、升级费按当
   assert.equal(m.j.popularity_cap, 100000);
   assert.equal(m.j.shop_limit, 6);
   assert.equal(m.j.shop_limit_defined, 6);
-  assert.equal(m.j.income_bonus_pct, 0);
+  assert.equal(m.j.income_bonus_pct, 1, '商场等级 ×1% 进 eps（商场升级 V1，主聊 2026-12-02 22:23 定）');
   const pop = db().prepare(`SELECT (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=?) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=?) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=?) AS p`).get(uid, uid, uid).p;
   assert.equal(m.j.popularity, pop, '人气与库里实时算的一致');
   assert.equal(m.j.upgrade.cash_cost, Math.ceil(epsTotal * 60 * 60), '升级费 = 全店每分钟收益 × 60 分钟');
@@ -2104,16 +2104,16 @@ test('拍戏 shoot：殿堂 8 星大制作 + 2 配角，收入按 V1.2 公式（
   assert.deepEqual(new Set(s.j.work.supporting), new Set(['suke', 'qinxue']));
 });
 
-test('艺人店铺加成进 eps：无艺人 0.51275，有 2 档艺人 +2% → 0.52275', async () => {
+test('艺人店铺加成进 eps：无艺人 0.51775，有 2 档艺人 +2% → 0.52775', async () => {
   const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_film2', email: 'film2@x.test', password: 'Passw0rd123'});
   const tok2 = reg.j.token, uid2 = reg.j.user.id;
   const st0 = await call('GET', '/api/game/state', null, tok2);
   const eps0 = st0.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(eps0 - 30 / 60 * 1.0255) < 1e-9, `无艺人快餐 eps ${eps0}`);
+  assert.ok(Math.abs(eps0 - 30 / 60 * (1 + 0.0255 + 0.01)) < 1e-9, `无艺人快餐 eps ${eps0}`);
   db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(uid2, 'suke', 2, 300, 'test', Date.now());
   const st1 = await call('GET', '/api/game/state', null, tok2);
   const eps1 = st1.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
-  assert.ok(Math.abs(eps1 - 30 / 60 * (1 + 0.0255 + 0.02)) < 1e-9, `2 档艺人快餐 eps ${eps1}`);
+  assert.ok(Math.abs(eps1 - 30 / 60 * (1 + 0.0255 + 0.01 + 0.02)) < 1e-9, `2 档艺人快餐 eps ${eps1}`);
 });
 
 test('艺人晋升 promote：四条件缺一不可；成功扣星光 + 钞票、升一档；满级拒绝', async () => {
