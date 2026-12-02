@@ -3307,34 +3307,58 @@ function LogsTab() {
 
 type GameTab = "grant" | "round" | "rewards" | "series" | "gift" | "config" | "dashboard" | "players" | "items" | "announcements" | "logs";
 
+/** 游戏管理页签分组（主聊 2026-12-02 23:29 批）：4 组，每组小标题 + 一行 Seg，组间留白；默认页签仍是“发放”，页签 id 不变，不动功能。 */
+const GAME_TAB_GROUPS: { title: string; tabs: { id: GameTab; label: string }[] }[] = [
+  {
+    title: "奖励与活动",
+    tabs: [
+      { id: "rewards", label: "奖励档位" },
+      { id: "round", label: "排行榜轮次" },
+      { id: "series", label: "系列活动" },
+      { id: "gift", label: "礼包码" },
+    ],
+  },
+  {
+    title: "发放与通知",
+    tabs: [
+      { id: "grant", label: "发放" },
+      { id: "items", label: "道具与邮件" },
+      { id: "announcements", label: "公告" },
+    ],
+  },
+  {
+    title: "玩家与数据",
+    tabs: [
+      { id: "players", label: "玩家管理" },
+      { id: "dashboard", label: "数据看板" },
+    ],
+  },
+  {
+    title: "系统设置",
+    tabs: [
+      { id: "config", label: "数值配置" },
+      { id: "logs", label: "操作记录" },
+    ],
+  },
+];
+
 export function GameScreen() {
   const back = useAdmin((s) => s.back);
   const [tab, setTab] = useState<GameTab>("grant");
   return (
     <Screen title="游戏管理" onBack={back}>
-      <Seg
-        value={tab}
-        options={[
-          { id: "grant", label: "发放" },
-          { id: "round", label: "排行榜轮次" },
-          { id: "rewards", label: "奖励档位" },
-          { id: "series", label: "系列活动" },
-          { id: "gift", label: "礼包码" },
-        ]}
-        onChange={(id) => setTab(id as GameTab)}
-      />
-      <Seg
-        value={tab}
-        options={[
-          { id: "config", label: "数值配置" },
-          { id: "dashboard", label: "数据看板" },
-          { id: "players", label: "玩家管理" },
-          { id: "items", label: "道具与邮件" },
-          { id: "announcements", label: "公告" },
-          { id: "logs", label: "操作记录" },
-        ]}
-        onChange={(id) => setTab(id as GameTab)}
-      />
+      <div className="space-y-3 pb-1 pt-2">
+        {GAME_TAB_GROUPS.map((g) => (
+          <div key={g.title}>
+            <p className="px-4 pb-1 text-[12px] font-semibold text-muted">{g.title}</p>
+            <Seg
+              value={tab}
+              options={g.tabs}
+              onChange={(id) => setTab(id as GameTab)}
+            />
+          </div>
+        ))}
+      </div>
       {tab === "grant" && <GrantForm />}
       {tab === "round" && <RoundForm />}
       {tab === "rewards" && <RewardsTab />}
