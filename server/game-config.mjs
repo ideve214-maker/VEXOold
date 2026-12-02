@@ -575,8 +575,9 @@ export const GAME_CONFIG = {
 
   // 福利任务（福利表 V1.2，已批；2026-12-02 后端补口）：在线奖励 5 档 + 每日签到 D1–D7 + 补签。
   // 单独一张表，不进 dailyTasks——每日宝箱的“5 个每日任务全完成”只认 dailyTasks 这 5 个，
-  // 福利任务进来会把宝箱条件拖垮。kind 驱动领取规则：online/checkin 由客户端按本地计时/连续签到断言
-  // 已达成（服务端无在线时长心跳，无法独立核验），服务端只控每天 1 次；makeup 另走补签逻辑（扣 20 钻，每周 2 次）。
+  // 福利任务进来会把宝箱条件拖垮。kind 驱动领取规则：online 档服务端验时长（game_online_daily 当日在线秒数，
+  // online_minutes_today >= target 才可领，主聊 2026-12-03 07:16 定）；checkin 由客户端按连续签到断言已达成
+  // （服务端没记连续天数，无法独立核验），服务端只控每天 1 个格子；makeup 另走补签逻辑（扣 20 钻，每周 2 次）。
   // 钻石只在 3 处给：online_90min 5、checkin_d1 5、checkin_d7 20（reason 见 game.mjs taskClaim：online→welfare，checkin→checkin）。
   welfareTasks: [
     {key: 'online_5min', title: '在线 5 分钟', target: 5, kind: 'online', reward: {cash: 2000, materials: {random_material: 1}}},
