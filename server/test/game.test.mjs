@@ -2344,7 +2344,7 @@ test('抽奖 draw：count 只能 1/10；免费单抽扣免费次数不扣券；�
   assert.equal(d10.j.tickets_left, matCount(uidF, 'lottery_ticket'));
 });
 
-test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次阅历 +10；第 120 次升 1 级清零；重放不重复扣；第 121 次仍成功（无每日上限）', async () => {
+test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次阅历 +10；第 120 次进 Boss 战（不升关）；门口再按 400 BOSS_GATE；打赢 Boss 升关 +20 阅历；重放不重复扣；升关后继续按仍成功（无每日上限）', async () => {
   const {tok: tokG, uid: uidG} = await regUser(107);
   await call('GET', '/api/game/profile', null, tokG);
   assert.equal((await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG)).j.error.code, 'CASH_SHORT');
@@ -2364,19 +2364,44 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   }
   assert.equal(p20.exp_gained, 10, '第 20 次按压完成一条线，阅历 +10');
   assert.equal(p20.presses, 20);
-  assert.equal(p120.leveled_up, true);
-  assert.equal(p120.level, 2); assert.equal(p120.presses, 0);
+  // Boss 战 V1：第 120 次进 Boss 战，不直接升关
+  assert.equal(p120.leveled_up, false);
+  assert.equal(p120.boss_gate, true);
+  assert.equal(p120.level, 1); assert.equal(p120.presses, 120);
   assert.equal(p120.exp_gained, 10, '第 120 次也是 20 的倍数，阅历 +10');
   assert.equal(matCount(uidG, 'partner_exp'), 1200, 'L1 每次 +10，120 次 = 1200');
   const lv = await call('GET', '/api/game/levels', null, tokG);
-  assert.equal(lv.j.factories[0].level, 2); assert.equal(lv.j.factories[0].presses, 0);
-  assert.equal(lv.j.factories[0].income_per_sec, 4);
+  assert.equal(lv.j.factories[0].level, 1); assert.equal(lv.j.factories[0].presses, 120);
+  assert.equal(lv.j.factories[0].boss.boss_name, '生鲜大亨');
+  assert.equal(lv.j.factories[0].income_per_sec, 2);
   // 幂等重放（重放第 120 次的 key：不重复按压、不重复扣费）
   const cashAfter = prof(uidG).cash;
   const r2 = await call('POST', '/api/game/levels/press', {idem_key: k120}, tokG);
   assert.equal(r2.j.presses, p120.presses, '重放不重复按压');
   assert.equal(r2.j.level, p120.level);
+  assert.equal(r2.j.boss_gate, true);
   assert.equal(prof(uidG).cash, cashAfter, '重放不重复扣费');
+  // 门口再按压：400 BOSS_GATE，不扣费
+  const gated = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG);
+  assert.equal(gated.s, 400);
+  assert.equal(gated.j.error.code, 'BOSS_GATE');
+  assert.equal(prof(uidG).cash, cashAfter, '门口按压不扣费');
+  // 打赢 Boss：升 1 关，按压清零，+20 阅历（攻击 = 1 + 身份等级×0.1）
+  const lvl = prof(uidG).level;
+  const n = Math.ceil(100 / (1 + lvl * 0.1));
+  let win;
+  for (let i = 0; i < n; i++) {
+    win = await call('POST', '/api/game/boss/attack', {idem_key: idem()}, tokG);
+    assert.equal(win.s, 200, JSON.stringify(win.j));
+  }
+  assert.equal(win.j.status, 'won');
+  assert.equal(win.j.leveled_up, true);
+  assert.equal(win.j.level, 2); assert.equal(win.j.presses, 0);
+  assert.equal(win.j.exp_gained, 20, '打赢 Boss +20 阅历');
+  const lv2 = await call('GET', '/api/game/levels', null, tokG);
+  assert.equal(lv2.j.factories[0].level, 2); assert.equal(lv2.j.factories[0].presses, 0);
+  assert.equal(lv2.j.factories[0].boss, null);
+  assert.equal(lv2.j.factories[0].income_per_sec, 4);
   // 无每日上限（用户 2026-12-02 23:44 定：120 次是每关的按压数，不是每天的上限；
   // PRESS_DAILY_CAP 已删）：升关后第 121 次（新关第 1 次）仍成功，继续给经验
   const over = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG);
