@@ -3,8 +3,8 @@
 // 跑法：NODE_TEST_CONTEXT=1 node server/test/game-auto-rd.test.mjs（:memory: 库，不碰线上）
 // 覆盖：①无卡不可用（available=false，拨时间也不按压）；②月卡 1 秒/次（工厂页读才补算，state() 不补算）；
 // ③年卡 1 秒/次（工厂页 + 主界面读都补算）；④开关关掉不按压、重开不补算关着期间；
-// ⑤钞票不够停、不透支；⑥每日上限 120（手动+自动共享硬上限，到上限手动返 PRESS_DAILY_CAP、自动 0 次）；
-// ⑦自动按压满 120 升关；⑧手动 100 + 自动补到 120。
+// ⑤钞票不够停、不透支；⑥无每日上限（用户 2026-12-02 23:44 定：120 次是每关的按压数，
+// 不是每天的上限；PRESS_DAILY_CAP 已删，每按一次都给经验）；⑦自动按压满 120 升关；⑧手动 100 + 自动补 150（全补，升两关）。
 // 时间可控（createApp clock）：2026-12-02 08:00 上海时间起，+10h 不跨天，每日上限计数稳定。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,7 +61,7 @@ test('无卡：auto_rd.available=false，拨时间也不按压', async () => {
   assert.equal(l1.j.auto_rd.enabled, true, '开关默认开');
   assert.equal(l1.j.auto_rd.interval_sec, 0);
   assert.equal(l1.j.auto_rd.scope, 'none');
-  assert.equal(l1.j.auto_rd.presses_limit, 120);
+  assert.equal(l1.j.auto_rd.presses_limit, undefined, '无每日上限，不再返 presses_limit');
   advance(60 * 60 * 1000);
   const l2 = await levels(tok);
   assert.equal(l2.j.factories[0].presses, 0, '无卡不自动按压');
@@ -163,7 +163,7 @@ test('钞票不够：自动停，不透支；有钱后恢复', async () => {
   assert.equal(await pressesOf(tok), 1, '有钱后恢复按压');
 });
 
-test('每日上限 120：手动到 120 后手动返 PRESS_DAILY_CAP、自动 0 次', async () => {
+test('无每日上限：手动 120 升关后继续按压仍成功；自动继续补算', async () => {
   const {tok, uid} = await regUser(7);
   giveCash(uid, 1000000);
   giveMonthly(uid);
@@ -173,13 +173,15 @@ test('每日上限 120：手动到 120 后手动返 PRESS_DAILY_CAP、自动 0 �
     assert.equal(r.s, 200, JSON.stringify(r.j));
   }
   const over = await press(tok);
-  assert.equal(over.s, 400, JSON.stringify(over.j));
-  assert.equal(over.j.error.code, 'PRESS_DAILY_CAP');
+  assert.equal(over.s, 200, JSON.stringify(over.j));
+  assert.equal(over.j.level, 2, '升关后第 121 次仍成功');
+  assert.equal(over.j.presses, 1);
+  assert.equal(over.j.partner_exp_gained, 10, 'L1–10 档，升关后继续 +10');
   advance(60 * 1000);
   const l = await levels(tok);
   assert.equal(l.j.factories[0].level, 2, '120 次升 1 级');
-  assert.equal(l.j.factories[0].presses, 0);
-  assert.equal(l.j.auto_rd.presses_today, 120, '当日流水 120，自动 0 次');
+  assert.equal(l.j.factories[0].presses, 61, '手动 121 + 自动 60');
+  assert.equal(l.j.auto_rd.presses_today, 181, '当日流水 181，无上限');
 });
 
 test('自动按压满 120 升关（120 秒一次补算，2 分钟按完）', async () => {
@@ -195,7 +197,7 @@ test('自动按压满 120 升关（120 秒一次补算，2 分钟按完）', asy
   assert.equal(matCount(uid, 'partner_exp'), 1200, 'L1–10 每次 +10，120 次 = 1200');
 });
 
-test('手动 100 + 自动补到 120：共享上限', async () => {
+test('手动 100 + 自动补 150：无上限，自动全补，升两关', async () => {
   const {tok, uid} = await regUser(9);
   giveCash(uid, 1000000);
   giveMonthly(uid);
@@ -204,10 +206,13 @@ test('手动 100 + 自动补到 120：共享上限', async () => {
     const r = await press(tok);
     assert.equal(r.s, 200, JSON.stringify(r.j));
   }
-  advance(150 * 1000); // 应到 150 次，只剩 20 个名额；第 120 次升关、按压清零
+  advance(150 * 1000); // 应到 150 次，全补：手动 100 + 自动 150 = 250，升两关（120+120）余 10
   const l = await levels(tok);
-  assert.equal(l.j.factories[0].level, 2, '手动 100 + 自动 20 = 120，升 1 级');
-  assert.equal(l.j.factories[0].presses, 0, '满 120 次升关清零');
-  assert.equal(l.j.auto_rd.presses_today, 120);
-  assert.equal((await press(tok)).j.error.code, 'PRESS_DAILY_CAP', '到上限后手动也按不动');
+  assert.equal(l.j.factories[0].level, 3, '250 次升两关');
+  assert.equal(l.j.factories[0].presses, 10, '250 − 240 = 10');
+  assert.equal(l.j.auto_rd.presses_today, 250);
+  assert.equal(matCount(uid, 'partner_exp'), 2500, 'L1–10 档 250 次 × 10');
+  const after = await press(tok);
+  assert.equal(after.s, 200, JSON.stringify(after.j));
+  assert.equal(after.j.presses, 11, '到 250 次后手动仍可按');
 });
