@@ -2304,8 +2304,18 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       return res.end(out.html);
     }
     if (req.method === 'GET' && path.startsWith('/assets/')) {
-      const name = decodeURIComponent(path.slice('/assets/'.length));
-      if (!name || name.includes('..') || name.startsWith('/') || !/^(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/.test(name)) {
+      // 2026-12-03 主聊派单（肖像核查）：校验放宽到 UTF-8，中文名文件可过；防目录穿越原样保留——
+      // `..`、开头的 `/`、空段、`//` 仍挡（段结构不变，只是段内字符从 ASCII 扩到 Unicode 字母/数字）。
+      // decodeURIComponent 可能抛 URIError（畸形 % 编码）：接住返 400，别让请求打死进程（本文件无
+      // uncaughtException 兜底）。本地核过：1835 个 art 文件里新正则只拦 1 个（含 `+` 的 .md 文档，
+      // 非游戏资源，仍 400，与改前一致）。
+      let name;
+      try {
+        name = decodeURIComponent(path.slice('/assets/'.length));
+      } catch {
+        return send(400, {error: {code: 'BAD_PATH', message: '路径不正确'}});
+      }
+      if (!name || name.includes('..') || name.startsWith('/') || !/^(?:[\p{L}\p{N}._-]+\/)*[\p{L}\p{N}._-]+$/u.test(name)) {
         return send(400, {error: {code: 'BAD_PATH', message: '路径不正确'}});
       }
       const fp = join(assetRoot, name);
