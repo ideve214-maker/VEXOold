@@ -403,6 +403,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       e.extra = {reason: ban.reason, banned_until: ban.banned_until};
       throw e;
     }
+    // 福利在线时长服务端记（2026-12-02 主聊派单）：每次游戏接口调用累积一次在线时间
+    game.touchOnline(s.user.id);
     return s;
   }
 
