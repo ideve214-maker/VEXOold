@@ -160,6 +160,7 @@ export function createGame(db, {now, audit}) {
     delTitle: db.prepare('DELETE FROM game_titles WHERE user_id=? AND title=?'),
     delMaterial: db.prepare('DELETE FROM game_materials WHERE user_id=? AND material_key=?'),
     titlesAll: db.prepare('SELECT * FROM game_titles WHERE user_id=?'),
+    titleKeys: db.prepare("SELECT material_key FROM game_materials WHERE user_id=? AND material_key LIKE 'title:%' ORDER BY rowid"),
     // 关卡/工厂（§J 关卡 + POST /api/game/levels/collect）：game_levels 一行一厂
     factoryGet: db.prepare('SELECT * FROM game_levels WHERE user_id=? AND factory_key=?'),
     insFactory: db.prepare('INSERT INTO game_levels(user_id,factory_key,level,presses,last_collect_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?)'),
@@ -1947,6 +1948,21 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 1. 档案 ----
+  // 当前佩戴称号：最新获得且未过期的一个（与 mock currentTitle() 同规则：
+  // S.titles 按获得顺序，最后一个未过期的 wins；无则 null，前端显示默认「新晋店长」）。
+  // 先跑 visibleMaterials 惰性清掉过期称号；顺序用 game_materials rowid（首次获得顺序）。
+  function currentTitle(userId) {
+    visibleMaterials(userId);
+    let best = null;
+    for (const r of q.titleKeys.all(userId)) {
+      const name = r.material_key.slice(6);
+      const row = q.titleOne.get(userId, name);
+      if (row && row.expires_at <= now()) continue;
+      best = name;
+    }
+    return best;
+  }
+
   function profile(user) {
     return withTx(() => {
       const p = ensureProfile(user.id);
@@ -1956,7 +1972,7 @@ export function createGame(db, {now, audit}) {
       const lastSet = q.settlementsAll.all(user.id)[0];
       const fresh = q.profile.get(user.id);
       return {
-        ...pubProfile(fresh), offline,
+        ...pubProfile(fresh), title: currentTitle(user.id), offline,
         identity: identityInfo(fresh),
         restock: {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay},
         boosts: activeBoosts(user.id),
