@@ -2534,7 +2534,7 @@ export function createGame(db, {now, audit}) {
       const cfg = shopCfg(shopKey);
       let p = p0;
       if (target === 'shop') {
-        // 无上限：费用 = 当前每分钟收益（含设备/派工加成）× (5 + 0.05×当前等级) 分钟；
+        // 无上限：费用 = 当前每分钟收益（含设备/派工加成）× (10 + 0.1×当前等级) 分钟（平衡 V1，主聊 2026-12-03 00:01 定此式为准；布局稿的 5 + 0.05 是旧式，作废）；
       // 费用按加成后实际收益定价，回本时间不受加成影响（用户 2026-12-01 03:36 已确认）
         const perMin = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === shopKey)?.eps || 0) * 60;
         const cost = Math.ceil(perMin * (CFG.shopUpgradeCostBaseMin + CFG.shopUpgradeCostPerLevelMin * shop.level));
