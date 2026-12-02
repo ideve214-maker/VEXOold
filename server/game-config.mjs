@@ -191,7 +191,9 @@ export const GAME_CONFIG = {
   factory: {key: 'factory_1', name: '生鲜食品厂', pressesPerLevel: 120, incomePerSec: 2, bubbleCapSec: 7200},
   // Boss 战 V1（boss-battle-v1.md + boss-battle-numbers-v1.md + boss-hp-fix-v1.md (b)，主聊 2026-12-03 00:37 定 (b)）：
   // 每关满 120 次按压进 Boss 战（不直接升关），Boss 血归零才升关（+20 阅历）；玩家血归零卡住，Boss 血不重置；
-  // 再打一次只回满玩家血，不动 Boss 血。玩家攻击力 = 1 + 身份等级 × 0.1（小数）；玩家血上限 = 100 + 身份等级；
+  // 再打一次只回满玩家血，不动 Boss 血。玩家攻击力 = 1 + 工厂关卡等级 × 0.1（小数）；玩家血上限 = 100 + 工厂关卡等级；
+  // “等级”口径定工厂关卡等级（主聊 2026-12-03 01:00 定；派单的“身份等级”是写错了——设计文件 + 模拟器 + mock 全是工厂等级，
+  // 只有工厂等级才自洽，(b) 的验算才成立）。
   // Boss 每 10 秒攻击一次（技能伤害按档），懒结算。Boss 血 (b)：100/200/500/1000/1400/3000/3000。
   // Boss 名/技能/立绘与 files/art/boss/boss_01..07 对应。
   boss: {
