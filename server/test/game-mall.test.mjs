@@ -48,9 +48,16 @@ test('store() 返四店 + 5 页签 + 三币余额（新号三币全 0）', async
   assert.deepEqual(r.j.balances.banquet_coin, 0);
   const p100 = r.j.diamond_packs.find(x => x.sku === 'diamond_pack_100');
   assert.equal(p100.price_diamond, 100);
-  assert.equal(p100.contents.cash, 50000);
-  assert.deepEqual(p100.contents.materials, {lottery_ticket: 5, star_shard: 10, random_material: 5});
+  assert.equal(p100.contents.cash, 25000, '奸商价：小礼包钞票 50000→25000');
+  assert.deepEqual(p100.contents.materials, {lottery_ticket: 2, star_shard: 5, random_material: 2});
   assert.deepEqual(p100.limit, {period: 'daily', count: 1});
+  // 奸商价 6 档全表（diamond-pack-merchant-price-v1.md，价格/限购不变，只减内容）
+  const packContents = Object.fromEntries(r.j.diamond_packs.map(p => [p.sku, {price: p.price_diamond, cash: p.contents.cash, materials: p.contents.materials, title: p.contents.title ? p.contents.title.name : null}]));
+  assert.deepEqual(packContents.diamond_pack_200, {price: 200, cash: 50000, materials: {lottery_ticket: 5, star_shard: 10, random_material: 5, starup_fragment: 2}, title: null});
+  assert.deepEqual(packContents.diamond_pack_500, {price: 500, cash: 125000, materials: {lottery_ticket: 10, star_shard: 25, random_material: 10, starup_fragment: 5, charm_fragment: 2}, title: null});
+  assert.deepEqual(packContents.diamond_pack_1000, {price: 1000, cash: 250000, materials: {lottery_ticket: 20, star_shard: 50, random_material: 20, starup_fragment: 10, charm_fragment: 5, talent_fragment: 2}, title: null});
+  assert.deepEqual(packContents.diamond_pack_2000, {price: 2000, cash: 500000, materials: {lottery_ticket: 40, star_shard: 100, random_material: 40, starup_fragment: 20, charm_fragment: 10, talent_fragment: 5, toolbox: 1}, title: null});
+  assert.deepEqual(packContents.diamond_pack_5000, {price: 5000, cash: 1250000, materials: {lottery_ticket: 100, star_shard: 250, random_material: 100, starup_fragment: 50, charm_fragment: 25, talent_fragment: 12, toolbox: 1}, title: '钻石大亨'});
   const war = r.j.war_shop.find(x => x.sku === 'war_challenge_card');
   assert.equal(war.price_war_coin, 50);
   assert.deepEqual(war.limit, {period: 'daily', count: 5});
@@ -72,11 +79,11 @@ test('钻石礼包：买成功 + 钻石不足 + 日限 1 + 5000 档 30 天称号
   assert.equal(r1.s, 200, JSON.stringify(r1.j));
   const after = profile(uid);
   assert.equal(after.diamond, before.diamond - 100, '钻石 1000→900');
-  assert.equal(after.cash, before.cash + 50000, '钞票 +50000');
-  assert.equal(matCount(uid, 'lottery_ticket'), 5, '抽奖券 +5');
-  // 星光直接 +10，随机材料 5 落在 star_shard/starup_fragment/freshness 三池，总和 +15
+  assert.equal(after.cash, before.cash + 25000, '钞票 +25000（奸商价）');
+  assert.equal(matCount(uid, 'lottery_ticket'), 2, '抽奖券 +2（奸商价）');
+  // 星光直接 +5，随机材料 2 落在 star_shard/starup_fragment/freshness 三池，总和 +7
   const pool = matCount(uid, 'star_shard') + matCount(uid, 'starup_fragment') + matCount(uid, 'freshness');
-  assert.equal(pool, 15, '星光 10 + 随机 5 = 池子总和 15，实测 ' + pool);
+  assert.equal(pool, 7, '星光 5 + 随机 2 = 池子总和 7，实测 ' + pool);
   // 钻石不足：用没买过的 200 档（100 档今天已买过，先报限购，不走到余额校验）
   setProfile(uid, 'UPDATE game_profiles SET diamond=50 WHERE user_id=?');
   const r2 = await buy(tok, 'diamond_pack_200');
@@ -93,8 +100,8 @@ test('钻石礼包：买成功 + 钻石不足 + 日限 1 + 5000 档 30 天称号
   const r5 = await buy(tok, 'diamond_pack_5000');
   assert.equal(r5.s, 200, JSON.stringify(r5.j));
   assert.equal(profile(uid).diamond, before5.diamond - 5000);
-  assert.equal(profile(uid).cash, before5.cash + 2500000);
-  assert.equal(matCount(uid, 'toolbox'), 3, '工具箱 +3');
+  assert.equal(profile(uid).cash, before5.cash + 1250000, '限定礼包钞票 +1250000（奸商价）');
+  assert.equal(matCount(uid, 'toolbox'), 1, '工具箱 +1（奸商价：3→1）');
   assert.equal(matCount(uid, 'title:钻石大亨'), 1, '称号材料 title:钻石大亨');
   const t = srv.db.prepare('SELECT * FROM game_titles WHERE user_id=? AND title=?').get(uid, '钻石大亨');
   assert.ok(t, 'game_titles 有钻石大亨');
@@ -187,7 +194,7 @@ test('幂等重放不双扣双发（钻石礼包 + 纯材料商战单）', async
   assert.equal(a2.s, 200);
   assert.equal(a2.j.idempotent, true, '重放应标 idempotent');
   assert.equal(profile(uid).diamond, 900, '钻石只扣一次 1000→900');
-  assert.equal(matCount(uid, 'lottery_ticket'), 5, '抽奖券只发一次');
+  assert.equal(matCount(uid, 'lottery_ticket'), 2, '抽奖券只发一次（奸商价 +2）');
   // 纯材料商战单重放（不走 applyDelta，靠 recordLedger 锚 idem_key）
   const k2 = idem();
   const b1 = await call('POST', '/api/game/store/buy', {sku: 'war_challenge_card', idem_key: k2}, tok);
