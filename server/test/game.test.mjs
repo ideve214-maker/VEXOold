@@ -2295,7 +2295,7 @@ test('抽奖 draw：count 只能 1/10；免费单抽扣免费次数不扣券；�
   assert.equal(d10.j.tickets_left, matCount(uidF, 'lottery_ticket'));
 });
 
-test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次阅历 +10；第 120 次升 1 级清零；重放不重复扣', async () => {
+test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次阅历 +10；第 120 次升 1 级清零；重放不重复扣；第 121 次 PRESS_DAILY_CAP', async () => {
   const {tok: tokG, uid: uidG} = await regUser(107);
   await call('GET', '/api/game/profile', null, tokG);
   assert.equal((await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG)).j.error.code, 'CASH_SHORT');
@@ -2305,12 +2305,13 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   assert.equal(p1.j.press_cost, 1); assert.equal(p1.j.presses, 1); assert.equal(p1.j.partner_exp_gained, 1);
   assert.equal(p1.j.exp_gained, 0); assert.equal(p1.j.leveled_up, false); assert.equal(p1.j.level, 1);
   assert.equal(matCount(uidG, 'partner_exp'), 1);
-  let p20, p120;
+  let p20, p120, k120;
   for (let i = 2; i <= 120; i++) {
-    const r = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG);
+    const k = idem();
+    const r = await call('POST', '/api/game/levels/press', {idem_key: k}, tokG);
     assert.equal(r.s, 200, JSON.stringify(r.j));
     if (i === 20) p20 = r.j;
-    if (i === 120) p120 = r.j;
+    if (i === 120) { p120 = r.j; k120 = k; }
   }
   assert.equal(p20.exp_gained, 10, '第 20 次按压完成一条线，阅历 +10');
   assert.equal(p20.presses, 20);
@@ -2321,13 +2322,16 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   const lv = await call('GET', '/api/game/levels', null, tokG);
   assert.equal(lv.j.factories[0].level, 2); assert.equal(lv.j.factories[0].presses, 0);
   assert.equal(lv.j.factories[0].income_per_sec, 4);
-  // 幂等重放
-  const k = idem();
-  const r1 = await call('POST', '/api/game/levels/press', {idem_key: k}, tokG);
+  // 幂等重放（重放第 120 次的 key：不重复按压、不重复扣费）
   const cashAfter = prof(uidG).cash;
-  const r2 = await call('POST', '/api/game/levels/press', {idem_key: k}, tokG);
-  assert.equal(r2.j.presses, r1.j.presses, '重放不重复按压');
+  const r2 = await call('POST', '/api/game/levels/press', {idem_key: k120}, tokG);
+  assert.equal(r2.j.presses, p120.presses, '重放不重复按压');
+  assert.equal(r2.j.level, p120.level);
   assert.equal(prof(uidG).cash, cashAfter, '重放不重复扣费');
+  // 每日上限 120（自动研发 V1，手动+自动共享硬上限）：当日第 121 次手动按压返 PRESS_DAILY_CAP
+  const over = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG);
+  assert.equal(over.s, 400, JSON.stringify(over.j));
+  assert.equal(over.j.error.code, 'PRESS_DAILY_CAP');
 });
 
 test('街区/设置/兑换码/头像：street 读口；settings 存开关；redeem 兑码（重兑 CODE_USED、错码 CODE_NOT_FOUND）；avatar 校验', async () => {
