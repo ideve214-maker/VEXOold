@@ -2345,3 +2345,34 @@ test('街区/设置/兑换码/头像：street 读口；settings 存开关；rede
   assert.equal((await call('POST', '/api/game/profile/avatar', {avatar_id: 'staff:nope', idem_key: idem()}, tokH)).j.error.code, 'BAD_AVATAR');
   assert.equal((await call('POST', '/api/game/profile/avatar', {avatar_id: 'bogus', idem_key: idem()}, tokH)).j.error.code, 'BAD_AVATAR');
 });
+
+test('在线时长服务端记：新档 0 分钟；间隔 2 分钟再调累积 120 秒；间隔超 5 分钟不计；隔天归零', async () => {
+  const {tok: tokO, uid: uidO} = await regUser(109);
+  await call('GET', '/api/game/profile', null, tokO);
+  const st0 = await call('GET', '/api/game/state', null, tokO);
+  assert.equal(st0.s, 200, JSON.stringify(st0.j));
+  assert.ok('online_seconds_today' in st0.j && 'online_minutes_today' in st0.j, JSON.stringify(Object.keys(st0.j)));
+  assert.ok(st0.j.online_seconds_today <= 5, '新档在线秒数应约 0，实测 ' + st0.j.online_seconds_today);
+  assert.equal(st0.j.online_minutes_today, 0);
+  // 模拟 2 分钟前最后一次调用、已累 60 秒：再调 state 应 +120 秒（间隔 <= 5 分钟计入）
+  const dayFmt = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'});
+  const todayKey = dayFmt.format(new Date());
+  db().prepare('UPDATE game_online_daily SET last_seen_at=?, seconds=60 WHERE user_id=? AND day_key=?').run(Date.now() - 120000, uidO, todayKey);
+  const st1 = await call('GET', '/api/game/state', null, tokO);
+  assert.ok(st1.j.online_seconds_today >= 180 && st1.j.online_seconds_today <= 185, '应 60+120=180 秒，实测 ' + st1.j.online_seconds_today);
+  assert.equal(st1.j.online_minutes_today, 3);
+  const secsAfter2min = st1.j.online_seconds_today;
+  // 模拟 10 分钟没调用：再调 state 不应再加秒（间隔 > 5 分钟不计，只更新 last_seen_at）
+  db().prepare('UPDATE game_online_daily SET last_seen_at=? WHERE user_id=? AND day_key=?').run(Date.now() - 600000, uidO, todayKey);
+  const st2 = await call('GET', '/api/game/state', null, tokO);
+  assert.equal(st2.j.online_seconds_today, secsAfter2min, '超 5 分钟间隔不应累积');
+  assert.equal(st2.j.online_minutes_today, 3);
+  // 隔天：删掉今天行、昨天的行留 999 秒；再调 state 应从 0 起（昨天的行不动）
+  const yestKey = dayFmt.format(new Date(Date.now() - 24 * 3600 * 1000));
+  db().prepare("INSERT INTO game_online_daily(user_id,day_key,seconds,last_seen_at) VALUES(?,?,999,?) ON CONFLICT(user_id,day_key) DO UPDATE SET seconds=999").run(uidO, yestKey, Date.now());
+  db().prepare('DELETE FROM game_online_daily WHERE user_id=? AND day_key=?').run(uidO, todayKey);
+  const st3 = await call('GET', '/api/game/state', null, tokO);
+  assert.ok(st3.j.online_seconds_today <= 5, '隔天应从 0 起，实测 ' + st3.j.online_seconds_today);
+  assert.equal(st3.j.online_minutes_today, 0);
+  assert.equal(db().prepare('SELECT seconds FROM game_online_daily WHERE user_id=? AND day_key=?').get(uidO, yestKey).seconds, 999, '昨天的行不应被动');
+});
