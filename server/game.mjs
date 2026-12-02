@@ -2314,6 +2314,48 @@ export function createGame(db, {now, audit}) {
 
   // Boss 战端口 V1（boss-battle-v1.md + numbers-v1.md + boss-hp-fix-v1.md (b)）：
   // GET /api/game/boss 取态；POST /api/game/boss/attack 攻击一次；POST /api/game/boss/enter 卡住后回来再打。
+  // 手动身份升级（用户 2026-12-02 23:44 决定⑧，Q8：资料页「可升级」按钮的口；前端 profile.js 的
+  // profile-levelup 在等这个口，mock levelUp() 已按同一规则实现）。
+  // 单次只升 1 级：双门槛（阅历 ≥ 单级费用 且 纯店赚速 ≥ 门槛），扣该级费用、余数留到下一级；
+  // 跨级奖励与 computeLevelUp 同规则（30 级称号「百货传奇」+ 换装第 6 套；100 级称号）。
+  // 注意：grantExp（阅历入账时）与 profile() 读档时（refreshIdentity，game.mjs L1221）仍会自动升
+  // ——§E8 既有行为，本批不动。本口只保证「点按钮」这条路存在且与 mock 一致；按钮在 live 上
+  // 何时能点到，见契约旗标（读档自动升会抢先把双达标的玩家升掉）。
+  function identityLevelUp(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      // 注意：这里故意不用 ensureProfile——它每次都会跑 refreshIdentity（game.mjs L1221），
+      // 把双达标的玩家当场升掉（computeLevelUp 会连升所有达标级），再按下一级验门槛必返
+      // EXP_SHORT/EPS_SHORT，且 writeOp 回滚还会把那次自动升也撤掉——本口将永远升不上去。
+      // 所以直接读档（无档只建档，不刷新等级）；读档自动升的去留见契约旗标，等主聊定。
+      let p = q.profile.get(user.id);
+      if (!p) {
+        withTx(() => seedNewProfile(user.id, now()));
+        p = q.profile.get(user.id);
+      }
+      const lvl = p.level;
+      if (lvl >= CFG.maxLevel) fail(400, 'LEVEL_MAX', '已满级');
+      const next = lvl + 1;
+      const cost = levelCost(next);
+      if (p.exp < cost) fail(400, 'EXP_SHORT', '阅历不足');
+      const eps = loadEconomy(user.id).epsTotal;
+      if (eps + 1e-9 < rateThreshold(next)) fail(400, 'EPS_SHORT', '赚速不足');
+      const title = CFG.identityThresholds.titles[next];
+      if (title) grantTitle(user.id, title);
+      const outfit = CFG.identityThresholds.outfits[next];
+      if (outfit) addMaterial(user.id, `outfit:${outfit}`, 1);
+      const newExp = p.exp - cost;
+      q.updProfile.run(next, newExp, p.cash, p.diamond, p.vb, p.reputation_total, p.reputation_avail, p.monthly_expires_at, p.yearly_expires_at, p.last_seen_at, user.id);
+      // 幂等锚：writeOp 靠 game_ledger.idem_key 认重放——不写这行，重放会重跑本口（已升到 2 级、
+      // 阅历 0，再跑必返 EXP_SHORT；见 game-manual-levelup.test.mjs ⑦）。
+      recordLedger(user.id, 'identity_level_up', `level:${next}`, idemKey);
+      return {old_level: lvl, level: next, exp: newExp, cost,
+        unlocked: CFG.identityThresholds.unlocks[next] || null, new_title: title || null};
+    }, () => {
+      const p = q.profile.get(user.id);
+      return {old_level: p.level, level: p.level, exp: p.exp, cost: 0, unlocked: null, new_title: null};
+    });
+  }
   function bossGet(user) {
     return withTx(() => {
       ensureProfile(user.id);
@@ -4866,7 +4908,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, identityLevelUp, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
