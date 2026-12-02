@@ -3611,6 +3611,122 @@ export function createGame(db, {now, audit}) {
     });
   }
 
+  // ---- 人才卡兑换 V1（talent-card-exchange-v1.md，主聊 2026-12-02 23:51 确认：人才兑换吃人才碎片，正口径；
+  // 老口径 POST /api/game/cards/exchange card=starlight 吃星光碎片保留兼容，不动它）----
+  // 人才兑换（正口径）：人才碎片按档（黑铁 50/青铜 100/白银 150/黄金 200/铂金 250/钻石 400/皇冠 500），自选；
+  // 9 名固定人（5 人才 + 4 艺人）不能换，只走人资卡；已拥有不扣碎片。
+  function talentExchange(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const targetKey = reqStr(b, 'target_key');
+    const def = staffDef(targetKey);
+    if (!def) fail(400, 'BAD_TARGET', '没有该人才');
+    if (def.fixedCard) fail(400, 'NOT_EXCHANGEABLE', '该人才走人资卡固定人表，不走人才碎片兑换');
+    const price = CFG.cardExchange.talent[def.tier];
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      if (q.staffOne.get(user.id, targetKey)) return {target_key: targetKey, kind: 'staff', tier: def.tier, fragments_left: matCount(user.id, 'talent_fragment'), idempotent: true, already_owned: true};
+      if (matCount(user.id, 'talent_fragment') < price) fail(400, 'CARD_FRAGMENTS_SHORT', '人才碎片不足');
+      addMaterial(user.id, 'talent_fragment', -price);
+      const t = now();
+      q.insStaff.run(user.id, targetKey, 1, null, t, 'talent');
+      refreshSeriesCompletion(user.id);
+      recordLedger(user.id, 'talent_exchange', targetKey, idemKey);
+      return {target_key: targetKey, kind: 'staff', tier: def.tier, fragments_left: matCount(user.id, 'talent_fragment')};
+    }, () => {
+      const owned = q.staffOne.get(user.id, targetKey);
+      return {target_key: targetKey, kind: 'staff', tier: def.tier, fragments_left: matCount(user.id, 'talent_fragment'), idempotent: !!owned};
+    });
+  }
+
+  // 人才碎片低阶升星（设计 §四）：1 星升 2 星人才碎片 ×50、2 星升 3 星 ×100；
+  // 3 星升 4 星、4 星升 5 星用升星碎片 ×15/次（设计只写了 4→5 用升星碎片，3→4 按 item-usage-v1.md“升星碎片 ×15/次”同价，后端推断）。
+  function fragmentStarup(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const staffKey = reqStr(b, 'staff_key');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const row = q.staffOne.get(user.id, staffKey);
+      if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+      if (row.star >= CFG.starMax) fail(400, 'STAR_MAX', '伙伴已满星');
+      const def = staffDef(staffKey);
+      const t = def && tierDef(def.tier);
+      if (!t) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+      const cur = row.star;
+      const material = cur <= 2 ? 'talent_fragment' : 'starup_fragment';
+      const cost = cur <= 2 ? CFG.fragmentStarup.talentFragment[cur] : CFG.fragmentStarup.starupFragment;
+      addMaterial(user.id, material, -cost); // 不足 → 400 INSUFFICIENT_MATERIAL
+      q.updStaff.run(cur + 1, row.assigned_shop_key, user.id, staffKey);
+      recordLedger(user.id, 'staff_starup_fragment', staffKey, idemKey);
+      const after = q.staffOne.get(user.id, staffKey);
+      return {staff_key: staffKey, star: cur + 1, tier: def.tier, tier_name: t.name, material, cost, sales_ability: abilityOf(after).value};
+    }, () => {
+      const row = q.staffOne.get(user.id, staffKey);
+      const def = staffDef(staffKey);
+      const t = def && tierDef(def.tier);
+      return {staff_key: staffKey, star: row ? row.star : 0, tier: def ? def.tier : null, tier_name: t ? t.name : null, sales_ability: row ? abilityOf(row).value : 0};
+    });
+  }
+
+  // 星光卡/魅力卡合成与分解（设计 §五）：50 星光碎片合 1 张星光卡、20 魅力碎片合 1 张魅力卡；分解同价返还。人资卡无合成/分解口。
+  function cardSynthesize(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const card = reqStr(b, 'card');
+    if (card !== 'starlight' && card !== 'charm') fail(400, 'BAD_PARAM', 'card 须为 starlight 或 charm');
+    const count = b.count == null ? 1 : Number(b.count);
+    if (!Number.isInteger(count) || count < 1 || count > 10) fail(400, 'BAD_PARAM', 'count 须为 1-10 的整数');
+    const rate = CFG.cardSynthesize[card];
+    const cost = rate.cost * count;
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      if (matCount(user.id, rate.material) < cost) fail(400, 'INSUFFICIENT_MATERIAL', '碎片不足');
+      addMaterial(user.id, rate.material, -cost);
+      addMaterial(user.id, rate.cardKey, count);
+      recordLedger(user.id, 'card_synthesize', `${card}:${count}`, idemKey);
+      return {card, count, material: rate.material, material_cost: cost,
+        material_left: matCount(user.id, rate.material), cards: matCount(user.id, rate.cardKey)};
+    }, () => {
+      return {card, count, material: rate.material, material_cost: cost,
+        material_left: matCount(user.id, rate.material), cards: matCount(user.id, rate.cardKey), idempotent: true};
+    });
+  }
+
+  function cardBreakdown(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const card = reqStr(b, 'card');
+    if (card !== 'starlight' && card !== 'charm') fail(400, 'BAD_PARAM', 'card 须为 starlight 或 charm');
+    const count = b.count == null ? 1 : Number(b.count);
+    if (!Number.isInteger(count) || count < 1 || count > 10) fail(400, 'BAD_PARAM', 'count 须为 1-10 的整数');
+    const rate = CFG.cardSynthesize[card];
+    const gain = rate.cost * count;
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      if (matCount(user.id, rate.cardKey) < count) fail(400, 'CARD_SHORT', '卡不足');
+      addMaterial(user.id, rate.cardKey, -count);
+      addMaterial(user.id, rate.material, gain);
+      recordLedger(user.id, 'card_breakdown', `${card}:${count}`, idemKey);
+      return {card, count, material: rate.material, material_gained: gain,
+        material_left: matCount(user.id, rate.material), cards: matCount(user.id, rate.cardKey)};
+    }, () => {
+      return {card, count, material: rate.material, material_gained: gain,
+        material_left: matCount(user.id, rate.material), cards: matCount(user.id, rate.cardKey), idempotent: true};
+    });
+  }
+
+  // 扭蛋机兑换页列表（人才区 + 艺人区 + 余额 + 老口径价目参考）：前端渲染兑换列表用。
+  function exchangeList(user) {
+    const talent = CFG.staff.map(d => ({target_key: d.key, kind: 'staff', name: d.name, tier: d.tier,
+      tier_name: tierDef(d.tier).name, price: CFG.cardExchange.talent[d.tier],
+      owned: !!q.staffOne.get(user.id, d.key), exchangeable: !d.fixedCard}));
+    const artists = CFG.artistRoster.map(a => ({target_key: a.key, kind: 'artist', name: a.name, tier: a.tier,
+      tier_name: tierDef(a.tier).name, price: CFG.cardExchange.charm[a.tier],
+      owned: !!q.artistOne.get(user.id, a.key), exchangeable: !a.fixedCard}));
+    return {talent, artists,
+      balances: {talent_fragment: matCount(user.id, 'talent_fragment'), star_shard: matCount(user.id, 'star_shard'),
+        charm_fragment: matCount(user.id, 'charm_fragment'), starlight_card: matCount(user.id, 'starlight_card'),
+        charm_card: matCount(user.id, 'charm_card'), hr_card: matCount(user.id, 'hr_card')},
+      legacy: {starlight: CFG.cardExchange.starlight}};
+  }
+
   // 管理端：系列专属活动开关（契约未定管理端点，#30 要能开活动才跑得起来，先按开轮先例补一个）。
   function seriesEventAdmin(admin, b = {}, ip = '') {
     const seriesId = reqStr(b, 'series_id');
@@ -3625,7 +3741,7 @@ export function createGame(db, {now, audit}) {
     if (startsAt != null && endsAt != null && endsAt <= startsAt) fail(400, 'BAD_PARAM', 'ends_at 须晚于 starts_at');
     const t = now();
     q.eventUpsert.run(seriesId, status, startsAt, endsAt, cap, t, t);
-    if (audit) audit(admin.id, 'admin.game.series.event', seriesId, ip, {status, starts_at: startsAt, ends_at: endsAt, daily_cap: cap});
+    if (audit) audit(admin.id, 'admin.game.series.event', `series:${seriesId}`, ip, {status, starts_at: startsAt, ends_at: endsAt, daily_cap: cap});
     return {series_id: seriesId, status, starts_at: startsAt, ends_at: endsAt, daily_cap: cap};
   }
 
@@ -4545,6 +4661,7 @@ export function createGame(db, {now, audit}) {
     touchOnline,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
+    talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote,
     guild, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
