@@ -2055,7 +2055,12 @@ export function createGame(db, {now, audit}) {
   }
   function rateThreshold(level) {
     if (level < 2 || level > CFG.maxLevel) return null;
-    return (30 / 60) * Math.pow(1.1, level - 2) * shopsAtLevel(level - 1); // 平衡 V1（2026-12-02 已批）：口径 B 基础收益 10 → 30，收入门 ×3
+    // 分段口径（主聊 2026-12-03 定，契约 §E8）：35 级以后无用户表，按公式值；
+    // 2–34 级按用户表 9 行梯子查（行间继承，31–34 级取 43.26）。
+    if (level >= 35) return (30 / 60) * Math.pow(1.1, level - 2) * shopsAtLevel(level - 1); // 平衡 V1（2026-12-02 已批）：口径 B 基础收益 10 → 30，收入门 ×3
+    let v = CFG.identityThresholds.rateThresholds[0][1];
+    for (const [l, t] of CFG.identityThresholds.rateThresholds) if (l <= level) v = t;
+    return v;
   }
   function identityInfo(p) {
     const level = p.level, earned = p.total_earned || 0;
