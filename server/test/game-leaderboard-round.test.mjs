@@ -5,6 +5,9 @@
 // ③到期后读口惰性结算：round null、last_round 有（快照 + 每榜前 N 名 + VB 发放量），
 //    商场/人气/收益 vb_issued = 100+60+60 = 220（1 名 100、2–3 名 60），好友榜 top null、vb_issued = 100+60 = 160；
 // ④上轮快照不随事后榜值变（结算后改店等级再读，last_round.top 不变）。
+// ⑤每行 level 字段（G9 缺口）：GET /api/game/leaderboard?board= 的 top 行 +
+//    last_round.per_board[].top 快照行都带身份等级；好友榜 value 口径 = 人气值
+//   （契约 §A17：只排好友、按人气值；与人气榜同一数，朋友圈内排）。
 // 时间可控（createApp clock）：2026-12-02 08:00 上海时间起。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,6 +67,11 @@ test('冲榜活动页轮次读口：无轮次/开轮/结算后上轮快照 + VB 
   // A、B 互为 VEXO 双向好友；C 无好友
   const lo = Math.min(A.uid, B.uid), hi = Math.max(A.uid, B.uid);
   db().prepare("INSERT INTO friendships(user_lo,user_hi,status,created_at,updated_at) VALUES(?,?, 'accepted',?,?)").run(lo, hi, nowMs, nowMs);
+  // 身份等级拉开（每行 level 字段用）：A 30、B 20、C 10
+  db().prepare('UPDATE game_profiles SET level=? WHERE user_id=?').run(30, A.uid);
+  db().prepare('UPDATE game_profiles SET level=? WHERE user_id=?').run(20, B.uid);
+  db().prepare('UPDATE game_profiles SET level=? WHERE user_id=?').run(10, C.uid);
+  const board = (tok, b) => call('GET', '/api/game/leaderboard?board=' + b, null, tok);
 
   // ② 开轮：4 榜 4 天
   const started = await call('POST', '/api/admin/game/leaderboard/start-round', {boards: ['mall', 'popularity', 'income', 'friends'], duration_days: 4}, adminTok);
@@ -76,6 +84,23 @@ test('冲榜活动页轮次读口：无轮次/开轮/结算后上轮快照 + VB 
   assert.deepEqual(r.j.boards.map(b => b.status), ['active', 'active', 'active', 'active']);
   assert.equal(r.j.rewards.mall[0].vb, 100, '进行中轮次 rewards 读开轮快照');
   assert.equal(r.j.last_round, null, '轮次进行中，上轮仍 null');
+
+  // 每行 level 字段 + 好友榜 value 口径（人气值，契约 §A17）
+  let lb = await board(A.tok, 'mall');
+  assert.equal(lb.s, 200, JSON.stringify(lb.j));
+  assert.deepEqual(lb.j.top.map(x => x.user_id), [A.uid, B.uid, C.uid]);
+  assert.deepEqual(lb.j.top.map(x => x.level), [30, 20, 10], '商场榜每行带身份等级');
+  assert.deepEqual(lb.j.top.map(x => x.value), [50, 50, 40]);
+  lb = await board(A.tok, 'friends');
+  assert.deepEqual(lb.j.top.map(x => x.user_id), [A.uid, B.uid], '好友榜只排自己的朋友圈（A+B）');
+  assert.deepEqual(lb.j.top.map(x => x.value), [605000, 405000], '好友榜 value = 人气值（与人气榜同一数）');
+  assert.deepEqual(lb.j.top.map(x => x.level), [30, 20]);
+  lb = await board(C.tok, 'friends');
+  assert.deepEqual(lb.j.top.map(x => x.user_id), [C.uid], '无好友时好友榜只有自己');
+  assert.equal(lb.j.top[0].value, 205000, 'C 的人气值');
+  assert.equal(lb.j.top[0].level, 10);
+  lb = await board(A.tok, 'income');
+  assert.deepEqual(lb.j.top.map(x => x.level), [30, 20, 10], '收益榜每行带身份等级');
 
   // ③ 到期后读口惰性结算 → last_round
   advance(4 * 86400 * 1000 + 1000);
@@ -93,15 +118,18 @@ test('冲榜活动页轮次读口：无轮次/开轮/结算后上轮快照 + VB 
   assert.equal(mall.ranked_users, 3); assert.equal(mall.mails_issued, 3);
   assert.equal(mall.vb_issued, 220, '商场榜 VB 发放量 = 100 + 60 + 60（1 名 100、2–3 名 60）');
   assert.deepEqual(mall.top.map(x => x.user_id), [A.uid, B.uid, C.uid]);
+  assert.deepEqual(mall.top.map(x => x.level), [30, 20, 10], '上轮快照商场榜每行带等级');
   assert.equal(mall.top[0].value, 50); assert.equal(mall.top[0].rank, 1);
   assert.equal(mall.top[2].value, 40); assert.equal(mall.top[2].rank, 3);
   assert.equal(mall.top[0].nickname, 'lb_user1');
   const pop = last.per_board.find(b => b.board === 'popularity');
   assert.equal(pop.vb_issued, 220);
   assert.deepEqual(pop.top.map(x => x.value), [605000, 405000, 205000]);
+  assert.deepEqual(pop.top.map(x => x.level), [30, 20, 10], '上轮快照人气榜每行带等级');
   const inc = last.per_board.find(b => b.board === 'income');
   assert.equal(inc.vb_issued, 220);
   assert.deepEqual(inc.top.map(x => x.user_id), [A.uid, B.uid, C.uid]);
+  assert.deepEqual(inc.top.map(x => x.level), [30, 20, 10], '上轮快照收益榜每行带等级');
   const fr = last.per_board.find(b => b.board === 'friends');
   assert.equal(fr.top, null, '好友榜无全服统一前 N 名，top 为 null');
   assert.equal(fr.ranked_users, 2, '只有 A/B 两人有 ≥2 人的朋友圈');
