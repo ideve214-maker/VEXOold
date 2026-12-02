@@ -1,12 +1,13 @@
 // 手动身份升级（用户 2026-12-02 23:44 决定⑧，Q8：资料页「可升级」按钮的口）。
 // 与 mock levelUp() 同规则：单次只升 1 级，双门槛（阅历 ≥ 单级费用 且 纯店赚速 ≥ 门槛），
-// 扣该级费用、余数留到下一级；30 级称号「百货传奇」+ 换装第 6 套（与 computeLevelUp 同规则）。
+// 扣该级费用、余数留到下一级；30 级称号「百货传奇」+ 换装第 6 套（与旧 computeLevelUp 同规则）。
 // 跑法：NODE_TEST_CONTEXT=1 node server/test/game-manual-levelup.test.mjs（:memory: 库，不碰线上）
 // 覆盖：①阅历不足 EXP_SHORT；②赚速不足 EPS_SHORT；③L1→2 全过（形状与 mock 一致）；
 //       ④单次只升 1 级（第二按重验门槛，不双扣）；⑤30 级称号 + 换装到账；⑥已满级 LEVEL_MAX；
-//       ⑦重放不双升；⑧读档自动升现状（profile() 的 refreshIdentity 会抢先把双达标玩家升掉——
-//       这是既有 §E8 行为，本批不动；按钮在 live 上何时能点到，等主聊定）。
-// 注意：regUser 后不要调 GET /api/game/profile（它会触发 refreshIdentity），除非测试本身就是 ⑧。
+//       ⑦重放不双升；⑧(C) 双达标调 profile() 不再升、点了本口才升；⑨(C) 连点多级；
+//       ⑩(C) 入账阅历不升（工厂第 20 次按压 +10 阅历，双达标仍不升，点了本口才升）。
+// 注意：(C) 2026-12-03 主聊定——两条自动升全拿掉，grantExp 只加阅历、读档不再升；
+//       升级只走本口。regUser 的 GET profile 现在是安全的（不再抢升）。
 // 时间可控（createApp clock）：2026-12-02 08:00 上海时间起。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,6 +46,10 @@ const matCount = (uid, key) => {
   return r ? r.count : 0;
 };
 const levelUp = (tok, key) => call('POST', '/api/game/identity/level-up', {idem_key: key || idem()}, tok);
+const press = (tok, key) => call('POST', '/api/game/levels/press', {idem_key: key || idem()}, tok);
+const setPresses = (uid, n) => {
+  db().prepare("UPDATE game_levels SET presses=? WHERE user_id=? AND factory_key='factory_1'").run(n, uid);
+};
 const setShops = (uid, level) => {
   for (const k of ['fastfood', 'supermarket', 'clothing', 'toy', 'dessert', 'beauty']) {
     db().prepare('INSERT OR REPLACE INTO game_shops(user_id,shop_key,level,unlocked_at,accrued_cash,accrued_updated_at) VALUES(?,?,?,?,0,?)').run(uid, k, level, nowMs, nowMs);
@@ -105,6 +110,8 @@ test('30 级：称号「百货传奇」+ 换装第 6 套到账', async () => {
   const {tok, uid} = await regUser(5);
   setProfile(uid, {level: 29, exp: 360}); // L30 费用 360；门槛 ≈43.26/秒
   setShops(uid, 20); // 6 店 20 级，赚速远超门槛
+  const pre = await call('GET', '/api/game/profile', null, tok);
+  assert.equal(pre.j.identity.level, 29, '(C) 29 级双达标读档不升');
   const r = await levelUp(tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal(r.j.level, 30);
@@ -139,12 +146,54 @@ test('重放不双升', async () => {
   assert.equal(prof(uid).exp, 0, '只扣一次');
 });
 
-test('读档自动升现状：双达标玩家调 profile() 即升掉（既有行为，本批不动）', async () => {
+test('(C) 双达标调 profile() 不再升、点了本口才升', async () => {
   const {tok, uid} = await regUser(8);
   setProfile(uid, {exp: 120}); // L2 双达标（费用 120、门槛 0.5、新号赚速 0.5178）
   const p = await call('GET', '/api/game/profile', null, tok);
   assert.equal(p.s, 200, JSON.stringify(p.j));
-  assert.equal(p.j.identity.level, 2, '读档时 refreshIdentity 已自动升到 2 级');
-  assert.equal(p.j.identity.exp, 0, '费用已扣');
+  assert.equal(p.j.identity.level, 1, '读档不再自动升');
+  assert.equal(p.j.identity.exp, 120, '阅历不扣');
+  assert.equal(prof(uid).level, 1);
+  const r = await levelUp(tok);
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal(r.j.level, 2, '点了本口才升');
+  assert.equal(r.j.exp, 0);
   assert.equal(prof(uid).level, 2);
+});
+
+test('(C) 连点多级：每次 1 级、读档不插队', async () => {
+  const {tok, uid} = await regUser(9);
+  setProfile(uid, {exp: 240}); // 够 L2 + L3 两级费用
+  setShops(uid, 2); // 6 店 2 级，赚速远超 L3 门槛 0.55
+  const first = await levelUp(tok);
+  assert.equal(first.s, 200, JSON.stringify(first.j));
+  assert.equal(first.j.level, 2);
+  assert.equal(first.j.exp, 120, '只扣一级费用');
+  const mid = await call('GET', '/api/game/profile', null, tok);
+  assert.equal(mid.j.identity.level, 2, '两次点击之间读档不升');
+  const second = await levelUp(tok);
+  assert.equal(second.s, 200, JSON.stringify(second.j));
+  assert.equal(second.j.level, 3, '第二按升到 3 级');
+  assert.equal(second.j.exp, 0, '余数扣完');
+  const third = await levelUp(tok);
+  assert.equal(third.s, 400, JSON.stringify(third.j));
+  assert.equal(third.j.error.code, 'EXP_SHORT', '阅历用完不再升');
+  assert.equal(prof(uid).level, 3);
+});
+
+test('(C) 入账阅历不升：第 20 次按压 +10 阅历，双达标仍不升', async () => {
+  const {tok, uid} = await regUser(10);
+  setProfile(uid, {exp: 115, cash: 100000}); // 再得 10 阅历即达 L2 费用 120
+  await call('GET', '/api/game/levels', null, tok); // 建工厂行
+  setPresses(uid, 19);
+  const pr = await press(tok);
+  assert.equal(pr.s, 200, JSON.stringify(pr.j));
+  assert.equal(pr.j.presses, 20);
+  assert.equal(pr.j.exp_gained, 10, '第 20 次按压入账 +10 阅历');
+  assert.equal(prof(uid).exp, 125, '阅历已入账');
+  assert.equal(prof(uid).level, 1, 'grantExp 入账不升');
+  const r = await levelUp(tok);
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal(r.j.level, 2, '点了本口才升');
+  assert.equal(r.j.exp, 5, '125 − 120 = 5 余下');
 });
