@@ -2213,7 +2213,9 @@ export function createGame(db, {now, audit}) {
   // <= 5 分钟的计入在线秒数；间隔太长说明人走了，不计，只更新 last_seen_at。
   // 注意：不用 game_profiles.last_seen_at，那是离线结算的窗口起点，动了会坏离线收入，这里单独记一份。
   // state() 返回 online_seconds_today / online_minutes_today，前端用服务端值当准数，本地计时只当后备。
-  // 领奖口不验时长（前端 B 组已定：服务端不验时长，客户端是唯一一道关，不会卡住合法领取；本批只记时长、不加门禁）。
+  // 领奖口验时长（主聊 2026-12-03 07:16 定，修 online 白嫖口）：taskClaim 对 kind='online'
+  // 要求 online_minutes_today >= target，不够 TASK_NOT_DONE；签到档不动（连续天数服务端没记）。
+  // 之前“不验时长”是前端 B 组 2026-12-02 的决定（当时服务端无在线时长数据）；迁移 088 后服务端有了准数，门禁随之加上。
   const ONLINE_GAP_MAX_MS = 5 * 60 * 1000;
   function touchOnline(userId, t) {
     t = t || now();
@@ -3281,9 +3283,14 @@ export function createGame(db, {now, audit}) {
       const row = q.task.get(user.id, taskKey, day);
       if (!row) fail(404, 'TASK_NOT_FOUND', '任务不存在');
       if (row.status === 'claimed') fail(400, 'ALREADY_CLAIMED', '奖励已领取');
-      // 福利任务没有服务端进度来源：在线时长是客户端本地计时、连续签到是客户端 localStorage，
-      // 服务端无心跳无法独立核验——客户端只在达成时才调领取，服务端只控每天 1 次（行状态）；
-      // 其余任务仍须 status='done' 才可领。
+      // 福利任务领取规则（主聊 2026-12-03 07:16 定，修 online_60min 白嫖口）：
+      // online 档服务端验时长：game_online_daily（迁移 088）记的当日在线秒数是准数，
+      // online_minutes_today >= target 才可领，不够 → TASK_NOT_DONE；checkin 档仍由客户端按
+      // 连续签到断言（服务端没记连续天数，无法独立核验），服务端只控每天 1 个格子；其余任务仍须 status='done' 才可领。
+      if (wkind === 'online') {
+        const minutes = Math.floor(onlineToday(user.id, now()) / 60);
+        if (minutes < wdef.target) fail(400, 'TASK_NOT_DONE', `在线时长未达到 ${wdef.target} 分钟`);
+      }
       if (wkind === 'checkin') {
         // 每天只领 1 个签到格子：今天有没有别的 checkin_d* 已领
         const claimedToday = CFG.welfareTasks.some(t => {
