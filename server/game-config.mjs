@@ -184,6 +184,7 @@ export const GAME_CONFIG = {
   // kind 是背包页 9 个页签的分组：全部/材料/经验材料/货币/进度点数/演出道具/扩建材料/盲盒/称号）
   materialDefs: [
     {key: 'lottery_ticket', name: '抽奖券', kind: '材料', icon: 'mat_draw_ticket.png', desc: '用于幸运扭蛋，每次抽奖消耗 1 张。'},
+    {key: 'travel_ticket', name: '差旅券', kind: '材料', icon: 'mat_travel_ticket.png', desc: '用于差旅，1 张 = 1 次差旅（池空时自动用券，券不占上限）。'},
     {key: 'star_shard', name: '星光碎片', kind: '材料', icon: 'mat_starlight_fragment.png', desc: '用于兑换抽奖券、升级装备。'}, // TEST-006 统一键：星光碎片只有一个材料键 star_shard（#29 补偿、#31 换卡、晋升、升星、全部奖励发放同键；旧键 starlight_fragment 作废，live 库 0 行无迁移；图标文件名保留）
     {key: 'starup_fragment', name: '升星碎片', kind: '材料', icon: 'mat_starup_fragment.png', desc: '用于伙伴升星。'},
     {key: 'talent_fragment', name: '人才碎片', kind: '材料', icon: 'mat_talent_fragment.png', desc: '扭蛋稀有奖品，用于抽取/兑换人才。'},
@@ -753,6 +754,79 @@ export const GAME_CONFIG = {
   filmDiamondShop: [
     {sku: 'film_mall_film_roll', name: '胶卷', price_diamond: 20, contents: {materials: {film_roll: 1}}, limit: {period: 'daily', count: 20}},
   ],
+  // 差旅系统 V4（2026-12-03 主聊派单，按 V4/V4.1 + V3 §三建；单按钮随机 40 城）：
+  // 门：第 3 章考试（ch3）考后开（V2 §一；V4 §四把这条等同为身份 10 级——ch3 本身锁身份 ≥10，考试口径即身份口径）。
+  // 上限取最高（10/30/60/90/120），恢复取最快（30/25/20/15 分钟）；次数是恢复池，每天 00:00 不重置，满池不溢出。
+  // 抽取：权重可配（CFG.travel.weights，默认全 1 = 等概率；V4 §3.3 的三个修正建议等用户定后再落权重）。
+  // 获得时魅力按 V3 §3.1（计划 V1.4 §5.1 的档门槛：2 档 100/3 档 300/4 档 800/5 档 1800，1 档 0）——
+  // 注意与现行 artistCharmAtTier（2 档 300/3 档 800/4 档 1800/5 档 3500，艺人星级 V3）错一位，差旅获得按本表，主聊要统一再改。
+  // 获得后该城变奖励城，再抽中给对应档位阅历（1 档 6/2 档 16/3 档 26/4 档 36/5 档 56，V3 §四第 5 步）。
+  travel: {
+    unlockExam: 'ch3', unlockLevel: 10,
+    poolCaps: {base: 10, level20: 30, monthly: 60, yearly: 90, both: 120},
+    recoverMin: {base: 30, level40: 25, monthly: 20, yearly: 15},
+    activityPerTrip: 5, activityDailyCap: 30,
+    obtainCharmByTier: {1: 0, 2: 100, 3: 300, 4: 800, 5: 1800},
+    postObtainExpByTier: {1: 6, 2: 16, 3: 26, 4: 36, 5: 56},
+    weights: {
+      jingcheng: 1, lucheng: 1, pengcheng: 1, hangcheng: 1, longcheng: 1, jinling: 1, jiangcheng: 1, hecheng: 1, wudu: 1, bingcheng: 1,
+      rongcheng_cd: 1, qindao: 1, bincheng: 1, shencheng: 1, yancheng: 1, yecheng: 1,
+      bianjing: 1, luzhou: 1, rongcheng_fz: 1, quancheng: 1, chuncheng: 1, ludao: 1,
+      yangcheng: 1, lvcheng: 1, cidu: 1, yandu: 1, jiudu: 1, meidu: 1, youcheng: 1, gangcheng_as: 1, yudu: 1, xuedu: 1,
+      huicheng: 1, gangcheng_nb: 1, caocheng: 1, kuangcheng: 1, jincheng: 1, lincheng: 1, zhicheng: 1, xingdu: 1,
+    },
+    cities: [
+      // 结识艺人城（10 个，V3 §3.1；7 女 3 男；结识次数 1/5/10/30/50 按档位）
+      {key: 'jingcheng', name: '京城', kind: 'meet', artistKey: 'luoyufei', tier: 1, visits: 1},
+      {key: 'lucheng', name: '鹿城', kind: 'meet', artistKey: 'zhouyushen', tier: 2, visits: 5},
+      {key: 'pengcheng', name: '鹏城', kind: 'meet', artistKey: 'wenyanning', tier: 2, visits: 5},
+      {key: 'hangcheng', name: '杭城', kind: 'meet', artistKey: 'muxinglan', tier: 3, visits: 10},
+      {key: 'longcheng', name: '龙城', kind: 'meet', artistKey: 'weilinyuan', tier: 3, visits: 10},
+      {key: 'jinling', name: '金陵', kind: 'meet', artistKey: 'huojingshu', tier: 4, visits: 30},
+      {key: 'jiangcheng', name: '江城', kind: 'meet', artistKey: 'liuxingyao', tier: 4, visits: 30},
+      {key: 'hecheng', name: '鹤城', kind: 'meet', artistKey: 'xueyanli', tier: 4, visits: 30},
+      {key: 'wudu', name: '雾都', kind: 'meet', artistKey: 'yuwanzhou', tier: 5, visits: 50},
+      {key: 'bingcheng', name: '冰城', kind: 'meet', artistKey: 'jixuanji', tier: 5, visits: 50},
+      // 阅历城（6 个，V3 §3.2）
+      {key: 'rongcheng_cd', name: '蓉城', kind: 'exp', exp: 20},
+      {key: 'qindao', name: '琴岛', kind: 'exp', exp: 25},
+      {key: 'bincheng', name: '滨城', kind: 'exp', exp: 30},
+      {key: 'shencheng', name: '沈城', kind: 'exp', exp: 35},
+      {key: 'yancheng', name: '雁城', kind: 'exp', exp: 40},
+      {key: 'yecheng', name: '椰城', kind: 'exp', exp: 50},
+      // 人才能力城（6 个，V3 §3.2：指定 1 名人才，随机加能力值，临时 24 小时）
+      {key: 'bianjing', name: '汴京', kind: 'talent', abilityMin: 1000, abilityMax: 3000},
+      {key: 'luzhou', name: '庐州', kind: 'talent', abilityMin: 2000, abilityMax: 5000},
+      {key: 'rongcheng_fz', name: '榕城', kind: 'talent', abilityMin: 3000, abilityMax: 8000},
+      {key: 'quancheng', name: '泉城', kind: 'talent', abilityMin: 5000, abilityMax: 10000},
+      {key: 'chuncheng', name: '春城', kind: 'talent', abilityMin: 8000, abilityMax: 15000},
+      {key: 'ludao', name: '鹭岛', kind: 'talent', abilityMin: 10000, abilityMax: 20000},
+      // 魅力城（10 个，V3 §3.2：指定 1 名艺人加魅力）
+      {key: 'yangcheng', name: '羊城', kind: 'charm', charm: 20},
+      {key: 'lvcheng', name: '绿城', kind: 'charm', charm: 5},
+      {key: 'cidu', name: '瓷都', kind: 'charm', charm: 10},
+      {key: 'yandu', name: '盐都', kind: 'charm', charm: 15},
+      {key: 'jiudu', name: '酒都', kind: 'charm', charm: 25},
+      {key: 'meidu', name: '煤都', kind: 'charm', charm: 30},
+      {key: 'youcheng', name: '油城', kind: 'charm', charm: 40},
+      {key: 'gangcheng_as', name: '钢城', kind: 'charm', charm: 50},
+      {key: 'yudu', name: '渔都', kind: 'charm', charm: 60},
+      {key: 'xuedu', name: '雪都', kind: 'charm', charm: 80},
+      // 钞票/材料城（8 个，V3 §3.2；三城改：林城升星碎片 ×2、织城新鲜度 ×5、矿城钞票 +30,000）
+      {key: 'huicheng', name: '汇城', kind: 'cash', cash: 5000},
+      {key: 'gangcheng_nb', name: '港城', kind: 'cash', cash: 10000},
+      {key: 'caocheng', name: '漕城', kind: 'cash', cash: 20000},
+      {key: 'kuangcheng', name: '矿城', kind: 'cash', cash: 30000},
+      {key: 'jincheng', name: '金城', kind: 'cash', cash: 50000},
+      {key: 'lincheng', name: '林城', kind: 'material', material: 'starup_fragment', materialCount: 2},
+      {key: 'zhicheng', name: '织城', kind: 'material', material: 'freshness', materialCount: 5},
+      {key: 'xingdu', name: '星都', kind: 'material', material: 'star_shard', materialCount: 5},
+    ],
+  },
+  // 差旅券礼包（V3 §六：差旅券 ×5 = 100 钻石，每天限购 2 礼包；走 storeBuy 钻石路，券进材料栏）
+  travelTicketPack: [
+    {sku: 'travel_ticket_pack', name: '差旅券礼包', price_diamond: 100, contents: {materials: {travel_ticket: 5}}, limit: {period: 'daily', count: 2}},
+  ],
   // 商战商城：花商战币，身份 60 级开（storeBuy 校验 level >= 60，否则 LEVEL_LOW）。
   warShop: [
     {sku: 'war_challenge_card', name: '挑战卡 ×1', price_war_coin: 50, contents: {materials: {challenge_card: 1}}, limit: {period: 'daily', count: 5}},
@@ -843,13 +917,13 @@ export const GAME_CONFIG = {
     // 免费的就是当日这 1 次（钻石建设每天只有 1 次，月卡/年卡免费的就是这 1 次），不额外加次数，不扣费，照样 +贡献度。
     // 每日 3 个会馆任务（Guild V1.2 §四）：从任务池随机 3 个，每天 0 点刷新；做完 3 个不能再做。
     // reward.guild_coin 会随会馆等级 +2%/级（1 级 ×1.0、10 级 ×1.18），contribution 固定 ×10 不随等级涨。
-    // available=false 的任务系统未建（差旅/挑战后端还没有对应动作，选了也做不了），每日 3 个只从可完成项里选；
-    // 等差旅/挑战系统落地后把 available 改 true 放回池子（见契约 §A22）。
+    // available=false 的任务系统未建（挑战后端还没有对应动作，选了也做不了），每日 3 个只从可完成项里选；
+    // 差旅系统已落（2026-12-03，迁移 099），guild_travel 已改 true 放回池子；挑战落地后再把 guild_challenge 改 true（见契约 §A22）。
     taskPool: [
       {key: 'guild_donate_cash', title: '捐钞票', target: 1, reward: {guild_coin: 15, contribution: 10}, cost: {cash: 10000}, available: true},
       {key: 'guild_donate_star', title: '捐星光碎片', target: 1, reward: {guild_coin: 15, contribution: 10}, cost: {materials: {star_shard: 5}}, available: true},
       {key: 'guild_collect', title: '收钱 5 次', target: 5, reward: {guild_coin: 10, contribution: 10}, available: true},
-      {key: 'guild_travel', title: '差旅 1 次', target: 1, reward: {guild_coin: 20, contribution: 10}, available: false},
+      {key: 'guild_travel', title: '差旅 1 次', target: 1, reward: {guild_coin: 20, contribution: 10}, available: true},
       {key: 'guild_challenge', title: '挑战通关 1 关', target: 1, reward: {guild_coin: 20, contribution: 10}, available: false},
       {key: 'guild_film', title: '拍戏 1 部', target: 1, reward: {guild_coin: 20, contribution: 10}, available: true},
     ],
