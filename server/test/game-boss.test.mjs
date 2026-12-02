@@ -53,17 +53,18 @@ const pressToGate = async (tok) => {
   assert.equal(last.j.presses, 120);
   return last;
 };
-// 打赢当前 Boss（按当前身份等级算攻击次数），返回打赢那次的响应
+// 打赢当前 Boss（按当前工厂关卡等级算攻击次数；主聊 2026-12-03 01:00 定工厂等级口径）
 const killBoss = async (tok, uid) => {
-  const lvl = prof(uid).level;
+  const lvl = db().prepare('SELECT level FROM game_levels WHERE user_id=?').get(uid).level;
   const atk = 1 + lvl * 0.1;
-  const n = Math.ceil(100 / atk);
+  const hp = (await bossState(tok)).j.boss.boss_hp_max;
+  const n = Math.ceil(hp / atk);
   let last;
   for (let i = 0; i < n; i++) {
     last = await attack(tok);
     assert.equal(last.s, 200, JSON.stringify(last.j));
   }
-  assert.equal(last.j.status, 'won', `应打赢（身份 ${lvl} 级，攻击 ${atk}，${n} 次）`);
+  assert.equal(last.j.status, 'won', `应打赢（工厂 ${lvl} 级，攻击 ${atk}，${n} 次）`);
   assert.equal(last.j.leveled_up, true);
   assert.equal(last.j.exp_gained, 20, '打赢 Boss +20 阅历');
   return last;
@@ -95,9 +96,10 @@ test('②满 120 次进 Boss 战：不升关，levels() 带 boss 段（生鲜大
   assert.equal(b.boss_hp, 100);
   assert.equal(b.boss_hp_max, 100);
   assert.equal(b.player_hp, b.player_hp_max, '进 Boss 战时玩家血满');
-  const lvl = prof(uid).level;
-  assert.equal(b.player_hp_max, 100 + lvl, '玩家血上限 = 100 + 身份等级');
-  assert.equal(b.player_attack, Math.round((1 + lvl * 0.1) * 10) / 10, '玩家攻击 = 1 + 身份等级×0.1');
+  // 工厂关卡等级口径（主聊 2026-12-03 01:00 定）：L1 血上限 101、攻击 1.1
+  const fl = db().prepare('SELECT level FROM game_levels WHERE user_id=?').get(uid).level;
+  assert.equal(b.player_hp_max, 100 + fl, '玩家血上限 = 100 + 工厂关卡等级');
+  assert.equal(b.player_attack, Math.round((1 + fl * 0.1) * 10) / 10, '玩家攻击 = 1 + 工厂关卡等级×0.1');
   assert.equal(b.status, 'fighting');
   const g = await bossState(tok);
   assert.deepEqual(g.j.boss, b);
@@ -118,7 +120,7 @@ test('④Boss 每 10 秒攻击一次（懒结算：30 秒 −6、40 秒 −8）'
   const {tok, uid} = await regUser(4);
   giveCash(uid, 100000);
   await pressToGate(tok);
-  const max = prof(uid).level + 100;
+  const max = db().prepare('SELECT level FROM game_levels WHERE user_id=?').get(uid).level + 100;
   advance(30 * 1000);
   let g = await bossState(tok);
   assert.equal(g.j.boss.player_hp, max - 6, '30 秒 = 3 次攻击 × 2');
@@ -151,7 +153,7 @@ test('⑥卡住：600 秒不打 → stuck，玩家血 0、Boss 血不动；攻�
   const {tok, uid} = await regUser(6);
   giveCash(uid, 100000);
   await pressToGate(tok);
-  advance(600 * 1000); // 60 次攻击 × 2 = 120，必定打空（身份 ≤10 级血上限 ≤110）
+  advance(600 * 1000); // 60 次攻击 × 2 = 120，必定打空（工厂 L1 血上限 101）
   let g = await bossState(tok);
   assert.equal(g.j.boss.status, 'stuck');
   assert.equal(g.j.boss.player_hp, 0);
@@ -168,8 +170,8 @@ test('⑥卡住：600 秒不打 → stuck，玩家血 0、Boss 血不动；攻�
   const a2 = await attack(tok);
   assert.equal(a2.s, 200, JSON.stringify(a2.j));
   assert.equal(a2.j.status, 'fighting');
-  const lvl = prof(uid).level;
-  assert.equal(a2.j.boss_hp, Math.round((100 - (1 + lvl * 0.1)) * 10) / 10);
+  const fl = db().prepare('SELECT level FROM game_levels WHERE user_id=?').get(uid).level;
+  assert.equal(a2.j.boss_hp, Math.round((100 - (1 + fl * 0.1)) * 10) / 10);
 });
 
 test('⑦7 档 Boss 表：名/血/技能/技能伤害按关卡分档', async () => {
@@ -195,6 +197,9 @@ test('⑦7 档 Boss 表：名/血/技能/技能伤害按关卡分档', async () 
     assert.equal(g.j.boss.boss_hp_max, hp, `L${level} Boss 血`);
     assert.equal(g.j.boss.skill, skill, `L${level} 技能`);
     assert.equal(g.j.boss.skill_damage, dmg, `L${level} 技能伤害`);
+    // 工厂等级口径的决定性断言：L51 攻击 6.1（身份等级此时只有 1–2 级，攻击会是 1.1–1.2）
+    assert.equal(g.j.boss.player_attack, Math.round((1 + level * 0.1) * 10) / 10, `L${level} 玩家攻击 = 1 + 工厂关卡等级×0.1`);
+    assert.equal(g.j.boss.player_hp_max, 100 + level, `L${level} 玩家血上限 = 100 + 工厂关卡等级`);
   }
   // 配置表本身也逐项核对（防实现与配置两张皮）
   assert.deepEqual(CFG.boss.bands.map(b => [b.maxLevel, b.hp]), [[10, 100], [20, 200], [30, 500], [50, 1000], [100, 1400], [150, 3000], [300, 3000]]);
