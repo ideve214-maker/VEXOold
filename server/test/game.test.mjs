@@ -1984,7 +1984,7 @@ test('背包 GET /api/game/backpack：47 项定表 + 实时数量 + 锁定格 + 
   assert.equal(byKey.club_coin.locked, true);
   assert.equal(byKey.club_coin.lock_text, '未解锁');
   assert.equal(byKey.war_coin.locked, true);
-  assert.equal(byKey.war_coin.lock_text, '60级开');
+  assert.equal(byKey.war_coin.lock_text, '3名人才开');
   assert.ok(byKey.lottery_ticket.icon && byKey.lottery_ticket.desc !== undefined, 'view 要 icon/desc');
   assert.ok(Array.isArray(bp.j.blindbox_items) && Array.isArray(bp.j.titles));
 });
