@@ -79,6 +79,11 @@ export function createGame(db, {now, audit}) {
     delStock: db.prepare('DELETE FROM game_shop_stock WHERE user_id=? AND shop_key=?'),
     updRestock: db.prepare('UPDATE game_profiles SET restock_left=?, restock_recover_at=?, restock_day=? WHERE user_id=?'),
     updAutoRestock: db.prepare('UPDATE game_profiles SET auto_restock_on=?, auto_restock_at=? WHERE user_id=?'),
+    // 自动研发 V1（auto-rd-v1.md）：当日按压数 = 手动 factory_press + 自动 factory_press_auto 两路流水之和；
+    // last_press_at 存 game_auto_rd（无行 = 开关默认开，首次 tick 只锚定不补算）。
+    pressesToday: db.prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason IN ('factory_press','factory_press_auto') AND created_at>=?"),
+    autoRdGet: db.prepare('SELECT * FROM game_auto_rd WHERE user_id=?'),
+    autoRdUpsert: db.prepare('INSERT INTO game_auto_rd(user_id,enabled,last_press_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled, last_press_at=excluded.last_press_at'),
     boostActive: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND boost_key=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC LIMIT 1'),
     boostsAll: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at'),
     boostsByKey: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND boost_key=? ORDER BY created_at DESC'),
@@ -1972,6 +1977,7 @@ export function createGame(db, {now, audit}) {
   function state(user) {
     return withTx(() => {
       ensureProfile(user.id);
+      tickAutoRd(user.id);
       accrueShops(user.id);
       const {epsByShop, factoryEps, totalEps} = loadEconomy(user.id);
       const epsMap = Object.fromEntries(epsByShop.map(e => [e.shop_key, e.eps]));
@@ -2105,11 +2111,14 @@ export function createGame(db, {now, audit}) {
   function levels(user) {
     return withTx(() => {
       ensureProfile(user.id);
-      const f = ensureFactory(user.id);
+      ensureFactory(user.id);
+      tickAutoRd(user.id);
+      const f = q.factoryGet.get(user.id, CFG.factory.key);
       return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
         next_press_cost: factoryNextPressCost(f.level, f.presses),
-        level_total_cost: factoryLevelTotal(f.level), state: 'open'}], research: []};
+        level_total_cost: factoryLevelTotal(f.level), state: 'open'}], research: [],
+        auto_rd: autoRdStatus(user.id)};
     });
   }
 
@@ -2118,26 +2127,39 @@ export function createGame(db, {now, audit}) {
   // 每次按压花下次按压费（next_press_cost），+伙伴经验（费用 1%，下取整，最少 1、最多 30）；
   // 每 20 次按压完成一条生产线，阅历 +10（走 grantExp，§E8 双门槛）；满 120 次升 1 级、按压清零。
   // 培训按钮调同一口（前端只改 toast 文案）。幂等：重放返回当前工厂状态，不重复扣费。
+  // 自动研发 V1（auto-rd-v1.md）：每天最多 120 次（手动+自动共享硬上限，超了不再按压，见 PRESS_DAILY_CAP）。
+  function pressesTodayCount(userId) {
+    return q.pressesToday.get(userId, dayStartMs(dayKey(now()))).n;
+  }
+  // 单次按压（手动/自动共用，费用/奖励/升线/升关完全一致；调用方包在 writeOp 或 withTx 里）：
+  // 成本 = a(L) + 0.1×已按压；伙伴经验 = max(1, min(30, floor(成本×0.01)))；每 20 次阅历 +10；
+  // 满 120 次升 1 级、按压清零。钞票不足返回 {ok:false}（不扣费、不记数），调用方转 CASH_SHORT。
+  function applyOnePress(userId, idemKey, reason) {
+    const f = ensureFactory(userId);
+    const cost = factoryNextPressCost(f.level, f.presses);
+    let p = q.profile.get(userId);
+    if (p.cash < cost) return {ok: false, cost};
+    p = applyDelta(p, {cash: -cost}, reason, f.factory_key, idemKey);
+    const presses = f.presses + 1;
+    const xp = Math.max(1, Math.min(30, Math.floor(cost * 0.01)));
+    addMaterial(userId, 'partner_exp', xp);
+    let expGained = 0, leveledUp = false, level = f.level;
+    if (presses % 20 === 0) { p = grantExp(p, 10); expGained = 10; }
+    if (presses >= CFG.factory.pressesPerLevel) { level = f.level + 1; leveledUp = true; }
+    q.updFactoryPress.run(level, leveledUp ? 0 : presses, now(), userId, f.factory_key);
+    return {ok: true, factory_key: f.factory_key, level, presses: leveledUp ? 0 : presses,
+      press_cost: cost, partner_exp_gained: xp, exp_gained: expGained, leveled_up: leveledUp,
+      cash: p.cash, next_press_cost: factoryNextPressCost(level, leveledUp ? 0 : presses)};
+  }
   function levelsPress(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
-      const f = ensureFactory(user.id);
-      const cost = factoryNextPressCost(f.level, f.presses);
-      let p = q.profile.get(user.id);
-      if (p.cash < cost) fail(400, 'CASH_SHORT', '钞票不足');
-      p = applyDelta(p, {cash: -cost}, 'factory_press', f.factory_key, idemKey);
-      const presses = f.presses + 1;
-      const xp = Math.max(1, Math.min(30, Math.floor(cost * 0.01)));
-      addMaterial(user.id, 'partner_exp', xp);
-      let expGained = 0, leveledUp = false, level = f.level;
-      if (presses % 20 === 0) { p = grantExp(p, 10); expGained = 10; }
-      if (presses >= CFG.factory.pressesPerLevel) { level = f.level + 1; leveledUp = true; }
-      q.updFactoryPress.run(level, leveledUp ? 0 : presses, now(), user.id, f.factory_key);
-      return {factory_key: f.factory_key, level, presses: leveledUp ? 0 : presses,
-        presses_per_level: CFG.factory.pressesPerLevel, press_cost: cost, partner_exp_gained: xp,
-        exp_gained: expGained, leveled_up: leveledUp, cash: p.cash,
-        next_press_cost: factoryNextPressCost(level, leveledUp ? 0 : presses)};
+      if (pressesTodayCount(user.id) >= CFG.autoRd.dailyCap) fail(400, 'PRESS_DAILY_CAP', '今日研发按压已达上限（120 次/天）');
+      const r = applyOnePress(user.id, idemKey, 'factory_press');
+      if (!r.ok) fail(400, 'CASH_SHORT', '钞票不足');
+      const {ok, ...rest} = r;
+      return {...rest, presses_per_level: CFG.factory.pressesPerLevel};
     }, () => {
       const f = ensureFactory(user.id);
       const p = q.profile.get(user.id);
@@ -2145,6 +2167,68 @@ export function createGame(db, {now, audit}) {
         presses_per_level: CFG.factory.pressesPerLevel, press_cost: factoryNextPressCost(f.level, f.presses),
         partner_exp_gained: 0, exp_gained: 0, leveled_up: false, cash: p.cash,
         next_press_cost: factoryNextPressCost(f.level, f.presses)};
+    });
+  }
+
+  // 自动研发 V1（auto-rd-v1.md）：月卡/年卡权益，系统自动按压；间隔月卡 5 分钟/次、年卡 3 分钟/次；
+  // 每天最多 120 次（与手动按压共享硬上限）；只在线时进行——无后台定时器，懒结算：
+  // levels()/state() 读时按 elapsed 补算（首次 tick 只锚定 last_press_at，不补算过往；
+  // 开关关着期间不补算——重开时锚定到当前时间；钞票不够停在当次，不欠费；到上限的按压不排队，下次不补）。
+  function autoRdIntervalSec(cards) {
+    if (cards.yearly) return CFG.autoRd.intervalSec.yearly;
+    if (cards.monthly) return CFG.autoRd.intervalSec.monthly;
+    return 0;
+  }
+  function autoRdStatus(userId) {
+    const p = q.profile.get(userId);
+    const cards = p ? activeCards(p) : {monthly: false, yearly: false};
+    const interval = autoRdIntervalSec(cards);
+    const row = q.autoRdGet.get(userId);
+    const enabled = row ? !!row.enabled : true;
+    return {available: interval > 0, enabled, interval_sec: interval,
+      presses_today: pressesTodayCount(userId), presses_limit: CFG.autoRd.dailyCap,
+      next_press_at: (interval > 0 && enabled && row && row.last_press_at) ? row.last_press_at + interval * 1000 : null,
+      last_press_at: row ? row.last_press_at : null};
+  }
+  function tickAutoRd(userId) {
+    const p = q.profile.get(userId);
+    if (!p) return null;
+    const interval = autoRdIntervalSec(activeCards(p));
+    if (!interval) return null;
+    const row = q.autoRdGet.get(userId);
+    if (row && !row.enabled) return null;
+    const t = now();
+    if (!row || row.last_press_at == null) {
+      q.autoRdUpsert.run(userId, row ? row.enabled : 1, t);
+      return {applied: 0, anchored: true};
+    }
+    const due = Math.floor((t - row.last_press_at) / (interval * 1000));
+    if (due <= 0) return null;
+    const remaining = CFG.autoRd.dailyCap - pressesTodayCount(userId);
+    if (remaining <= 0) {
+      q.autoRdUpsert.run(userId, row.enabled, t);
+      return {applied: 0, capped: true};
+    }
+    const n = Math.min(due, remaining);
+    let applied = 0;
+    for (let i = 0; i < n; i++) {
+      const r = applyOnePress(userId, `auto_rd:${userId}:${t}:${i}`, 'factory_press_auto');
+      if (!r.ok) break;
+      applied++;
+    }
+    // 锚点按整个应到窗口推进（没按上的——钞票不够/到上限——不排队，下次不补）。
+    q.autoRdUpsert.run(userId, row.enabled, row.last_press_at + due * interval * 1000);
+    return {applied};
+  }
+  function autoRdSwitch(user, b = {}) {
+    const on = b.on == null ? true : !!b.on;
+    return withTx(() => {
+      ensureProfile(user.id);
+      const row = q.autoRdGet.get(user.id);
+      // 重开时锚定到当前时间（关着期间不补算）；关时保留锚点（下次开会重锚）。
+      const lastAt = on ? now() : (row ? row.last_press_at : null);
+      q.autoRdUpsert.run(user.id, on ? 1 : 0, lastAt);
+      return {auto_rd: autoRdStatus(user.id)};
     });
   }
 
@@ -4410,7 +4494,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
