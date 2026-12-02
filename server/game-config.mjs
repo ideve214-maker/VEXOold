@@ -130,8 +130,9 @@ export const GAME_CONFIG = {
   drawDuplicateCompensation: {material_key: 'star_shard', count: 5},
   // 小游戏每日双倍次数（每款每天 5 次；持卡按卡 perks.doublePerDay 覆盖，见 game.mjs cardPerk）
   doubleRewardPerDay: 5,
-  // 随机材料池（random_material 的落点）：升星材料 + 新鲜度（均为策划书已提到的材料）
-  randomMaterialPool: ['star_shard', 'freshness'],
+  // 随机材料池（random_material 的落点）：材料 V2 §一 3 种等权（与客户端 game/js/mock.js 同池）；
+  // 2026-12-02 福利批：原来只有 2 种（星光碎片/新鲜度），福利表 V1.2 的随机材料是 3 种，补升星碎片进来
+  randomMaterialPool: ['star_shard', 'starup_fragment', 'freshness'],
   // 背包材料展示定义（与客户端 game/js/mock.js MAT_DEFS 同源；count 不放这里，读 game_materials 实时数；
   // kind 是背包页 9 个页签的分组：全部/材料/经验材料/货币/进度点数/演出道具/扩建材料/盲盒/称号）
   materialDefs: [
@@ -409,6 +410,54 @@ export const GAME_CONFIG = {
     {key: 'assign_1', title: '派工 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
     {key: 'event_1', title: '处理事件 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
   ],
+
+  // 福利任务（福利表 V1.2，已批；2026-12-02 后端补口）：在线奖励 5 档 + 每日签到 D1–D7 + 补签。
+  // 单独一张表，不进 dailyTasks——每日宝箱的“5 个每日任务全完成”只认 dailyTasks 这 5 个，
+  // 福利任务进来会把宝箱条件拖垮。kind 驱动领取规则：online/checkin 由客户端按本地计时/连续签到断言
+  // 已达成（服务端无在线时长心跳，无法独立核验），服务端只控每天 1 次；makeup 另走补签逻辑（扣 20 钻，每周 2 次）。
+  // 钻石只在 3 处给：online_90min 5、checkin_d1 5、checkin_d7 20（reason 见 game.mjs taskClaim：online→welfare，checkin→checkin）。
+  welfareTasks: [
+    {key: 'online_5min', title: '在线 5 分钟', target: 5, kind: 'online', reward: {cash: 2000, materials: {random_material: 1}}},
+    {key: 'online_15min', title: '在线 15 分钟', target: 15, kind: 'online', reward: {materials: {random_material: 2, freshness: 3}}},
+    {key: 'online_30min', title: '在线 30 分钟', target: 30, kind: 'online', reward: {materials: {star_shard: 5, starup_fragment: 2}}},
+    {key: 'online_60min', title: '在线 60 分钟', target: 60, kind: 'online', reward: {cash: 5000, materials: {lottery_ticket: 1}}},
+    {key: 'online_90min', title: '在线 90 分钟', target: 90, kind: 'online', reward: {diamond: 5, materials: {aptitude_exp: 10, random_material: 3}}},
+    {key: 'checkin_d1', title: '签到第 1 天', target: 1, kind: 'checkin', reward: {diamond: 5, materials: {lottery_ticket: 1}}},
+    {key: 'checkin_d2', title: '签到第 2 天', target: 2, kind: 'checkin', reward: {materials: {random_material: 3}}},
+    {key: 'checkin_d3', title: '签到第 3 天', target: 3, kind: 'checkin', reward: {cash: 5000}},
+    {key: 'checkin_d4', title: '签到第 4 天', target: 4, kind: 'checkin', reward: {materials: {lottery_ticket: 2, random_material: 3}}},
+    {key: 'checkin_d5', title: '签到第 5 天', target: 5, kind: 'checkin', reward: {cash: 10000}},
+    {key: 'checkin_d6', title: '签到第 6 天', target: 6, kind: 'checkin', reward: {materials: {lottery_ticket: 2}}},
+    {key: 'checkin_d7', title: '签到第 7 天', target: 7, kind: 'checkin', reward: {diamond: 20, materials: {lottery_ticket: 2, star_shard: 10}}},
+    {key: 'checkin_makeup', title: '补签', target: 1, kind: 'makeup', reward: {}},
+  ],
+  // 补签（福利表 V1.2 §三 3.3，用户 2026-12-02 01:27 定）：20 钻石/次，每周最多 2 次（周一起算），仅可补最近缺失的一天
+  welfareMakeup: {diamondCost: 20, maxPerWeek: 2},
+
+  // 幸运扭蛋 V3（2026-12-02 后端补口；奖池与概率与客户端 game/js/mock.js GACHA_POOL 同源）：
+  // 单抽免费（每日 10 次）或 1 券；10 连 9 券，必出稀有及以上（末位重抽：稀有 80% / 史诗 20%）。
+  // 概率：普通 90% / 稀有 8% / 史诗 2%，档内等权。卡片（星光卡/魅力卡/人资卡）不是背包材料，
+  // 存在 game_materials 里、只在 state().gacha.cards 读；其余奖品直接进背包材料。
+  gacha: {
+    freePerDay: 10,
+    tenPullTickets: 9,
+    rates: {common: 0.90, rare: 0.08, epic: 0.02},
+    tierNames: {common: '普通', rare: '稀有', epic: '史诗'},
+    pool: [
+      {key: 'star_shard', name: '星光碎片', count: 5, tier: 'common'},
+      {key: 'lottery_ticket', name: '抽奖券', count: 1, tier: 'common'},
+      {key: 'starup_fragment', name: '升星碎片', count: 1, tier: 'common'},
+      {key: 'partner_exp', name: '伙伴经验', count: 10, tier: 'common'},
+      {key: 'freshness', name: '新鲜度', count: 5, tier: 'common'},
+      {key: 'aptitude_exp', name: '资质经验', count: 10, tier: 'common'},
+      {key: 'charm_point', name: '魅力点', count: 5, tier: 'common'},
+      {key: 'random_material', name: '随机材料', count: 1, tier: 'common'},
+      {key: 'talent_fragment', name: '人才碎片', count: 2, tier: 'rare'},
+      {key: 'starlight_card', name: '星光卡', count: 1, tier: 'epic'},
+      {key: 'charm_card', name: '魅力卡', count: 1, tier: 'epic'},
+      {key: 'hr_card', name: '人资卡', count: 1, tier: 'epic'},
+    ],
+  },
 
   // 主线任务：40 个节点（开店 / 店铺等级 / 主角等级 / 伙伴数 / 小游戏三星 / 累计钞票）
   // 主线任务 40 个（契约 §E8 准表，主聊 2026-12-02 03:4x 定）：阅历按难度档位给，20–50；
