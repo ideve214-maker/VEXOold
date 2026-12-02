@@ -1363,15 +1363,15 @@ test('§系列 #29 换卡：人才系 4 人 + 艺人系 4 人（魅力按档）�
 test('§系列 #29 已有人补偿：先 #31 换苏晴，再换职业丽人卡补 200 星光碎片', async () => {
   const {tok: tok19, uid: uid19} = await regUser(19);
   await call('GET', '/api/game/profile', null, tok19);
-  grantMat(uid19, 'starlight_fragment', 200);
+  grantMat(uid19, 'star_shard', 200);
   const one = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'suqing', idem_key: idem()}, tok19);
   assert.equal(one.s, 200, JSON.stringify(one.j));
   grantMat(uid19, 'series_fragment:zhiyeliren', 20);
   const ex = await call('POST', '/api/game/series/exchange', {series_id: 'zhiyeliren', idem_key: idem()}, tok19);
   assert.equal(ex.s, 200, JSON.stringify(ex.j));
   assert.deepEqual(ex.j.members_new, ['tangyouyou', 'chensiyu', 'linmengyao']);
-  assert.deepEqual(ex.j.compensation, {starlight_fragment: 200}, '苏晴 T4 按档价补 200');
-  assert.equal(matCount(uid19, 'starlight_fragment'), 200);
+  assert.deepEqual(ex.j.compensation, {star_shard: 200}, '苏晴 T4 按档价补 200');
+  assert.equal(matCount(uid19, 'star_shard'), 200);
   assert.equal(db().prepare("SELECT COUNT(*) n FROM game_staff WHERE user_id=? AND staff_key='suqing'").get(uid19).n, 1, '不重复发人');
 });
 
@@ -1391,7 +1391,7 @@ test('§系列 #31 个人兑换：价目/种类校验/固定人表除外/重复�
   const short = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'gaoyongnian', idem_key: idem()}, tok20);
   assert.equal(short.s, 400); assert.equal(short.j.error.code, 'CARD_FRAGMENTS_SHORT');
   // 现有人才 苏棠 T3 150
-  grantMat(uid20, 'starlight_fragment', 150);
+  grantMat(uid20, 'star_shard', 150);
   const t1 = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'sutang', idem_key: idem()}, tok20);
   assert.equal(t1.s, 200, JSON.stringify(t1.j));
   assert.deepEqual([t1.j.kind, t1.j.tier, t1.j.fragments_left], ['staff', 3, 0]);
@@ -1412,18 +1412,18 @@ test('§系列 #31 个人兑换：价目/种类校验/固定人表除外/重复�
   const again = await call('POST', '/api/game/cards/exchange', {card: 'charm', target_key: 'tianxinyue', idem_key: idem()}, tok20);
   assert.equal(again.s, 200); assert.equal(again.j.idempotent, true); assert.equal(again.j.fragments_left, 200);
   // 已拥有（开局送林小满）：不扣碎片
-  grantMat(uid20, 'starlight_fragment', 100);
+  grantMat(uid20, 'star_shard', 100);
   const owned = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'linxiaoman', idem_key: idem()}, tok20);
   assert.equal(owned.s, 200); assert.equal(owned.j.idempotent, true); assert.equal(owned.j.already_owned, true); assert.equal(owned.j.fragments_left, 100);
   // 同一 idem_key 重放：只扣一次
-  grantMat(uid20, 'starlight_fragment', 150);
+  grantMat(uid20, 'star_shard', 150);
   const k = idem();
   const first = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'tangyouyou', idem_key: k}, tok20);
   assert.equal(first.s, 200, JSON.stringify(first.j));
-  assert.equal(matCount(uid20, 'starlight_fragment'), 100, '250 碎片换唐悠悠 T3（150）应剩 100');
+  assert.equal(matCount(uid20, 'star_shard'), 100, '250 碎片换唐悠悠 T3（150）应剩 100');
   const replay = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'tangyouyou', idem_key: k}, tok20);
   assert.equal(replay.s, 200); assert.equal(replay.j.idempotent, true);
-  assert.equal(matCount(uid20, 'starlight_fragment'), 100, '重放不重复扣');
+  assert.equal(matCount(uid20, 'star_shard'), 100, '重放不重复扣');
 });
 
 test('§系列 #30 活动领奖：未开/开活动/每日上限/跨天/关活动', async () => {
@@ -1462,7 +1462,7 @@ test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 �
   const {tok: tok22, uid: uid22} = await regUser(22);
   await call('GET', '/api/game/profile', null, tok22);
   // 高永年 T7 500 碎片换来，派到主场快餐店（餐饮），集齐前 eps = 1/6×(1+0.075)（高永年委派 0.033 + 打理 0.0165 + 林小满委派 0.017 + 打理 0.0085）
-  grantMat(uid22, 'starlight_fragment', 500);
+  grantMat(uid22, 'star_shard', 500);
   const g = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: 'gaoyongnian', idem_key: idem()}, tok22);
   assert.equal(g.s, 200, JSON.stringify(g.j));
   // 开局林小满已占快餐店 1 号位，高永年是 2 号位，要身份 10 级才派得上
@@ -1473,7 +1473,7 @@ test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 �
   const epsBefore = st1.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
   assert.ok(Math.abs(epsBefore - (1 / 6) * 1.075) < 0.001, `集齐前 eps ${epsBefore}`);
   // 换齐其余 3 人 → 集齐
-  grantMat(uid22, 'starlight_fragment', 350);
+  grantMat(uid22, 'star_shard', 350);
   for (const key of ['zhangjinsong', 'cuijianjun', 'zhaodahai']) {
     const r = await call('POST', '/api/game/cards/exchange', {card: 'starlight', target_key: key, idem_key: idem()}, tok22);
     assert.equal(r.s, 200, JSON.stringify(r.j));
@@ -1929,7 +1929,7 @@ test('背包 GET /api/game/backpack：21 项定表 + 实时数量 + 锁定格 + 
   assert.equal(bp.s, 200, JSON.stringify(bp.j));
   assert.equal(bp.j.materials.length, 21, '定表 21 项');
   const byKey = Object.fromEntries(bp.j.materials.map(m => [m.key, m]));
-  for (const k of ['lottery_ticket', 'starlight_fragment', 'freshness', 'partner_exp', 'aptitude_exp', 'war_coin']) assert.ok(byKey[k], k);
+  for (const k of ['lottery_ticket', 'star_shard', 'freshness', 'partner_exp', 'aptitude_exp', 'war_coin']) assert.ok(byKey[k], k);
   assert.equal(byKey.lottery_ticket.count, db().prepare('SELECT count FROM game_materials WHERE user_id=? AND material_key=?').get(uid, 'lottery_ticket')?.count || 0);
   assert.equal(byKey.club_coin.locked, true);
   assert.equal(byKey.club_coin.lock_text, '未解锁');
@@ -1937,6 +1937,19 @@ test('背包 GET /api/game/backpack：21 项定表 + 实时数量 + 锁定格 + 
   assert.equal(byKey.war_coin.lock_text, '60级开');
   assert.ok(byKey.lottery_ticket.icon && byKey.lottery_ticket.desc !== undefined, 'view 要 icon/desc');
   assert.ok(Array.isArray(bp.j.blindbox_items) && Array.isArray(bp.j.titles));
+});
+
+test('TEST-006 星光碎片统一键：授 1 个 star_shard 后背包必须显示（旧键 starlight_fragment 曾导致背包看不见）', async () => {
+  const {tok: tokT6, uid: uidT6} = await regUser(100);
+  await call('GET', '/api/game/profile', null, tokT6);
+  grantMat(uidT6, 'star_shard', 1); // 模拟每日任务 random_material 抽中星光碎片
+  const bp = await call('GET', '/api/game/backpack', null, tokT6);
+  assert.equal(bp.s, 200, JSON.stringify(bp.j));
+  const byKey = Object.fromEntries(bp.j.materials.map(m => [m.key, m]));
+  assert.ok(byKey.star_shard, '背包定表必须含 star_shard');
+  assert.equal(byKey.star_shard.count, 1, '授 1 个背包就该显示 1 个');
+  assert.equal(byKey.star_shard.name, '星光碎片');
+  assert.ok(!byKey.starlight_fragment, '旧键 starlight_fragment 不得再出现');
 });
 
 test('商场 GET /api/game/mall：#19 读口，人气实时算、升级费按当前收益', async () => {
@@ -2092,7 +2105,7 @@ test('艺人晋升 promote：四条件缺一不可；成功扣星光 + 钞票、
     db().prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
       .run(uidF, 'suke', 'small', 3, 1000, 10, '[]', 'test-work-' + i, Date.now());
   }
-  db().prepare('INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,?)').run(uidF, 'starlight_fragment', 200);
+  db().prepare('INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,?)').run(uidF, 'star_shard', 200);
   db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(100000, uidF);
   const k = idem();
   const p1 = await call('POST', '/api/game/film/promote', {artist_key: 'suke', idem_key: k}, tokF);
@@ -2100,7 +2113,7 @@ test('艺人晋升 promote：四条件缺一不可；成功扣星光 + 钞票、
   assert.equal(p1.j.tier, 3);
   assert.equal(p1.j.tier_name, '明星');
   assert.equal(db().prepare('SELECT tier FROM game_artists WHERE user_id=? AND artist_key=?').get(uidF, 'suke').tier, 3);
-  assert.equal(db().prepare('SELECT count FROM game_materials WHERE user_id=? AND material_key=?').get(uidF, 'starlight_fragment').count, 0, '星光已扣');
+  assert.equal(db().prepare('SELECT count FROM game_materials WHERE user_id=? AND material_key=?').get(uidF, 'star_shard').count, 0, '星光已扣');
   assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uidF).cash, 0, '钞票已扣');
   const p1r = await call('POST', '/api/game/film/promote', {artist_key: 'suke', idem_key: k}, tokF);
   assert.equal(p1r.j.tier, 3, '重放仍 3 档');
