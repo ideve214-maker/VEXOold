@@ -1994,6 +1994,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/levels/press'(req, b) { const {user} = gameAuth(req); return game.levelsPress(user, b || {}); },
     'POST /api/game/levels/auto-rd'(req, b) { const {user} = gameAuth(req); return game.autoRdSwitch(user, b || {}); },
     'POST /api/game/identity/level-up'(req, b) { const {user} = gameAuth(req); return game.identityLevelUp(user, b || {}); },
+    'GET /api/game/exams'(req) { const {user} = gameAuth(req); return game.examsList(user); },
+    'POST /api/game/exam/take'(req, b) { const {user} = gameAuth(req); return game.examTake(user, b || {}); },
     'GET /api/game/boss'(req) { const {user} = gameAuth(req); return game.bossGet(user); },
     'POST /api/game/boss/attack'(req, b) { const {user} = gameAuth(req); return game.bossAttack(user, b || {}); },
     'POST /api/game/boss/enter'(req, b) { const {user} = gameAuth(req); return game.bossEnter(user, b || {}); },
