@@ -3163,12 +3163,17 @@ export function createGame(db, {now, audit}) {
   // 双倍次数按店算（无卡 5/月卡 7/年卡 10，双卡取高，cardPerk 取 max），每天 0 点（上海）刷新；进货对局不吃双倍、不发钞票
   // （箱数 + 成本 + 阅历 + 新鲜度按新口径：新鲜度仅生鲜/美妆三星 ×2，旧“每局 ×2、三星 ×4、全进货店”作废）。
   // 注意：结算仍走本口（session 验分防刷），设计稿写的 POST /api/game/minigame/settle {shop_id, game_key, score, stars}
-  // 是同一结算步骤的简写——不另开无 session 的信任前端星级口。
+  // 是同一结算步骤的简写——不另开无 session 的信任前端星级口（主聊 2026-12-03 07:01 定：不开 /settle）。
+  // 中途退出（主聊 2026-12-03 07:01 定，做）：finish 体传 quit: true（须严格为 true）→ 给一半基础奖励，不吃双倍次数，
+  // 也不翻倍（退出不算双倍局）；退出局不写 game_minigame_records（不占当日双倍次数、不刷新 best_score）。
+  // “一半”口径：钞票 ceil(基础/2)（与设计“向上取整”一致）、阅历 floor(按星/2)（10/15/20→5/7/10）、口碑 3★ 10→5、
+  // 随机材料 3★ 1→0（拆不开）、新鲜度 3★ 2→1、进货箱数 floor(箱/2)（4/3/2/1→2/1/1/0，成本仍按实际补进小时算）。
   function minigameFinish(user, b = {}) {
     const idemKey = reqIdem(b);
     const sessionId = reqStr(b, 'session_id', 128);
     const ops = b.ops_summary || {};
     const scoreClaim = b.score_claim;
+    const quit = b.quit === true;
     return writeOp(user.id, idemKey, () => {
       const p0 = ensureProfile(user.id);
       const s = sessions.get(sessionId);
@@ -3186,38 +3191,38 @@ export function createGame(db, {now, audit}) {
       if (!isInt(scoreClaim) || scoreClaim !== computed) fail(400, 'INVALID_SCORE', '分数与操作记录对不上');
       const t = now();
       const stars = computed >= cfg.starAt[3] ? 3 : computed >= cfg.starAt[2] ? 2 : computed >= cfg.starAt[1] ? 1 : 0;
-      const expGained = cfg.expByStars[stars] ?? 0; // #10 通用响应补 exp_gained（§A0/§E8：按星给阅历，0★ 0/1★ 10/2★ 15/3★ 20）
+      const expGained = quit ? Math.floor((cfg.expByStars[stars] ?? 0) / 2) : (cfg.expByStars[stars] ?? 0); // #10 通用响应补 exp_gained（§A0/§E8：按星给阅历，0★ 0/1★ 10/2★ 15/3★ 20；退出局减半 floor）
       const doublePerDay = cardPerk(user.id, 'doublePerDay', CFG.doubleRewardPerDay);
       const playedToday = q.todayCountByShop.get(user.id, s.shopKey, shanghaiDayStart(t)).n;
-      const doubleLeftAfter = Math.max(0, doublePerDay - playedToday - 1);
+      const doubleLeftAfter = quit ? Math.max(0, doublePerDay - playedToday) : Math.max(0, doublePerDay - playedToday - 1);
       // 进货对局（#18 开局，purpose=restock）：星级→箱数，不发钞票、不吃双倍；
       // 按实际补进的小时数收费（基础每分钟收益 ×720×60%×补进小时/12），货架顶满 12h。
       if (s.purpose === 'restock') {
-        const boxes = CFG.restockBoxesByStars[stars] ?? 1;
+        const boxes = quit ? Math.floor((CFG.restockBoxesByStars[stars] ?? 1) / 2) : (CFG.restockBoxesByStars[stars] ?? 1);
         const stock = getStock(user.id, s.shopKey);
         const hoursAdded = Math.min(CFG.shelfFullHours - stock.stock_hours, boxes * CFG.boxHours);
         const perMin = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === s.shopKey)?.eps || 0) * 60;
         const cost = Math.ceil(perMin * CFG.restockCostMin * CFG.restockCostRate * (hoursAdded / CFG.shelfFullHours));
         let p = applyDelta(p0, {cash: -cost}, 'restock', s.shopKey, idemKey);
-        // 新鲜度（结算 V1）：仅生鲜超市/美妆精品店三星 ×2；其余星/其余店 0
-        const freshnessGained = (stars >= 3 && CFG.minigameFreshness.shops.includes(s.shopKey)) ? CFG.minigameFreshness.threeStar : 0;
+        // 新鲜度（结算 V1）：仅生鲜超市/美妆精品店三星 ×2；退出局 ×1；其余星/其余店 0
+        const freshnessGained = (stars >= 3 && CFG.minigameFreshness.shops.includes(s.shopKey)) ? (quit ? 1 : CFG.minigameFreshness.threeStar) : 0;
         if (freshnessGained) addMaterial(user.id, 'freshness', freshnessGained);
         setStock(user.id, s.shopKey, stock.stock_hours + hoursAdded, t);
-        q.insRecord.run(user.id, s.gameKey, s.shopKey, computed, stars, 0, t);
-        p = grantExp(p, expGained); // 阅历按星给（TEST-004：1★ 10 / 2★ 15 / 3★ 20 / 0★ 0）
+        if (!quit) q.insRecord.run(user.id, s.gameKey, s.shopKey, computed, stars, 0, t);
+        p = grantExp(p, expGained); // 阅历按星给（TEST-004：1★ 10 / 2★ 15 / 3★ 20 / 0★ 0；退出局减半）
         bumpDaily(user.id, 'minigame_2');
         refreshMainTasks(user.id);
         const after = getStock(user.id, s.shopKey);
-        return {score: computed, stars, boxes_received: boxes, hours_added: hoursAdded, stock_hours: after.stock_hours, restock_cost: cost, freshness_gained: freshnessGained, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward_left: doubleLeftAfter};
+        return {score: computed, stars, boxes_received: boxes, hours_added: hoursAdded, stock_hours: after.stock_hours, restock_cost: cost, freshness_gained: freshnessGained, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward_left: doubleLeftAfter, quit};
       }
-      const doubleReward = playedToday < doublePerDay;
+      const doubleReward = quit ? false : playedToday < doublePerDay;
       const hourly = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === s.shopKey)?.eps || 0) * 3600;
       const baseCash = Math.ceil(hourly * (CFG.minigameCashPct[stars] ?? 0));
-      const cashEarned = doubleReward ? baseCash * 2 : baseCash;
-      const repGain = stars >= 3 ? 10 : 0;
-      const randomMatGained = stars >= 3 ? 1 : 0;
-      const freshnessGained = (stars >= 3 && CFG.minigameFreshness.shops.includes(s.shopKey)) ? CFG.minigameFreshness.threeStar : 0;
-      q.insRecord.run(user.id, s.gameKey, s.shopKey, computed, stars, cashEarned, t);
+      const cashEarned = quit ? Math.ceil(baseCash / 2) : (doubleReward ? baseCash * 2 : baseCash);
+      const repGain = stars >= 3 ? (quit ? 5 : 10) : 0;
+      const randomMatGained = quit ? 0 : (stars >= 3 ? 1 : 0);
+      const freshnessGained = (stars >= 3 && CFG.minigameFreshness.shops.includes(s.shopKey)) ? (quit ? 1 : CFG.minigameFreshness.threeStar) : 0;
+      if (!quit) q.insRecord.run(user.id, s.gameKey, s.shopKey, computed, stars, cashEarned, t);
       let p = applyDelta(p0, {cash: cashEarned, reputation: repGain}, 'minigame', sessionId, idemKey);
       addEarned(user.id, cashEarned);
       if (randomMatGained) grantMaterials(user.id, {random_material: 1});
@@ -3226,7 +3231,7 @@ export function createGame(db, {now, audit}) {
       bumpDaily(user.id, 'minigame_2');
       refreshMainTasks(user.id);
       const best = q.bestScore.get(user.id, s.gameKey);
-      return {score: computed, stars, cash_earned: cashEarned, reputation_gained: repGain, random_material_gained: randomMatGained, freshness_gained: freshnessGained, best_score: best ? best.score : computed, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward: doubleReward, double_reward_left: doubleLeftAfter};
+      return {score: computed, stars, cash_earned: cashEarned, reputation_gained: repGain, random_material_gained: randomMatGained, freshness_gained: freshnessGained, best_score: best ? best.score : computed, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward: doubleReward, double_reward_left: doubleLeftAfter, quit};
     }, () => {
       const p = q.profile.get(user.id);
       return {score: 0, stars: 0, cash_earned: 0, reputation_gained: 0, random_material_gained: 0, freshness_gained: 0, best_score: 0, exp_gained: 0, cash: p.cash, exp: p.exp, level: p.level, double_reward: false, double_reward_left: 0};
