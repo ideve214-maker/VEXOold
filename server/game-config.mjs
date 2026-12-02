@@ -356,7 +356,7 @@ export const GAME_CONFIG = {
     starlight: {material: 'star_shard', cost: 50, cardKey: 'starlight_card'},
     charm: {material: 'charm_fragment', cost: 20, cardKey: 'charm_card'},
   },
-  artistCharmAtTier: {1: 0, 2: 100, 3: 300, 4: 800, 5: 1800}, // 艺人获得时魅力 = 档门槛值
+  artistCharmAtTier: {1: 0, 2: 300, 3: 800, 4: 1800, 5: 3500, 6: 6000, 7: 10000, 8: 10000, 9: 50000, 10: 100000, 11: 400000}, // 艺人获得时魅力 = 档门槛值（V3 11 档，与 artistTiers 同值）
   seriesConfig: [
     {id: 'zhiyeliren', name: '职业丽人', fragmentId: 101033, members: [
       {key: 'suqing', kind: 'staff', name: '苏晴', tier: 4},
