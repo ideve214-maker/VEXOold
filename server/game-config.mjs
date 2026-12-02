@@ -189,6 +189,24 @@ export const GAME_CONFIG = {
   // 工厂/关卡（mock FACTORY + 工厂 V5.1 公式，契约 V1.4）：单厂生鲜食品厂；收入 = incomePerSec × 等级/秒；
   // 气泡上限 bubbleCapSec（2 小时产出，客户端 levels 视图同口径按 2 小时封顶）；按压 120 次/级
   factory: {key: 'factory_1', name: '生鲜食品厂', pressesPerLevel: 120, incomePerSec: 2, bubbleCapSec: 7200},
+  // Boss 战 V1（boss-battle-v1.md + boss-battle-numbers-v1.md + boss-hp-fix-v1.md (b)，主聊 2026-12-03 00:37 定 (b)）：
+  // 每关满 120 次按压进 Boss 战（不直接升关），Boss 血归零才升关（+20 阅历）；玩家血归零卡住，Boss 血不重置；
+  // 再打一次只回满玩家血，不动 Boss 血。玩家攻击力 = 1 + 身份等级 × 0.1（小数）；玩家血上限 = 100 + 身份等级；
+  // Boss 每 10 秒攻击一次（技能伤害按档），懒结算。Boss 血 (b)：100/200/500/1000/1400/3000/3000。
+  // Boss 名/技能/立绘与 files/art/boss/boss_01..07 对应。
+  boss: {
+    attackIntervalSec: 10, expOnWin: 20,
+    attackBase: 1, attackPerLevel: 0.1, playerHpBase: 100, playerHpPerLevel: 1,
+    bands: [
+      {maxLevel: 10, key: 'boss_01', name: '生鲜大亨', skill: '生鲜降价', image: 'boss_01_生鲜大亨.png', hp: 100, skillDamage: 2},
+      {maxLevel: 20, key: 'boss_02', name: '服装巨头', skill: '服装打折', image: 'boss_02_服装巨头.png', hp: 200, skillDamage: 2},
+      {maxLevel: 30, key: 'boss_03', name: '玩具霸主', skill: '玩具降价', image: 'boss_03_玩具霸主.png', hp: 500, skillDamage: 3},
+      {maxLevel: 50, key: 'boss_04', name: '甜品女王', skill: '甜品降价', image: 'boss_04_甜品女王.png', hp: 1000, skillDamage: 3},
+      {maxLevel: 100, key: 'boss_05', name: '美妆巨头', skill: '美妆降价', image: 'boss_05_美妆巨头.png', hp: 1400, skillDamage: 5},
+      {maxLevel: 150, key: 'boss_06', name: '商场巨头', skill: '商场降价', image: 'boss_06_商场巨头.png', hp: 3000, skillDamage: 5},
+      {maxLevel: 300, key: 'boss_07', name: '时尚大亨', skill: '时尚降价', image: 'boss_07_时尚大亨.png', hp: 3000, skillDamage: 10},
+    ],
+  },
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 的 5 分钟/3 分钟作废）：
   // 月卡/年卡都是一秒按一次；年卡只要在线就按（任意界面），月卡必须待在工厂界面才按（离开停）。
   // 按压次数无每日上限——用户 2026-12-02 23:44 定：120 次是每关的按压数（满 120 升关），
