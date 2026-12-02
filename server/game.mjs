@@ -269,8 +269,8 @@ export function createGame(db, {now, audit}) {
     blockIds: db.prepare('SELECT CASE WHEN blocker_id=? THEN blocked_id ELSE blocker_id END AS bid FROM blocks WHERE blocker_id=? OR blocked_id=?'),
     // TEST-005：人气不再读 game_mall.popularity——该列插入写 0 后无任何路径更新，榜上恒 0。
     // 人气实时算，口径 = 商场等级提案 §二：Σ店等级×2000 + 人才数×5000 + 艺人总魅力。
-    boardMallAll: db.prepare('SELECT p.user_id, COALESCE(m.mall_level,1) AS mall_level, (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=p.user_id) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=p.user_id) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=p.user_id) AS popularity, p.cash + COALESCE(s.spent,0) AS assets FROM game_profiles p LEFT JOIN game_mall m ON m.user_id=p.user_id LEFT JOIN (SELECT user_id, COALESCE(SUM(total_upgrade_spent),0) AS spent FROM game_shops GROUP BY user_id) s ON s.user_id=p.user_id'),
-    profileIds: db.prepare('SELECT user_id FROM game_profiles'),
+    boardMallAll: db.prepare('SELECT p.user_id, p.level, COALESCE(m.mall_level,1) AS mall_level, (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=p.user_id) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=p.user_id) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=p.user_id) AS popularity, p.cash + COALESCE(s.spent,0) AS assets FROM game_profiles p LEFT JOIN game_mall m ON m.user_id=p.user_id LEFT JOIN (SELECT user_id, COALESCE(SUM(total_upgrade_spent),0) AS spent FROM game_shops GROUP BY user_id) s ON s.user_id=p.user_id'),
+    profileIds: db.prepare('SELECT user_id, level FROM game_profiles'),
     // 系列系统 V1.5（#28–#31）：碎片数以 game_materials 为准，game_series 只记卡/集齐/加成旗标
     seriesOne: db.prepare('SELECT * FROM game_series WHERE user_id=? AND series_id=?'),
     seriesCompleted: db.prepare('SELECT series_id FROM game_series WHERE user_id=? AND completed=1'),
@@ -3456,26 +3456,28 @@ export function createGame(db, {now, audit}) {
     const nick = id => names.get(id) || ('用户' + id);
     if (board === 'income') {
       const rows = [];
-      for (const {user_id} of q.profileIds.all()) {
-        rows.push({user_id, nickname: nick(user_id), value: round4(loadEconomy(user_id).epsTotal)});
+      for (const {user_id, level} of q.profileIds.all()) {
+        rows.push({user_id, nickname: nick(user_id), value: round4(loadEconomy(user_id).epsTotal), level});
       }
       rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
       return assignRanks(rows, r => r.value);
     }
     if (board === 'friends') {
       // 好友榜是每人自己的朋友圈：自己 + 已接受的 VEXO 双向好友（拉黑的排除），只排玩过游戏的（有档案才有人气值）
+      // value 口径 = 人气值（契约 §A17：好友排行只排好友、按人气值；与人气榜同一数，取自 boardMallAll 的实时人气公式）
       const blocked = new Set(q.blockIds.all(userId, userId, userId).map(r => r.bid));
       const ids = new Set([userId]);
       for (const r of q.friendIds.all(userId, userId, userId)) if (!blocked.has(r.fid)) ids.add(r.fid);
       const pop = new Map(q.boardMallAll.all().map(r => [r.user_id, r.popularity]));
       const rows = [...ids]
-        .filter(id => q.profile.get(id))
-        .map(id => ({user_id: id, nickname: nick(id), value: pop.get(id) || 0}));
+        .map(id => q.profile.get(id))
+        .filter(Boolean)
+        .map(p => ({user_id: p.user_id, nickname: nick(p.user_id), value: pop.get(p.user_id) || 0, level: p.level}));
       rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
       return assignRanks(rows, r => r.value);
     }
     const rows = q.boardMallAll.all().map(r => ({
-      user_id: r.user_id, nickname: nick(r.user_id),
+      user_id: r.user_id, nickname: nick(r.user_id), level: r.level,
       mall_level: r.mall_level, popularity: r.popularity, assets: r.assets,
       value: board === 'mall' ? r.mall_level : r.popularity,
     }));
@@ -3551,8 +3553,8 @@ export function createGame(db, {now, audit}) {
       } else {
         const rows = computeBoard(board, null, names);
         ranked = rows.length;
-        // 上轮排行快照（冲榜活动页“上轮排行”用）：前 N 名的用户/昵称/分数/名次，结算时固化，事后榜值再变也不改
-        top = rows.slice(0, CFG.leaderboardTopN).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value, rank: r.rank}));
+        // 上轮排行快照（冲榜活动页“上轮排行”用）：前 N 名的用户/昵称/分数/名次/等级，结算时固化，事后榜值再变也不改
+        top = rows.slice(0, CFG.leaderboardTopN).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value, rank: r.rank, level: r.level}));
         for (const r of rows) {
           const reward = rewardForRank(r.rank, board, snap);
           if (!reward) continue;
@@ -3606,7 +3608,7 @@ export function createGame(db, {now, audit}) {
     maybeSettleRounds();
     ensureProfile(user.id);
     const rows = computeBoard(board, user.id);
-    const top = rows.slice(0, CFG.leaderboardTopN).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value}));
+    const top = rows.slice(0, CFG.leaderboardTopN).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value, level: r.level}));
     const idx = rows.findIndex(r => r.user_id === user.id);
     let myRank = null, gap = 0;
     if (idx >= 0) {
