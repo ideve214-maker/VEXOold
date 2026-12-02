@@ -4,7 +4,8 @@
 // 覆盖：①无卡不可用（available=false，拨时间也不按压）；②月卡 1 秒/次（工厂页读才补算，state() 不补算）；
 // ③年卡 1 秒/次（工厂页 + 主界面读都补算）；④开关关掉不按压、重开不补算关着期间；
 // ⑤钞票不够停、不透支；⑥无每日上限（用户 2026-12-02 23:44 定：120 次是每关的按压数，
-// 不是每天的上限；PRESS_DAILY_CAP 已删，每按一次都给经验）；⑦自动按压满 120 升关；⑧手动 100 + 自动补 150（全补，升两关）。
+// 不是每天的上限；PRESS_DAILY_CAP 已删，每按一次都给经验）；⑦自动按压满 120 到 Boss 门停住；
+// ⑧手动 100 + 自动补到门停住，打赢升关后自动续上（Boss 战 V1：满 120 次进 Boss 战，不直接升关）。
 // 时间可控（createApp clock）：2026-12-02 08:00 上海时间起，+10h 不跨天，每日上限计数稳定。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,6 +52,19 @@ const giveMonthly = uid => setProfile(uid, {monthly_expires_at: nowMs + 30 * DAY
 const giveYearly = uid => setProfile(uid, {yearly_expires_at: nowMs + 365 * DAY});
 const giveCash = (uid, n) => setProfile(uid, {cash: n});
 const pressesOf = async tok => (await levels(tok)).j.factories[0].presses;
+// Boss 战 V1：打赢当前 Boss（攻击 = 1 + 身份等级×0.1，L1 Boss 100 血），返回打赢那次的响应
+const killBoss = async (tok, uid) => {
+  const lvl = prof(uid).level;
+  const n = Math.ceil(100 / (1 + lvl * 0.1));
+  let last;
+  for (let i = 0; i < n; i++) {
+    last = await call('POST', '/api/game/boss/attack', {idem_key: idem()}, tok);
+    assert.equal(last.s, 200, JSON.stringify(last.j));
+  }
+  assert.equal(last.j.status, 'won');
+  assert.equal(last.j.leveled_up, true);
+  return last;
+};
 
 test('无卡：auto_rd.available=false，拨时间也不按压', async () => {
   const {tok, uid} = await regUser(1);
@@ -163,41 +177,55 @@ test('钞票不够：自动停，不透支；有钱后恢复', async () => {
   assert.equal(await pressesOf(tok), 1, '有钱后恢复按压');
 });
 
-test('无每日上限：手动 120 升关后继续按压仍成功；自动继续补算', async () => {
+test('无每日上限：手动 120 到 Boss 门（不升关）、打赢升关后自动继续补算', async () => {
   const {tok, uid} = await regUser(7);
   giveCash(uid, 1000000);
   giveMonthly(uid);
   await levels(tok); // 锚定（不按压）
+  let last;
   for (let i = 1; i <= 120; i++) {
-    const r = await press(tok);
-    assert.equal(r.s, 200, JSON.stringify(r.j));
+    last = await press(tok);
+    assert.equal(last.s, 200, JSON.stringify(last.j));
   }
+  assert.equal(last.j.boss_gate, true, '第 120 次进 Boss 战，不升关');
+  assert.equal(last.j.leveled_up, false);
   const over = await press(tok);
-  assert.equal(over.s, 200, JSON.stringify(over.j));
-  assert.equal(over.j.level, 2, '升关后第 121 次仍成功');
-  assert.equal(over.j.presses, 1);
-  assert.equal(over.j.partner_exp_gained, 10, 'L1–10 档，升关后继续 +10');
+  assert.equal(over.s, 400, '门口再按压 400 BOSS_GATE');
+  assert.equal(over.j.error.code, 'BOSS_GATE');
+  await killBoss(tok, uid); // 打赢 Boss 升关
+  const l0 = await levels(tok);
+  assert.equal(l0.j.factories[0].level, 2, '打赢 Boss 升 1 关');
+  assert.equal(l0.j.factories[0].presses, 0);
   advance(60 * 1000);
   const l = await levels(tok);
-  assert.equal(l.j.factories[0].level, 2, '120 次升 1 级');
-  assert.equal(l.j.factories[0].presses, 61, '手动 121 + 自动 60');
-  assert.equal(l.j.auto_rd.presses_today, 181, '当日流水 181，无上限');
+  assert.equal(l.j.factories[0].level, 2);
+  assert.equal(l.j.factories[0].presses, 60, '打赢后自动续上 60 次');
+  assert.equal(l.j.auto_rd.presses_today, 180, '当日流水 180（手动 120 + 自动 60），无上限');
+  assert.equal(matCount(uid, 'partner_exp'), 1800, 'L1–10 档 180 次 × 10');
 });
 
-test('自动按压满 120 升关（120 秒一次补算，2 分钟按完）', async () => {
+test('自动按压到 Boss 门停住（120 秒一次补算，2 分钟按完 120 次）；打赢后自动续上', async () => {
   const {tok, uid} = await regUser(8);
   giveCash(uid, 100000);
   giveMonthly(uid);
   await levels(tok); // 锚定
   advance(120 * 1000);
   const l = await levels(tok);
-  assert.equal(l.j.factories[0].level, 2, '120 次自动按压升 1 级');
-  assert.equal(l.j.factories[0].presses, 0);
+  assert.equal(l.j.factories[0].level, 1, '120 次自动按压到 Boss 门，不升关');
+  assert.equal(l.j.factories[0].presses, 120);
+  assert.equal(l.j.factories[0].boss.status, 'fighting');
   assert.equal(l.j.auto_rd.presses_today, 120);
   assert.equal(matCount(uid, 'partner_exp'), 1200, 'L1–10 每次 +10，120 次 = 1200');
+  await killBoss(tok, uid);
+  const l2 = await levels(tok);
+  assert.equal(l2.j.factories[0].level, 2, '打赢 Boss 升 1 级');
+  assert.equal(l2.j.factories[0].presses, 0);
+  advance(5 * 1000);
+  const l3 = await levels(tok);
+  assert.equal(l3.j.factories[0].presses, 5, '打赢后自动续上');
 });
 
-test('手动 100 + 自动补 150：无上限，自动全补，升两关', async () => {
+test('手动 100 + 自动补到 Boss 门：无上限，自动补到 120 停住；打赢升关后自动续上', async () => {
   const {tok, uid} = await regUser(9);
   giveCash(uid, 1000000);
   giveMonthly(uid);
@@ -206,13 +234,21 @@ test('手动 100 + 自动补 150：无上限，自动全补，升两关', async 
     const r = await press(tok);
     assert.equal(r.s, 200, JSON.stringify(r.j));
   }
-  advance(150 * 1000); // 应到 150 次，全补：手动 100 + 自动 150 = 250，升两关（120+120）余 10
+  advance(150 * 1000); // 应到 150 次：补到 120 建 Boss，剩下 30 次被门拦住
   const l = await levels(tok);
-  assert.equal(l.j.factories[0].level, 3, '250 次升两关');
-  assert.equal(l.j.factories[0].presses, 10, '250 − 240 = 10');
-  assert.equal(l.j.auto_rd.presses_today, 250);
-  assert.equal(matCount(uid, 'partner_exp'), 2500, 'L1–10 档 250 次 × 10');
+  assert.equal(l.j.factories[0].level, 1, '补到门不升关');
+  assert.equal(l.j.factories[0].presses, 120);
+  assert.equal(l.j.factories[0].boss.status, 'fighting');
+  assert.equal(l.j.auto_rd.presses_today, 120, '手动 100 + 自动 20 = 120');
+  assert.equal(matCount(uid, 'partner_exp'), 1200, 'L1–10 档 120 次 × 10');
+  await killBoss(tok, uid);
+  advance(60 * 1000);
+  const l2 = await levels(tok);
+  assert.equal(l2.j.factories[0].level, 2);
+  assert.equal(l2.j.factories[0].presses, 60, '打赢后自动续上 60 次');
+  assert.equal(l2.j.auto_rd.presses_today, 180);
+  assert.equal(matCount(uid, 'partner_exp'), 1800);
   const after = await press(tok);
   assert.equal(after.s, 200, JSON.stringify(after.j));
-  assert.equal(after.j.presses, 11, '到 250 次后手动仍可按');
+  assert.equal(after.j.presses, 61, '续上后手动仍可按');
 });
