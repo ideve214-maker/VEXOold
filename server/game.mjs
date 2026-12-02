@@ -159,6 +159,11 @@ export function createGame(db, {now, audit}) {
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
     gachaFreeGet: db.prepare('SELECT * FROM game_gacha_free WHERE user_id=? AND day_key=?'),
     gachaFreeUse: db.prepare('INSERT INTO game_gacha_free(user_id,day_key,free_used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET free_used=free_used+1'),
+    // 福利在线时长服务端记（2026-12-02 主聊派单，迁移 088）：每天一行，seconds = 当天已累积在线秒数。
+    onlineGet: db.prepare('SELECT * FROM game_online_daily WHERE user_id=? AND day_key=?'),
+    onlineIns: db.prepare('INSERT INTO game_online_daily(user_id,day_key,seconds,last_seen_at) VALUES(?,?,0,?)'),
+    onlineAdd: db.prepare('UPDATE game_online_daily SET seconds=?, last_seen_at=? WHERE user_id=? AND day_key=?'),
+    onlineTouch: db.prepare('UPDATE game_online_daily SET last_seen_at=? WHERE user_id=? AND day_key=?'),
     // 补签周 cap：本周（周一至今天，上海日期）已领的补签次数
     makeupWeekCount: db.prepare("SELECT COUNT(*) AS n FROM game_tasks WHERE user_id=? AND task_key='checkin_makeup' AND status='claimed' AND day_key>=?"),
     // 礼包码玩家兑换（POST /api/game/street/redeem）：game_gift_redemptions 的 UNIQUE(code,user_id)
@@ -1031,6 +1036,32 @@ export function createGame(db, {now, audit}) {
     return null;
   }
 
+  // ---- 福利在线时长服务端记（2026-12-02 主聊派单，迁移 088）----
+  // 之前在线时长只靠客户端本地计时，换设备/清缓存就归零，当天该档点不了，直到重新攒够。
+  // 改成服务端记：每次游戏接口调用（gameAuth 里调 touchOnline）累积一次——与上次调用间隔
+  // <= 5 分钟的计入在线秒数；间隔太长说明人走了，不计，只更新 last_seen_at。
+  // 注意：不用 game_profiles.last_seen_at，那是离线结算的窗口起点，动了会坏离线收入，这里单独记一份。
+  // state() 返回 online_seconds_today / online_minutes_today，前端用服务端值当准数，本地计时只当后备。
+  // 领奖口不验时长（前端 B 组已定：服务端不验时长，客户端是唯一一道关，不会卡住合法领取；本批只记时长、不加门禁）。
+  const ONLINE_GAP_MAX_MS = 5 * 60 * 1000;
+  function touchOnline(userId, t) {
+    t = t || now();
+    const today = dayKey(t);
+    const row = q.onlineGet.get(userId, today);
+    if (!row) { q.onlineIns.run(userId, today, t); return; }
+    const gap = t - row.last_seen_at;
+    if (gap > 0 && gap <= ONLINE_GAP_MAX_MS) {
+      q.onlineAdd.run(row.seconds + Math.floor(gap / 1000), t, userId, today);
+    } else if (gap > 0) {
+      q.onlineTouch.run(t, userId, today);
+    }
+    // gap <= 0（同毫秒/时钟回拨）：不动
+  }
+  function onlineToday(userId, t) {
+    const row = q.onlineGet.get(userId, dayKey(t));
+    return row ? row.seconds : 0;
+  }
+
   function state(user) {
     return withTx(() => {
       ensureProfile(user.id);
@@ -1104,7 +1135,8 @@ export function createGame(db, {now, audit}) {
         const def = blindboxPrizeDef(r.item_key) || {};
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
-      return {total_assets, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id)};
+      const onlineSeconds = onlineToday(user.id, now());
+      return {total_assets, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id)};
     });
   }
 
@@ -3363,6 +3395,7 @@ export function createGame(db, {now, audit}) {
     profile, state, backpack, levels, levelsCollect, levelsPress, mall, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
+    touchOnline,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
     film, filmShoot, filmPromote,
