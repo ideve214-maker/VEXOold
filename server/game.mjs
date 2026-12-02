@@ -1346,7 +1346,7 @@ export function createGame(db, {now, audit}) {
   // 打理 = 资质 × 星级 × 0.01% × 打理等级（只加派驻的那家店）；休假伙伴两项都不加。旧“对口全额/不对口一半”口径随两技能作废。
   // 每日收益加成上限（资质 × 星级 × 店等级 × 1,000 钞票/天）按费率折算进 eps：上限 ÷ 86400 秒，逐人每店封顶（委派+打理合计封顶）。
   // 年卡离线 +20% 与收益 ×2 都不进这个池：离线结算时单独乘系数，见 settleOffline；进货成本按本函数的基础收益算（OQ-16）。
-  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0) {
+  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0, mallBonusFrac = 0) {
     const cfg = CFG.shops[shopRow.shop_key];
     const base = cfg.baseCashPerMin * growthMultiplier(shopRow.level) / 60;
     const itemLv = (itemsByShop[shopRow.shop_key] || []).reduce((s, r) => s + r.level, 0);
@@ -1366,7 +1366,8 @@ export function createGame(db, {now, audit}) {
     }
     // 艺人店铺加成（§C2/§J 影视城落地）：全部已拥有艺人的 shopBonusPct 相加进 +300% 池（与派工/设备加成相加、不连乘）
     // 会馆派遣加成（Guild V1.2 §九）：管理层人才能力值 / 40,000 % 求和，同样进 +300% 池（超了不溢出）。
-    bonus += artistShopBonusFrac + guildBonusFrac;
+    // 商场加成（商场升级 V1 §2.4，主聊 2026-12-02 22:23 定进 eps）：商场等级 ×1%，同样进 +300% 池；Lv.1 +1%，Lv.100 +100%。
+    bonus += artistShopBonusFrac + guildBonusFrac + mallBonusFrac;
     bonus = Math.min(bonus, CFG.bonusCap);
     return base * (1 + bonus);
   }
@@ -1394,7 +1395,12 @@ export function createGame(db, {now, audit}) {
     // 会馆派遣加成（Guild V1.2 §九）：管理层 % 总和（能力值 / 40,000 %），进 +300% 池；未加会馆为 0。
     const myGuild = myGuildRow(userId);
     const guildBonusFrac = myGuild ? guildDispatchBonusPct(myGuild.guild_id) / 100 : 0;
-    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus, guildBonusFrac)}));
+    // 商场加成（商场升级 V1 §2.4，主聊 2026-12-02 22:23 定进 eps）：商场等级 ×1%（Lv.1 +1%），进 +300% 池，与会馆加成相加、不连乘。
+    // 注意：这里只读不建行（q.mallOne.get，缺行当 1 级）——loadEconomy 是热路径读口，建行会改写 game_mall 的存在性：
+    // settleOneDay 的新人保护看 mallLevel（≤3 级免清算），测试用 INSERT OR IGNORE 置 5 级的前提就是行还不存在；用 mallLevelOf/getMall 在此建行会把新人保护误触发（2026-12-02 清算测试实测：行被提前建出 → mall 1 级 → 免清算 → warn_red）。
+    const mallRow = q.mallOne.get(userId);
+    const mallBonusFrac = ((mallRow && mallRow.mall_level) || 1) / 100;
+    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus, guildBonusFrac, mallBonusFrac)}));
     const epsTotal = epsByShop.reduce((a, b) => a + b.eps, 0);
     // 工厂收入进总收入（2026-12-02 用户定）：工厂产量 2/秒 × 级别加进玩家每秒总收入，
     // 和店铺收入一起算总 eps，只走主界面一个一键收取。epsTotal 仍是纯店铺口径——
@@ -1941,8 +1947,8 @@ export function createGame(db, {now, audit}) {
 
   // 商场读（#19，§A1/§E2）：人气实时算（与榜单同口径，超上限部分照常显示）；
   // 人气上限 = 10 万 × 等级；店铺上限 = min(6 + (等级−1)/5 取整, 已定义店数）；升级费 = 全部店铺当前每分钟总收益 × (60 + 2×(等级−1)) 分钟；
-  // 人气条件用人气 = min(算出的人气, 人气上限）（OQ-02）。income_bonus_pct 返 0：epsOf 暂无商场加成项（与 mock D2 一致），
-  // §A1 的 +1%/级待主聊定是否进 eps（会动全部收益基线，本批不动）。
+  // 人气条件用人气 = min(算出的人气, 人气上限）（OQ-02）。income_bonus_pct = 商场等级 ×1%（商场升级 V1 §2.4，主聊 2026-12-02 22:23 定进 eps，
+  // 与宴会/会馆加成同进 +300% 池相加）；升级费里的每分钟总收益含商场加成（设计 §2.2 明文）。
   function mall(user) {
     return withTx(() => {
       const p = ensureProfile(user.id);
@@ -1958,9 +1964,43 @@ export function createGame(db, {now, audit}) {
       const popRequired = 50000 * lvl;
       const popForCond = Math.min(pop, cap);
       return {mall_level: lvl, popularity: pop, popularity_cap: cap, shop_limit, shop_limit_defined: defined,
-        income_bonus_pct: 0,
+        income_bonus_pct: lvl,
         upgrade: {cash_cost: cashCost, diamond_cost: diamondCost, popularity_required: popRequired,
           can_upgrade: popForCond >= popRequired && p.cash >= cashCost && p.diamond >= diamondCost}};
+    });
+  }
+
+  // 商场升级（商场升级 V1 §四，主聊 2026-12-02 22:23 派单）：扣钞票 + 钻石，商场等级 +1。
+  // 校验顺序：满级 → 人气 → 钞票 → 钻石（与 mall() 的 can_upgrade 同序）；幂等走 writeOp（重复点不重复扣费）。
+  // 人气门用人气 = min(算出的人气, 人气上限）（OQ-02，与 mall() 同口径）；升级费与 mall() 同公式（含商场加成的每分钟总收益）。
+  function mallUpgrade(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      const p = ensureProfile(user.id);
+      const lvl = getMall(user.id).mall_level;
+      if (lvl >= 100) fail(400, 'MALL_MAX_LEVEL', '商场已满级');
+      const pop = q.popularityOf.get(user.id, user.id, user.id).popularity;
+      const cap = 100000 * lvl;
+      const popRequired = 50000 * lvl;
+      if (Math.min(pop, cap) < popRequired) fail(400, 'POPULARITY_LOW', '商场人气不够');
+      const totalPerMin = loadEconomy(user.id).epsTotal * 60;
+      const cashCost = Math.ceil(totalPerMin * (60 + 2 * (lvl - 1)));
+      const diamondCost = lvl < 10 ? 0 : lvl < 30 ? 50 : lvl < 50 ? 100 : lvl < 70 ? 150 : lvl < 90 ? 200 : 300;
+      if (p.cash < cashCost) fail(400, 'CASH_SHORT', '钞票不足');
+      if (p.diamond < diamondCost) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+      const p2 = applyDelta(p, {cash: -cashCost, diamond: -diamondCost}, 'mall_upgrade', `mall:${lvl}`, idemKey);
+      q.updMallLevel.run(lvl + 1, user.id);
+      const newLvl = lvl + 1;
+      return {mall_level: newLvl, popularity: pop, popularity_cap: 100000 * newLvl,
+        shop_limit: Math.min(6 + Math.floor((newLvl - 1) / 5), Object.keys(CFG.shops).length),
+        cash: p2.cash, diamond: p2.diamond};
+    }, () => {
+      const lvl = getMall(user.id).mall_level;
+      const p = q.profile.get(user.id);
+      const pop = q.popularityOf.get(user.id, user.id, user.id).popularity;
+      return {mall_level: lvl, popularity: pop, popularity_cap: 100000 * lvl,
+        shop_limit: Math.min(6 + Math.floor((lvl - 1) / 5), Object.keys(CFG.shops).length),
+        cash: p.cash, diamond: p.diamond};
     });
   }
 
@@ -4156,7 +4196,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, mall, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
