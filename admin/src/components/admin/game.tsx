@@ -1340,18 +1340,38 @@ function TierTable(props: {
   );
 }
 
+/** 4 榜各自的档位表（契约 §A17/§E3 拆分后：mall/popularity/income/friends 各一套；旧形状 public/friends 读到时按 public 给三榜各填一份）。 */
+const REWARD_BOARDS = ["mall", "popularity", "income", "friends"] as const;
+type RewardBoard = (typeof REWARD_BOARDS)[number];
+const REWARD_BOARD_LABELS: Record<RewardBoard, string> = {
+  mall: "商场榜",
+  popularity: "人气榜",
+  income: "收益榜",
+  friends: "好友榜",
+};
+const V6_TIERS: Record<RewardBoard, RewardTierEdit[]> = {
+  mall: REWARDS_V6_PUBLIC.map(tierToEdit),
+  popularity: REWARDS_V6_PUBLIC.map(tierToEdit),
+  income: REWARDS_V6_PUBLIC.map(tierToEdit),
+  friends: REWARDS_V6_FRIENDS.map(tierToEdit),
+};
+const V6_BEYOND: Record<RewardBoard, string> = {
+  mall: String(REWARDS_V6_BEYOND_PUBLIC_CASH),
+  popularity: String(REWARDS_V6_BEYOND_PUBLIC_CASH),
+  income: String(REWARDS_V6_BEYOND_PUBLIC_CASH),
+  friends: String(REWARDS_V6_BEYOND_FRIENDS_CASH),
+};
+const cloneTiers = (src: Record<RewardBoard, RewardTierEdit[]>): Record<RewardBoard, RewardTierEdit[]> =>
+  Object.fromEntries(REWARD_BOARDS.map((b) => [b, src[b].map((t) => ({ ...t }))])) as Record<RewardBoard, RewardTierEdit[]>;
+
 function RewardsTab() {
   const flash = useAdmin((s) => s.flash);
   const [scope, setScope] = useState("all");
-  const [pub, setPub] = useState<RewardTierEdit[]>(() => REWARDS_V6_PUBLIC.map(tierToEdit));
-  const [fri, setFri] = useState<RewardTierEdit[]>(() => REWARDS_V6_FRIENDS.map(tierToEdit));
-  const [beyondPub, setBeyondPub] = useState(String(REWARDS_V6_BEYOND_PUBLIC_CASH));
-  const [beyondFri, setBeyondFri] = useState(String(REWARDS_V6_BEYOND_FRIENDS_CASH));
-  const [defaults, setDefaults] = useState<{ pub: RewardTierEdit[]; fri: RewardTierEdit[]; beyondPub: string; beyondFri: string }>({
-    pub: REWARDS_V6_PUBLIC.map(tierToEdit),
-    fri: REWARDS_V6_FRIENDS.map(tierToEdit),
-    beyondPub: String(REWARDS_V6_BEYOND_PUBLIC_CASH),
-    beyondFri: String(REWARDS_V6_BEYOND_FRIENDS_CASH),
+  const [tiers, setTiers] = useState<Record<RewardBoard, RewardTierEdit[]>>(() => cloneTiers(V6_TIERS));
+  const [beyond, setBeyond] = useState<Record<RewardBoard, string>>(() => ({ ...V6_BEYOND }));
+  const [defaults, setDefaults] = useState<{ tiers: Record<RewardBoard, RewardTierEdit[]>; beyond: Record<RewardBoard, string> }>({
+    tiers: cloneTiers(V6_TIERS),
+    beyond: { ...V6_BEYOND },
   });
   const [updatedAt, setUpdatedAt] = useState<unknown>(null);
   const [updatedBy, setUpdatedBy] = useState<string | null>(null);
@@ -1372,46 +1392,60 @@ function RewardsTab() {
       const body = rec(r.json);
       const rewards = body ? rec(body.rewards) : null;
       const d = body ? rec(body.defaults) : null;
-      const parseList = (v: unknown, fallback: unknown[]): RewardTierEdit[] =>
-        Array.isArray(v) && v.length > 0 ? v.map(tierToEdit) : fallback.map(tierToEdit);
-      const parseBeyond = (v: unknown, fallback: number): string => {
+      const toEdits = (v: unknown, fallback: RewardTierEdit[]): RewardTierEdit[] =>
+        Array.isArray(v) && v.length > 0 ? v.map(tierToEdit) : fallback.map((t) => ({ ...t }));
+      const parseBeyond = (v: unknown, fallback: string): string => {
         const b = rec(v);
         const n = b ? num(b.cash) : null;
-        return n == null ? String(fallback) : String(n);
+        return n == null ? fallback : String(n);
       };
-      const defPub = parseList(d?.public, REWARDS_V6_PUBLIC);
-      const defFri = parseList(d?.friends, REWARDS_V6_FRIENDS);
-      const defBeyond = rec(d?.beyond);
-      setDefaults({
-        pub: defPub,
-        fri: defFri,
-        beyondPub: parseBeyond(defBeyond?.public, REWARDS_V6_BEYOND_PUBLIC_CASH),
-        beyondFri: parseBeyond(defBeyond?.friends, REWARDS_V6_BEYOND_FRIENDS_CASH),
-      });
-      setPub(parseList(rewards?.public, REWARDS_V6_PUBLIC));
-      setFri(parseList(rewards?.friends, REWARDS_V6_FRIENDS));
-      const b = rec(rewards?.beyond);
-      setBeyondPub(parseBeyond(b?.public, REWARDS_V6_BEYOND_PUBLIC_CASH));
-      setBeyondFri(parseBeyond(b?.friends, REWARDS_V6_BEYOND_FRIENDS_CASH));
+      const parseAll = (src: Record<string, unknown> | null) => {
+        const pubList = toEdits(src?.public, V6_TIERS.mall);
+        const pubBeyond = parseBeyond(rec(src?.beyond)?.public, V6_BEYOND.mall);
+        const srcBeyond = rec(src?.beyond);
+        return {
+          tiers: {
+            mall: toEdits(src?.mall, pubList),
+            popularity: toEdits(src?.popularity, pubList),
+            income: toEdits(src?.income, pubList),
+            friends: toEdits(src?.friends, V6_TIERS.friends),
+          },
+          beyond: {
+            mall: parseBeyond(srcBeyond?.mall, pubBeyond),
+            popularity: parseBeyond(srcBeyond?.popularity, pubBeyond),
+            income: parseBeyond(srcBeyond?.income, pubBeyond),
+            friends: parseBeyond(srcBeyond?.friends, V6_BEYOND.friends),
+          },
+        };
+      };
+      const loaded = parseAll(rewards);
+      const defLoaded = parseAll(d);
+      setDefaults(defLoaded);
+      setTiers(loaded.tiers);
+      setBeyond(loaded.beyond);
       setUpdatedAt(body?.updated_at ?? null);
       setUpdatedBy(str(body?.updated_by));
       setLoadedFrom("server");
     })();
   }, []);
 
-  const needPub = scope !== "friends";
-  const needFri = scope !== "mall" && scope !== "popularity" && scope !== "income";
-  const pubTotal = tierVbTotal(pub);
-  const friTotal = tierVbTotal(fri);
+  const visibleBoards: RewardBoard[] = scope === "all" ? [...REWARD_BOARDS] : [scope as RewardBoard];
+  const vbTotals = Object.fromEntries(REWARD_BOARDS.map((b) => [b, tierVbTotal(tiers[b])])) as Record<RewardBoard, number>;
 
   const submit = () => {
-    const pubV = validateTiers(pub);
-    const friV = validateTiers(fri);
-    if (needPub && pubV.err) { setErr(pubV.err); return; }
-    if (needFri && friV.err) { setErr(friV.err); return; }
-    if (scope === "all" && (!/^\d*$/.test(beyondPub.trim()) || !/^\d*$/.test(beyondFri.trim()))) { setErr("1000 名外钞票须为非负整数"); return; }
+    let overLimit = false;
+    for (const b of visibleBoards) {
+      const v = validateTiers(tiers[b]);
+      if (v.err) { setErr(`${REWARD_BOARD_LABELS[b]}：${v.err}`); return; }
+      if (v.overLimit) overLimit = true;
+    }
+    if (scope === "all") {
+      for (const b of REWARD_BOARDS) {
+        if (!/^\d*$/.test(beyond[b].trim())) { setErr(`${REWARD_BOARD_LABELS[b]} 1000 名外钞票须为非负整数`); return; }
+      }
+    }
     setErr("");
-    setConfirm({ overLimit: (needPub && pubV.overLimit) || (needFri && friV.overLimit) });
+    setConfirm({ overLimit });
   };
 
   const doSave = async () => {
@@ -1419,13 +1453,12 @@ function RewardsTab() {
     setBusy(true);
     const body: Record<string, unknown> = { board: scope, idem_key: newIdemKey() };
     if (confirm.overLimit) body.confirm_over_limit = true;
-    if (needPub) body.public = pub.map(editToTier);
-    if (needFri) body.friends = fri.map(editToTier);
     if (scope === "all") {
-      body.beyond = {
-        public: { cash: Number(beyondPub) || 0 },
-        friends: { cash: Number(beyondFri) || 0 },
-      };
+      for (const b of REWARD_BOARDS) body[b] = tiers[b].map(editToTier);
+      body.beyond = Object.fromEntries(REWARD_BOARDS.map((b) => [b, { cash: Number(beyond[b]) || 0 }]));
+    } else {
+      const b = scope as RewardBoard;
+      body[b] = tiers[b].map(editToTier);
     }
     const r = await apiRequest("adminGameLeaderboardRewardsWrite", { method: "POST", body, timeoutMs: 15000 });
     setBusy(false);
@@ -1439,10 +1472,8 @@ function RewardsTab() {
   };
 
   const restoreDefaults = () => {
-    setPub(defaults.pub.map((t) => ({ ...t })));
-    setFri(defaults.fri.map((t) => ({ ...t })));
-    setBeyondPub(defaults.beyondPub);
-    setBeyondFri(defaults.beyondFri);
+    setTiers(cloneTiers(defaults.tiers));
+    setBeyond({ ...defaults.beyond });
     setScope("all");
     setErr("");
     setResult(null);
@@ -1463,24 +1494,23 @@ function RewardsTab() {
       </Card>
       <Card>
         <Seg value={scope} options={REWARD_SCOPES} onChange={(id) => { setScope(id); setConfirm(null); setResult(null); }} />
-        {scope !== "all" && scope !== "friends" && (
-          <p className="mt-2 text-[13px] leading-5 text-muted">商场/人气/收益三榜共用公共榜档位表，改一个 = 三榜同步改；单榜不改 1000 名外奖励。</p>
+        {scope !== "all" && (
+          <p className="mt-2 text-[13px] leading-5 text-muted">只改{REWARD_BOARD_LABELS[scope as RewardBoard]}的档位，其他榜不动；单榜不改 1000 名外奖励。</p>
         )}
       </Card>
-      {needPub && <TierTable title="公共榜（商场/人气/收益榜）" list={pub} onChange={setPub} />}
-      {needFri && <TierTable title="好友榜" list={fri} onChange={setFri} />}
+      {visibleBoards.map((b) => (
+        <TierTable key={b} title={REWARD_BOARD_LABELS[b]} list={tiers[b]} onChange={(list) => setTiers((t) => ({ ...t, [b]: list }))} />
+      ))}
       {scope === "all" && (
         <Card>
           <p className="text-[15px] font-medium">1000 名外奖励（只含钞票）</p>
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <Field label="公共榜钞票">
-              <input className={inputClass} inputMode="numeric" value={beyondPub} autoCapitalize="off" autoCorrect="off" spellCheck={false}
-                onChange={(e) => setBeyondPub(e.target.value)} />
-            </Field>
-            <Field label="好友榜钞票">
-              <input className={inputClass} inputMode="numeric" value={beyondFri} autoCapitalize="off" autoCorrect="off" spellCheck={false}
-                onChange={(e) => setBeyondFri(e.target.value)} />
-            </Field>
+            {REWARD_BOARDS.map((b) => (
+              <Field key={b} label={`${REWARD_BOARD_LABELS[b]}钞票`}>
+                <input className={inputClass} inputMode="numeric" value={beyond[b]} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => setBeyond((v) => ({ ...v, [b]: e.target.value }))} />
+              </Field>
+            ))}
           </div>
         </Card>
       )}
@@ -1489,9 +1519,10 @@ function RewardsTab() {
         <Card>
           <p className="mb-2 text-[15px] font-medium">核对奖励档位</p>
           <p className="text-[13px] leading-5 text-muted">范围：{REWARD_SCOPES.find((s) => s.id === scope)?.label ?? scope}</p>
-          {needPub && <p className="text-[13px] leading-5 text-muted">公共榜 {pub.length} 档，每轮 VB 合计 {fmtNum(pubTotal)}</p>}
-          {needFri && <p className="text-[13px] leading-5 text-muted">好友榜 {fri.length} 档，每轮 VB 合计 {fmtNum(friTotal)}</p>}
-          {scope === "all" && <p className="text-[13px] leading-5 text-muted">1000 名外：公共榜钞票 {fmtNum(Number(beyondPub) || 0)}、好友榜钞票 {fmtNum(Number(beyondFri) || 0)}</p>}
+          {visibleBoards.map((b) => (
+            <p key={b} className="text-[13px] leading-5 text-muted">{REWARD_BOARD_LABELS[b]} {tiers[b].length} 档，每轮 VB 合计 {fmtNum(vbTotals[b])}</p>
+          ))}
+          {scope === "all" && <p className="text-[13px] leading-5 text-muted">1000 名外：{REWARD_BOARDS.map((b) => `${REWARD_BOARD_LABELS[b]}钞票 ${fmtNum(Number(beyond[b]) || 0)}`).join("、")}</p>}
           {confirm.overLimit && <p className="mt-1 text-[13px] leading-5 text-danger">有档位单人 VB 超过 100，确认后将传 confirm_over_limit。</p>}
           <p className="mt-1 text-[13px] leading-5 text-muted">保存后下一轮生效，进行中的轮次不受影响。</p>
           <div className="mt-3 flex gap-2">
@@ -2093,11 +2124,17 @@ function RoundDetail({ id, onBack, onSettled }: { id: number; onBack: () => void
   const round = rec(detail?.round);
   const snapshot = rec(round?.rewards_snapshot);
   const settlement = rec(detail?.settlement);
-  const snapPublic = snapshot && Array.isArray(snapshot.public) ? snapshot.public.length : null;
-  const snapFriends = snapshot && Array.isArray(snapshot.friends) ? snapshot.friends.length : null;
+  const snapCount = (v: unknown): number | null => (Array.isArray(v) ? v.length : null);
+  const snapMall = snapCount(snapshot?.mall ?? snapshot?.public);
+  const snapPopularity = snapCount(snapshot?.popularity ?? snapshot?.public);
+  const snapIncome = snapCount(snapshot?.income ?? snapshot?.public);
+  const snapFriends = snapCount(snapshot?.friends);
   const beyond = rec(snapshot?.beyond);
-  const beyondPublic = beyond ? num(rec(beyond.public)?.cash) : null;
-  const beyondFriends = beyond ? num(rec(beyond.friends)?.cash) : null;
+  const beyondNum = (v: unknown): number | null => { const b = rec(v); return b ? num(b.cash) : null; };
+  const beyondMall = beyondNum(beyond?.mall) ?? beyondNum(beyond?.public);
+  const beyondPopularity = beyondNum(beyond?.popularity) ?? beyondNum(beyond?.public);
+  const beyondIncome = beyondNum(beyond?.income) ?? beyondNum(beyond?.public);
+  const beyondFriends = beyondNum(beyond?.friends);
   const perBoard = settlement && Array.isArray(settlement.per_board) ? settlement.per_board : [];
 
   return (
@@ -2124,10 +2161,10 @@ function RoundDetail({ id, onBack, onSettled }: { id: number; onBack: () => void
           <Card>
             <p className="mb-2 text-[15px] font-medium">开轮时档位快照</p>
             <p className="text-[13px] leading-5 text-muted">
-              公共榜 {snapPublic ?? "—"} 档 / 好友榜 {snapFriends ?? "—"} 档
+              商场榜 {snapMall ?? "—"} 档 / 人气榜 {snapPopularity ?? "—"} 档 / 收益榜 {snapIncome ?? "—"} 档 / 好友榜 {snapFriends ?? "—"} 档
             </p>
             <p className="text-[13px] leading-5 text-muted">
-              1000 名外钞票：公共 {fmtNum(beyondPublic)} / 好友 {fmtNum(beyondFriends)}
+              1000 名外钞票：商场 {fmtNum(beyondMall)} / 人气 {fmtNum(beyondPopularity)} / 收益 {fmtNum(beyondIncome)} / 好友 {fmtNum(beyondFriends)}
             </p>
           </Card>
           {settlement && (
