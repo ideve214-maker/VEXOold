@@ -537,16 +537,19 @@ export const GAME_CONFIG = {
     cook: {name: '按单制作', durationSec: 75, shops: ['fastfood', 'dessert', 'sport', 'baby', 'gym', 'salon'],
       // 计分：完成一单 +100，连击最高值每点 +20，做错一单 -30；score_claim 必须与该公式一致
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
-      starAt: {3: 3000, 2: 1800, 1: 600}, cashPerScore: 10, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
+      starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
     stock: {name: '进货上架', durationSec: 75, shops: ['supermarket', 'beauty', 'pet', 'book', 'home', 'appliance', 'arcade'],
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
-      starAt: {3: 3000, 2: 1800, 1: 600}, cashPerScore: 10, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
+      starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
     outfit: {name: '搭配评分', durationSec: 90, shops: ['clothing', 'toy', 'flower', 'jewel', 'stationery', 'bag', 'cinema'],
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
-      starAt: {3: 3000, 2: 1800, 1: 600}, cashPerScore: 10, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
+      starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
   },
-  // 小游戏结算材料：三星 5 碎片 / 二星 3 / 一星及以下 1
-  minigameShards: {3: 5, 2: 3, 1: 1, 0: 1},
+  // 小游戏结算 V1（minigame-settlement-design-v1.md，用户 2026-12-03 06:30 定⑦）：
+  // 钞票 = 该店小时收入 × 星率（向上取整），双倍次数内 ×2（只翻钞票）；口碑 3★ +10 其余 0；随机材料 3★ ×1；
+  // 新鲜度 3★ ×2 仅生鲜/美妆。旧 minigameShards（三星 5 碎片/二星 3/一星及以下 1）作废，不再发星光碎片。
+  minigameCashPct: {3: 0.2, 2: 0.1, 1: 0.05, 0: 0},
+  minigameFreshness: {shops: ['supermarket', 'beauty'], threeStar: 2},
 
   // 随机事件：频次上限 + 处理选项奖励（收益暂停等状态首版不做持久化，见 game.mjs）
   events: {
@@ -954,8 +957,6 @@ export const GAME_CONFIG = {
   // 货架满 = 12 小时；满补 4 箱，1 箱 = 3 小时；进货价 = 该店每分钟收益 × 720 分钟 × 60%，按实际箱数折算；
   // 免费每天 10 次，每 30 分钟恢复 1 次（不满 10 才恢复），每天 00:00 回满；星级→箱数 3★=4、2★=3、1★=2、0★=1（后端定，建议值）
   stockFrameworkShops: ['supermarket'],
-  // 进货上架小游戏产新鲜度（材料 V3 §2.5）：每局结算 ×2，三星 ×4（只在 #18 进货对局结算时给，play 模式不给）
-  restockFreshness: {perGame: 2, threeStar: 4},
   shelfFullHours: 12,
   boxesPerSession: 4,
   boxHours: 3,
