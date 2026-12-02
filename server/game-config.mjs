@@ -564,24 +564,27 @@ export const GAME_CONFIG = {
   // price_guild_coin（扣会馆币材料，材料键 club_coin，前端显示名 guild_coin）、price_banquet_coin（扣 banquet_coin 材料）。
   // 限购 limit：{period: 'daily'|'weekly'|'monthly', count}，周期键见迁移 089，每天 0 点刷新。
   // title：{name, days, kind?}，days=30 是 30 天限时称号（grantTitleWithExpiry），kind='frame' 是头像框、'bubble' 是聊天气泡。
+  // 钻石礼包 6 档内容按“奸商价”V1（diamond-pack-merchant-price-v1.md，已批，2026-12-03 落地）：
+  // 原已批内容每档减半（抽奖券/钞票/碎片都减半；工具箱：至臻 ×1 不变，限定 ×3→×1；称号「钻石大亨」不变）；
+  // 价格不变（100/200/500/1,000/2,000/5,000 钻石），限购不变（每档每天 1 个）。
   diamondPacks: [
     {sku: 'diamond_pack_100', name: '钻石小礼包', price_diamond: 100,
-      contents: {cash: 50000, materials: {lottery_ticket: 5, star_shard: 10, random_material: 5}},
+      contents: {cash: 25000, materials: {lottery_ticket: 2, star_shard: 5, random_material: 2}},
       limit: {period: 'daily', count: 1}},
     {sku: 'diamond_pack_200', name: '钻石中礼包', price_diamond: 200,
-      contents: {cash: 100000, materials: {lottery_ticket: 10, star_shard: 20, random_material: 10, starup_fragment: 5}},
+      contents: {cash: 50000, materials: {lottery_ticket: 5, star_shard: 10, random_material: 5, starup_fragment: 2}},
       limit: {period: 'daily', count: 1}},
     {sku: 'diamond_pack_500', name: '钻石大礼包', price_diamond: 500,
-      contents: {cash: 250000, materials: {lottery_ticket: 20, star_shard: 50, random_material: 20, starup_fragment: 10, charm_fragment: 5}},
+      contents: {cash: 125000, materials: {lottery_ticket: 10, star_shard: 25, random_material: 10, starup_fragment: 5, charm_fragment: 2}},
       limit: {period: 'daily', count: 1}},
     {sku: 'diamond_pack_1000', name: '钻石豪华礼包', price_diamond: 1000,
-      contents: {cash: 500000, materials: {lottery_ticket: 40, star_shard: 100, random_material: 40, starup_fragment: 20, charm_fragment: 10, talent_fragment: 5}},
+      contents: {cash: 250000, materials: {lottery_ticket: 20, star_shard: 50, random_material: 20, starup_fragment: 10, charm_fragment: 5, talent_fragment: 2}},
       limit: {period: 'daily', count: 1}},
     {sku: 'diamond_pack_2000', name: '钻石至臻礼包', price_diamond: 2000,
-      contents: {cash: 1000000, materials: {lottery_ticket: 80, star_shard: 200, random_material: 80, starup_fragment: 40, charm_fragment: 20, talent_fragment: 10, toolbox: 1}},
+      contents: {cash: 500000, materials: {lottery_ticket: 40, star_shard: 100, random_material: 40, starup_fragment: 20, charm_fragment: 10, talent_fragment: 5, toolbox: 1}},
       limit: {period: 'daily', count: 1}},
     {sku: 'diamond_pack_5000', name: '钻石限定礼包', price_diamond: 5000,
-      contents: {cash: 2500000, materials: {lottery_ticket: 200, star_shard: 500, random_material: 200, starup_fragment: 100, charm_fragment: 50, talent_fragment: 25, toolbox: 3},
+      contents: {cash: 1250000, materials: {lottery_ticket: 100, star_shard: 250, random_material: 100, starup_fragment: 50, charm_fragment: 25, talent_fragment: 12, toolbox: 1},
                   title: {name: '钻石大亨', days: 30}},
       limit: {period: 'daily', count: 1}},
   ],
