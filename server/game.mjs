@@ -1248,8 +1248,9 @@ export function createGame(db, {now, audit}) {
       p = q.profile.get(userId);
     }
     // 每天的补算（每日结算 + 年卡自动进货）在事务内做一次；已结算的天直接跳过
-    // 身份等级每次读档都按（阅历，累计收入）双门槛刷新，收入补够时当场升级
-    withTx(() => { ensureDailyTasks(userId); runDailySettlement(userId); maybeAutoRestock(userId); refreshIdentity(userId); });
+    // (C) 2026-12-03 主聊定：两条自动升全拿掉——读档不再按双门槛升（refreshIdentity 已删），
+    // 升级只走 POST /api/game/identity/level-up（玩家自己点才升，与 mock 一致）。
+    withTx(() => { ensureDailyTasks(userId); runDailySettlement(userId); maybeAutoRestock(userId); });
     return q.profile.get(userId);
   }
   // ---- V1.4 帮手：货架 / 加速卡 / 商场 / 进货次数 / 每日结算 ----
@@ -1674,7 +1675,7 @@ export function createGame(db, {now, audit}) {
     const epsTotal = epsByShop.reduce((a, b) => a + b.eps, 0);
     // 工厂收入进总收入（2026-12-02 用户定）：工厂产量 2/秒 × 级别加进玩家每秒总收入，
     // 和店铺收入一起算总 eps，只走主界面一个一键收取。epsTotal 仍是纯店铺口径——
-    // 身份赚速门（identityInfo/computeLevelUp）、离线结算、商场升级费、榜单都吃它，
+    // 身份赚速门（identityInfo/手动升级口）、离线结算、商场升级费、榜单都吃它，
     // 工厂收入进这些口径会冲垮校准（0.17/秒 → 2.17/秒直接越过多级赚速门），所以不动；
     // 只有玩家实际总收入（totalEps）与主界面收取含工厂。工厂行不存在时建一行（1 级起产）。
     const factoryEps = factoryIncomePerSec(ensureFactory(userId).level);
@@ -1885,42 +1886,20 @@ export function createGame(db, {now, audit}) {
   // 扣掉该级费用，多余留到下一级；一次可连升多级。只满足一项时停在当前级，阅历不扣（等赚速上来再升）。
   // 等级只升不降（直接写库的高等级不受影响）。跨过的等级逐个发解锁奖励：
   // 称号（30 级「百货传奇」/ 100 级「百货传奇·满级」，走 title: 材料）与换装（30 级第 6 套，记 outfit:6 材料）。
-  function computeLevelUp(userId, currentLevel, exp) {
-    let level = currentLevel, remaining = exp;
-    const eps = loadEconomy(userId).epsTotal; // 升级期间赚速不变，一次算好
-    while (level < CFG.maxLevel) {
-      const cost = levelCost(level + 1);
-      if (remaining < cost) break;
-      if (eps + 1e-9 < rateThreshold(level + 1)) break; // 赚速不够：停住，阅历不扣
-      remaining -= cost;
-      level++;
-      const title = CFG.identityThresholds.titles[level];
-      if (title) grantTitle(userId, title);
-      const outfit = CFG.identityThresholds.outfits[level];
-      if (outfit) addMaterial(userId, `outfit:${outfit}`, 1);
-    }
-    return {level, exp: remaining};
-  }
-  function refreshIdentity(userId) {
-    const p = q.profile.get(userId);
-    if (!p) return null;
-    const res = computeLevelUp(userId, p.level, p.exp);
-    if (res.level !== p.level || res.exp !== p.exp) {
-      q.updProfile.run(res.level, res.exp, p.cash, p.diamond, p.vb, p.reputation_total, p.reputation_avail, p.monthly_expires_at, p.yearly_expires_at, p.last_seen_at, userId);
-      return q.profile.get(userId);
-    }
-    return p;
-  }
   // 累计收入（只记数：收钱 + 离线 + 小游戏 + 事件 + 任务的正向钞票；卖店/结算不计）。
-  // 收入门是赚速门（用户 2026-12-01 23:24 定；表② 2026-12-02 落地，见 computeLevelUp）——入账不触发升级，只累计 total_earned。
+  // 收入门是赚速门（用户 2026-12-01 23:24 定）——入账不触发升级，只累计 total_earned。
   function addEarned(userId, amount) {
     if (!amount || amount <= 0) return;
     q.addEarned.run(amount, userId);
   }
+  // 阅历入账（C）2026-12-03 主聊定：两条自动升全拿掉——grantExp 只加阅历，不升；
+  // 升级只走 POST /api/game/identity/level-up（玩家自己点才升，与 mock 一致）。
+  // 旧 computeLevelUp（双达标连升）与 refreshIdentity（读档自动升）已随 (C) 删除；
+  // 手动口的单级双门槛/扣费/称号换装逻辑在 identityLevelUp 里（与旧 computeLevelUp 同规则）。
   function grantExp(p, amount) {
-    const res = computeLevelUp(p.user_id, p.level, p.exp + amount);
-    q.updProfile.run(res.level, res.exp, p.cash, p.diamond, p.vb, p.reputation_total, p.reputation_avail, p.monthly_expires_at, p.yearly_expires_at, p.last_seen_at, p.user_id);
-    return {...p, level: res.level, exp: res.exp};
+    const exp = p.exp + amount;
+    q.updProfile.run(p.level, exp, p.cash, p.diamond, p.vb, p.reputation_total, p.reputation_avail, p.monthly_expires_at, p.yearly_expires_at, p.last_seen_at, p.user_id);
+    return {...p, exp};
   }
   function refreshMainTasks(userId) {
     const p = q.profile.get(userId);
@@ -2363,17 +2342,14 @@ export function createGame(db, {now, audit}) {
   // 手动身份升级（用户 2026-12-02 23:44 决定⑧，Q8：资料页「可升级」按钮的口；前端 profile.js 的
   // profile-levelup 在等这个口，mock levelUp() 已按同一规则实现）。
   // 单次只升 1 级：双门槛（阅历 ≥ 单级费用 且 纯店赚速 ≥ 门槛），扣该级费用、余数留到下一级；
-  // 跨级奖励与 computeLevelUp 同规则（30 级称号「百货传奇」+ 换装第 6 套；100 级称号）。
-  // 注意：grantExp（阅历入账时）与 profile() 读档时（refreshIdentity，game.mjs L1221）仍会自动升
-  // ——§E8 既有行为，本批不动。本口只保证「点按钮」这条路存在且与 mock 一致；按钮在 live 上
-  // 何时能点到，见契约旗标（读档自动升会抢先把双达标的玩家升掉）。
+  // 跨级奖励与旧 computeLevelUp 同规则（30 级称号「百货传奇」+ 换装第 6 套；100 级称号）。
+  // (C) 2026-12-03 主聊定：两条自动升全拿掉——grantExp 入账只加阅历、读档不再升；
+  // 升级只走本口（玩家自己点才升，与 mock 完全一致）。
   function identityLevelUp(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
-      // 注意：这里故意不用 ensureProfile——它每次都会跑 refreshIdentity（game.mjs L1221），
-      // 把双达标的玩家当场升掉（computeLevelUp 会连升所有达标级），再按下一级验门槛必返
-      // EXP_SHORT/EPS_SHORT，且 writeOp 回滚还会把那次自动升也撤掉——本口将永远升不上去。
-      // 所以直接读档（无档只建档，不刷新等级）；读档自动升的去留见契约旗标，等主聊定。
+      // 直接读档（无档只建档）。自 (C) 裁决后 ensureProfile 也不再自动升，读档是安全的；
+      // 本口沿用直接读档的既有写法（单次 1 级逻辑不变）。
       let p = q.profile.get(user.id);
       if (!p) {
         withTx(() => seedNewProfile(user.id, now()));
