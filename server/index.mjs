@@ -1990,6 +1990,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'GET /api/game/backpack'(req) { const {user} = gameAuth(req); return game.backpack(user); },
     'GET /api/game/levels'(req) { const {user} = gameAuth(req); return game.levels(user); },
     'GET /api/game/mall'(req) { const {user} = gameAuth(req); return game.mall(user); },
+    'POST /api/game/mall/upgrade'(req, b) { const {user} = gameAuth(req); return game.mallUpgrade(user, b || {}); },
     'POST /api/game/levels/press'(req, b) { const {user} = gameAuth(req); return game.levelsPress(user, b || {}); },
     'POST /api/game/gacha/draw'(req, b) { const {user} = gameAuth(req); return game.gachaDraw(user, b || {}); },
     'GET /api/game/street'(req) { const {user} = gameAuth(req); return game.street(user); },
