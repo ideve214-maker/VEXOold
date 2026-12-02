@@ -70,6 +70,7 @@ export function createGame(db, {now, audit}) {
     cashEarnedTotal: db.prepare('SELECT COALESCE(SUM(delta_cash),0) AS n FROM game_ledger WHERE user_id=? AND delta_cash>0'),
     shopsMaxed: db.prepare('SELECT COUNT(*) AS n FROM game_shops WHERE user_id=? AND level>=?'),
     staffCount: db.prepare('SELECT COUNT(*) AS n FROM game_staff WHERE user_id=?'),
+    staffAll: db.prepare('SELECT * FROM game_staff WHERE user_id=?'),
     blindboxAll: db.prepare('SELECT * FROM game_blindbox_items WHERE user_id=? ORDER BY obtained_at'),
     blindboxOne: db.prepare('SELECT * FROM game_blindbox_items WHERE user_id=? AND item_key=?'),
     insBlindbox: db.prepare('INSERT OR IGNORE INTO game_blindbox_items(user_id,item_key,obtained_at) VALUES(?,?,?)'),
@@ -191,6 +192,14 @@ export function createGame(db, {now, audit}) {
     onlineIns: db.prepare('INSERT INTO game_online_daily(user_id,day_key,seconds,last_seen_at) VALUES(?,?,0,?)'),
     onlineAdd: db.prepare('UPDATE game_online_daily SET seconds=?, last_seen_at=? WHERE user_id=? AND day_key=?'),
     onlineTouch: db.prepare('UPDATE game_online_daily SET last_seen_at=? WHERE user_id=? AND day_key=?'),
+    // 考试通过记录（2026-12-03 主聊派单 P1 ④，契约 §E9，迁移 097）：21 场考试，考过记 1 行，终身 1 次。
+    examPassGet: db.prepare('SELECT * FROM game_exam_passes WHERE user_id=? AND exam_id=?'),
+    examPassAll: db.prepare('SELECT exam_id, passed_at, rewards_json FROM game_exam_passes WHERE user_id=?'),
+    examPassIns: db.prepare('INSERT INTO game_exam_passes(user_id,exam_id,passed_at,rewards_json) VALUES(?,?,?,?)'),
+    // 第 2 章考试附加锁：进货次数（进货小游戏开局数，ledger reason='shop_restock' 计；开局即记，未打完也算 1 次）。
+    restockCount: db.prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason='shop_restock'"),
+    // 60/65/90/100 级考试附加锁：拥有艺人的最高晋升档位。
+    maxArtistTier: db.prepare('SELECT COALESCE(MAX(tier),0) AS n FROM game_artists WHERE user_id=?'),
     // 商城限购计数（2026-12-02 主聊派单，商城新增 V1，迁移 089）：同一周期内同一商品只记一行，count 累加。
     storePurchaseGet: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=? AND sku=? AND period_key=?'),
     storePurchasesAll: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=?'),
@@ -2571,6 +2580,109 @@ export function createGame(db, {now, audit}) {
     }, () => {
       const p = q.profile.get(user.id);
       return {old_level: p.level, level: p.level, exp: p.exp, cost: 0, unlocked: null, new_title: null};
+    });
+  }
+
+  // ---- 考试 21 场（P1 ④，契约 §E9，任务指导 V1.6，已定，用户 2026-12-01 18:06）----
+  // 入口口径：新端点 GET /api/game/exams + POST /api/game/exam/take（NQ-02 建议的 task/claim 复用待主聊审——
+  // taskClaim 的体没有 5 人组队字段，复用要改任务系统；先按新端点做，主聊裁了再迁。考试通过记 game_exam_passes
+  // 专用表，不进 game_tasks（不污染任务列表的 day_key 语义）。
+  // 能力值按设计纯公式：（派驻等级 + 星级）× 1,000——不用 abilityOf（后者另 + 资质×10 + 晋升×500，
+  // 现行人才 talent_level/promotions 几乎全是 1/0，差值极小；考试口径以设计为准，精确到设计公式）。
+  function examAbility(r) { return ((r.dispatch_level || 0) + (r.star || 1)) * 1000; }
+  function examTeam(userId, staffKeys) {
+    const all = q.staffAll.all(userId);
+    const byKey = new Map(all.map(r => [r.staff_key, r]));
+    if (staffKeys && staffKeys.length) {
+      const keys = [...new Set(staffKeys)];
+      const team = keys.map(k => {
+        const r = byKey.get(k);
+        if (!r) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴：' + k);
+        return {staff_key: k, ability: examAbility(r)};
+      });
+      return team;
+    }
+    return all.map(r => ({staff_key: r.staff_key, ability: examAbility(r)}))
+      .sort((a, b) => b.ability - a.ability || (a.staff_key < b.staff_key ? -1 : 1)).slice(0, 5); // 能力降序，同能力按 key 升序（确定性）
+  }
+  function examProgress(user, exam, team) {
+    const p = ensureProfile(user.id);
+    const shops = Object.fromEntries(q.shops.all(user.id).map(s => [s.shop_key, s]));
+    const identity = {have: p.level, need: exam.identity, met: p.level >= exam.identity};
+    let shopHave;
+    if (exam.shop.key) shopHave = shops[exam.shop.key] ? shops[exam.shop.key].level : 0;
+    else shopHave = Math.max(0, ...Object.values(shops).map(s => s.level));
+    const shop = {shop_key: exam.shop.key, have: shopHave, need: exam.shop.level, met: shopHave >= exam.shop.level};
+    const abilityHave = team.reduce((a, t) => a + t.ability, 0);
+    const ability = {have: abilityHave, need: exam.ability, team, met: abilityHave >= exam.ability};
+    let restock = null;
+    if (exam.restock) {
+      const n = q.restockCount.get(user.id).n;
+      restock = {have: n, need: exam.restock, met: n >= exam.restock};
+    }
+    let artistTier = null;
+    if (exam.artistTier) {
+      const n = q.maxArtistTier.get(user.id).n;
+      artistTier = {have: n, need: exam.artistTier, met: n >= exam.artistTier};
+    }
+    const allMet = identity.met && shop.met && ability.met && (!restock || restock.met) && (!artistTier || artistTier.met);
+    return {identity, shop, ability, restock, artistTier, all_met: allMet};
+  }
+  function examsList(user) {
+    const p = ensureProfile(user.id);
+    const passes = new Map(q.examPassAll.all(user.id).map(r => [r.exam_id, r]));
+    const team = examTeam(user.id, null);
+    const exams = CFG.exams.map(ex => {
+      const pass = passes.get(ex.id);
+      const progress = examProgress(user, ex, team);
+      return {id: ex.id, name: ex.name, identity: ex.identity, shop: ex.shop, ability: ex.ability,
+        restock: ex.restock || null, artist_tier: ex.artistTier || null, unlocks: ex.unlocks,
+        title: ex.title || null, outfit: ex.outfit || null,
+        passed: !!pass, passed_at: pass ? pass.passed_at : null, progress};
+    });
+    const smallUnlocks = CFG.examSmallUnlocks.map(u => ({level: u.level, name: u.name, reached: p.level >= u.level}));
+    return {exams, small_unlocks: smallUnlocks};
+  }
+  function examTake(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const examId = reqStr(b, 'exam_id');
+    const exam = CFG.exams.find(x => x.id === examId);
+    if (!exam) fail(404, 'EXAM_NOT_FOUND', '考试不存在');
+    const staffKeys = b.staff_keys;
+    if (staffKeys !== undefined) {
+      if (!Array.isArray(staffKeys) || staffKeys.some(k => typeof k !== 'string')) fail(400, 'BAD_PARAM', 'staff_keys 须为字符串数组');
+      if (staffKeys.length > 5) fail(400, 'BAD_PARAM', '组队最多 5 名人才');
+    }
+    return writeOp(user.id, idemKey, () => {
+      if (q.examPassGet.get(user.id, examId)) fail(400, 'ALREADY_PASSED', '已通过该考试，不可重考');
+      const team = examTeam(user.id, staffKeys);
+      const progress = examProgress(user, exam, team);
+      if (!progress.all_met) {
+        const miss = [];
+        if (!progress.identity.met) miss.push(`身份 ${progress.identity.have}/${progress.identity.need} 级`);
+        if (!progress.shop.met) miss.push(`${exam.shop.key ? CFG.shops[exam.shop.key].name : '任意一家店'} ${progress.shop.have}/${progress.shop.need} 级`);
+        if (!progress.ability.met) miss.push(`能力 ${progress.ability.have}/${progress.ability.need}`);
+        if (progress.restock && !progress.restock.met) miss.push(`进货 ${progress.restock.have}/${progress.restock.need} 次`);
+        if (progress.artistTier && !progress.artistTier.met) miss.push(`艺人档位 ${progress.artistTier.have}/${progress.artistTier.need} 档`);
+        fail(400, 'EXAM_LOCK_NOT_MET', '未达标：' + miss.join('、'));
+      }
+      // 奖励（相对值）：钞票 = 1 小时全店总收入；阅历 = 下一级费用 ×10%（满级无下一级，阅历 0）；抽奖券 ×2。
+      const p0 = q.profile.get(user.id);
+      const cash = Math.floor(loadEconomy(user.id).epsTotal * 3600);
+      const nextLevel = p0.level >= CFG.maxLevel ? null : p0.level + 1;
+      const exp = nextLevel ? Math.floor(levelCost(nextLevel) * 0.1) : 0;
+      let p = applyDelta(p0, {cash}, 'exam_pass', examId, idemKey);
+      if (exp > 0) p = grantExp(p, exp);
+      grantMaterials(user.id, {lottery_ticket: 2});
+      const rewards = {cash, exp, lottery_ticket: 2, team: team.map(t => t.staff_key)};
+      if (exam.title) { grantTitle(user.id, exam.title); rewards.title = exam.title; }
+      if (exam.outfit) { addMaterial(user.id, `outfit:${exam.outfit}`, 1); rewards.outfit = exam.outfit; }
+      q.examPassIns.run(user.id, examId, now(), JSON.stringify(rewards));
+      return {exam_id: examId, passed: true, rewards, progress};
+    }, () => {
+      const pass = q.examPassGet.get(user.id, examId);
+      const rewards = pass ? JSON.parse(pass.rewards_json || '{}') : {cash: 0, exp: 0, lottery_ticket: 0, team: []};
+      return {exam_id: examId, passed: true, rewards, progress: null};
     });
   }
   function bossGet(user) {
@@ -5339,7 +5451,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, identityLevelUp, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
