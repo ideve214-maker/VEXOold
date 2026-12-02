@@ -622,6 +622,60 @@ export const GAME_CONFIG = {
     {sku: 'banquet_wine_small', name: '桂花米酒（小酒）', price_diamond: 200, contents: {materials: {wine_small: 1}}, limit: {period: 'daily', count: 3}},
     {sku: 'banquet_gift_pack_small', name: '小档随礼礼包', price_diamond: 388, contents: {materials: {gift_pack_small: 1}}, limit: {period: 'daily', count: 2}},
   ],
+  // 会馆系统（Guild V1.2 已批，item 4 会馆先）：建会馆/加会馆/任务/建设/商店/排行/聊天/公告/派遣。
+  // 贡献度只存一个数（累计升级用，本周排行用）；得贡献度同时按 1:1 得等量会馆币（材料键 club_coin）。
+  guild: {
+    createLevel: 10,            // 建会馆/加会馆都要身份 ≥10 级
+    createCostDiamond: 200,     // 建会馆扣钻石 ×200
+    nameMinLen: 2, nameMaxLen: 8,
+    mottoMaxLen: 20, announcementMaxLen: 20,
+    maxViceLeaders: 2,          // 副会长最多 2 名
+    renameCooldownDays: 7,      // 会长改名每周 1 次
+    leaderInactiveDays: 7,      // 会长 7 天未登录自动转让
+    rejoinCooldownHours: 24,    // 退出/被踢后 24h 内不能加新会馆
+    applyExpireHours: 24,       // 审核型会馆申请 24h 内不批自动过期
+    // 人数上限（按会馆等级，Guild V1.2 §五 5.2）
+    maxMembers: {1: 20, 2: 30, 3: 40, 4: 50, 5: 80, 6: 110, 7: 140, 8: 180, 9: 230, 10: 290},
+    // 升级阈值（累计贡献度，Guild V1.2 §五 5.1；1 级 0，升到该级要累计贡献度达到阈值）
+    levelThresholds: {2: 5000, 3: 10000, 4: 30000, 5: 60000, 6: 150000, 7: 300000, 8: 600000, 9: 1200000, 10: 2500000},
+    // 贡献度建设 4 法（Guild V1.2 §五 5.3）：cost 是每次扣的（cash/diamond/toolbox 材料/free 免费）；
+    // daily 是每天次数上限，gain 是每次 +贡献度（同时 +等量会馆币）。
+    buildMethods: {
+      cash:    {cost: {cash: 10000}, daily: 2, gain: 20},
+      diamond: {cost: {diamond: 200}, daily: 1, gain: 200},
+      toolbox: {cost: {materials: {toolbox: 1}}, daily: 1, gain: 1000},
+      free:    {cost: {}, daily: 5, gain: 10},
+    },
+    // 月卡/年卡免费建设（Guild V1.2 §五 5.3）：月卡钻石建设每天免费 1 次；年卡钻石 + 工具箱每天各免费 1 次。
+    // 免费的就是当日这 1 次（钻石建设每天只有 1 次，月卡/年卡免费的就是这 1 次），不额外加次数，不扣费，照样 +贡献度。
+    // 每日 3 个会馆任务（Guild V1.2 §四）：从任务池随机 3 个，每天 0 点刷新；做完 3 个不能再做。
+    // reward.guild_coin 会随会馆等级 +2%/级（1 级 ×1.0、10 级 ×1.18），contribution 固定 ×10 不随等级涨。
+    // available=false 的任务系统未建（差旅/挑战后端还没有对应动作，选了也做不了），每日 3 个只从可完成项里选；
+    // 等差旅/挑战系统落地后把 available 改 true 放回池子（见契约 §A22）。
+    taskPool: [
+      {key: 'guild_donate_cash', title: '捐钞票', target: 1, reward: {guild_coin: 15, contribution: 10}, cost: {cash: 10000}, available: true},
+      {key: 'guild_donate_star', title: '捐星光碎片', target: 1, reward: {guild_coin: 15, contribution: 10}, cost: {materials: {star_shard: 5}}, available: true},
+      {key: 'guild_collect', title: '收钱 5 次', target: 5, reward: {guild_coin: 10, contribution: 10}, available: true},
+      {key: 'guild_travel', title: '差旅 1 次', target: 1, reward: {guild_coin: 20, contribution: 10}, available: false},
+      {key: 'guild_challenge', title: '挑战通关 1 关', target: 1, reward: {guild_coin: 20, contribution: 10}, available: false},
+      {key: 'guild_film', title: '拍戏 1 部', target: 1, reward: {guild_coin: 20, contribution: 10}, available: true},
+    ],
+    taskCoinBonusPerLevel: 0.02,  // 会馆任务会馆币奖励 +2%/级
+    // 会馆周任务（Guild V1.2 §四）：全会馆本周累计完成会馆任务数 ≥ 成员数 × 10；完成全员各得 reward；
+    // 周一 00:00 与会馆排行同批结算，游戏内邮件发。
+    weeklyTask: {targetPerMember: 10, reward: {guild_coin: 100, contribution: 500}},
+    // 会馆排行奖励（Guild V1.2 §七）：按本周贡献度排，4 天一轮跟冲榜轮次走；奖励按会馆名次全员各得；
+    // VB 不跟 4 榜统一（第 1 名 ×5、第 2–3 名 ×2）；排行奖励不再给贡献度（只给 VB/会馆币/钻石）。
+    rankingRewards: [
+      {rankMin: 1, rankMax: 1, vb: 5, guild_coin: 500, diamond: 100},
+      {rankMin: 2, rankMax: 3, vb: 2, guild_coin: 300, diamond: 50},
+      {rankMin: 4, rankMax: 10, guild_coin: 100, diamond: 20},
+      {rankMin: 11, guild_coin: 50},
+    ],
+    // 会馆派遣人才（Guild V1.2 §九）：管理层人数上限 = 会馆等级；单个人才收入加成 % = 能力值 / 40,000 %；
+    // 管理层 % 总和加到每成员每秒收入，进 +300% 加成区（超了不溢出，见跨系统文档 V1 §二）。
+    dispatchAbilityDivisor: 40000,
+  },
   // 商城页 5 个页签（商城新增 V1 §一）：VB 礼包 / 钻石礼包 / 商战商城 / 会馆商城 / 宴会商城。
   // unlock：商战商城要身份 60 级、会馆商城要加入会馆、宴会商城要身份 30 级；未开显示对应文案（见 store.js）。
   mallTabs: [
