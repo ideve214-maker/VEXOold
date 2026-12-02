@@ -26,6 +26,18 @@ const call = async (m, p, body, t) => {
 };
 const db = () => srv.db;
 const H = 3600 * 1000;
+// (C) 2026-12-03：自动升全拿掉——升级只走手动口；连点多级用本 helper 逐级点。
+const levelUp = async (t) => call('POST', '/api/game/identity/level-up', {idem_key: idem()}, t);
+const levelUpTo = async (t, target) => {
+  let last = null;
+  for (let i = 0; i < 120; i++) {
+    const r = await levelUp(t);
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    last = r.j;
+    if (r.j.level >= target) return last;
+  }
+  assert.fail('连点 120 次未到 ' + target + ' 级，最后一级=' + (last && last.level));
+};
 
 test('未登录 401；首次 profile 自动建档 cash=0、快餐店 1 级 accrued=10、拥有林小满', async () => {
   assert.equal((await call('GET', '/api/game/profile')).s, 401);
@@ -781,7 +793,7 @@ test('V1.4 破产保护卡：4 天连续亏损到清算日，保护卡免一次�
 });
 
 // ---- §E8 身份 100 级 ----
-test('§E8 扣费升级：阅历 5899 扣到 29 级剩 299；补到 300 升 30 级扣光；称号换装各发一次', async () => {
+test('§E8 扣费升级（C）：读档不升、点到 2 级后赚速门卡住；店拉满后连点到 30 级扣光，称号换装各发一次', async () => {
   const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_user4', email: 'g4@x.test', password: 'Passw0rd123'});
   assert.equal(reg.s, 200, JSON.stringify(reg.j));
   const tok4 = reg.j.token, uid4 = reg.j.user.id;
@@ -795,18 +807,30 @@ test('§E8 扣费升级：阅历 5899 扣到 29 级剩 299；补到 300 升 30 �
   assert.equal(p0.j.identity.income_per_sec, 0.5178, '新号快餐店 1 级 + 林小满已派驻（委派 1.7% + 打理 0.85%）+ 商场 Lv.1 +1%');
   assert.deepEqual(p0.j.identity.next_unlock, {level: 5, text: '生鲜超市 + 自动经营'});
   assert.equal(p0.j.identity.unlock_at_level, '快餐店（初始店）');
-  // 赚速门卡住：阅历 7080 够升到 30 级，但新号赚速 0.5178/秒只过 L2 门（0.55 的 L3 门过不去）→ 只升 2 级，阅历不扣
+  // 赚速门卡住：阅历 7080 够升到 30 级，但新号赚速 0.5178/秒只过 L2 门（0.55 的 L3 门过不去）
   db().prepare('UPDATE game_profiles SET exp=7080 WHERE user_id=?').run(uid4);
   const pGate = await call('GET', '/api/game/profile', null, tok4);
-  assert.equal(pGate.j.level, 2, JSON.stringify(pGate.j.identity));
-  assert.equal(pGate.j.exp, 6960, '只扣了 2 级费用 120，剩下 6960 等赚速上来再升');
-  assert.equal(pGate.j.identity.next_level, 3);
-  assert.equal(pGate.j.identity.exp_threshold_next, 120);
-  assert.equal(pGate.j.identity.exp_gap, 0, '阅历够，卡的是赚速');
-  assert.equal(pGate.j.identity.income_threshold_next, 0.55, 'L3 门 0.55/秒');
-  assert.equal(pGate.j.identity.income_gap, 0.0323, '还差 0.0323/秒（L3 门 0.55 − 新号赚速 0.51775，精确值算）');
-  // 快餐店拉到 100 级（赚速约 6264/秒，过 30 级门 43.26）→ 2 级剩的 6960 正好扣完 3–30 级费用（6960），升 30 级剩 0，发称号 + 换装
+  assert.equal(pGate.j.level, 1, '(C) 读档不再自动升');
+  assert.equal(pGate.j.exp, 7080, '阅历不动');
+  const c1 = await levelUp(tok4);
+  assert.equal(c1.s, 200, JSON.stringify(c1.j));
+  assert.equal(c1.j.level, 2);
+  assert.equal(c1.j.exp, 6960, '只扣了 2 级费用 120，剩下 6960 等赚速上来再升');
+  const p2 = await call('GET', '/api/game/profile', null, tok4);
+  assert.equal(p2.j.level, 2, JSON.stringify(p2.j.identity));
+  assert.equal(p2.j.exp, 6960);
+  assert.equal(p2.j.identity.next_level, 3);
+  assert.equal(p2.j.identity.exp_threshold_next, 120);
+  assert.equal(p2.j.identity.exp_gap, 0, '阅历够，卡的是赚速');
+  assert.equal(p2.j.identity.income_threshold_next, 0.55, 'L3 门 0.55/秒');
+  assert.equal(p2.j.identity.income_gap, 0.0323, '还差 0.0323/秒（L3 门 0.55 − 新号赚速 0.51775，精确值算）');
+  const c2 = await levelUp(tok4);
+  assert.equal(c2.s, 400, JSON.stringify(c2.j));
+  assert.equal(c2.j.error.code, 'EPS_SHORT', 'L3 门过不去，第二按不升不扣');
+  assert.equal(db().prepare('SELECT exp FROM game_profiles WHERE user_id=?').get(uid4).exp, 6960);
+  // 快餐店拉到 100 级（赚速约 6264/秒，过 30 级门 43.26）→ 2 级剩的 6960 正好扣完 3–30 级费用（6960），连点到 30 级剩 0，发称号 + 换装
   db().prepare("UPDATE game_shops SET level=100 WHERE user_id=? AND shop_key='fastfood'").run(uid4);
+  await levelUpTo(tok4, 30);
   const p30 = await call('GET', '/api/game/profile', null, tok4);
   assert.equal(p30.j.level, 30, JSON.stringify(p30.j.identity));
   assert.equal(p30.j.exp, 0, '30 级费用扣光');
@@ -825,7 +849,7 @@ test('§E8 扣费升级：阅历 5899 扣到 29 级剩 299；补到 300 升 30 �
   assert.equal(db().prepare("SELECT count FROM game_materials WHERE user_id=? AND material_key='title:百货传奇'").get(uid4).count, 1, '重复读档不重复发称号');
 });
 
-test('§E8 扣费留余 + 赚速门：150 升 2 级扣 120 剩 30；1050 连升到 10 级剩 90（跨 120→240 费用段）', async () => {
+test('§E8 扣费留余 + 赚速门（C）：150 点 2 级扣 120 剩 30；1050 连点到 10 级剩 90（跨 120→240 费用段）', async () => {
   const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_user5', email: 'g5@x.test', password: 'Passw0rd123'});
   assert.equal(reg.s, 200, JSON.stringify(reg.j));
   const tok5 = reg.j.token, uid5 = reg.j.user.id;
@@ -834,16 +858,24 @@ test('§E8 扣费留余 + 赚速门：150 升 2 级扣 120 剩 30；1050 连升�
   db().prepare("UPDATE game_shops SET level=100 WHERE user_id=? AND shop_key='fastfood'").run(uid5);
   db().prepare('UPDATE game_profiles SET exp=150 WHERE user_id=?').run(uid5);
   const p1 = await call('GET', '/api/game/profile', null, tok5);
-  assert.equal(p1.j.level, 2, JSON.stringify(p1.j.identity));
-  assert.equal(p1.j.exp, 30, '150 − 2 级费用 120 = 30，多余留到下一级');
-  assert.equal(p1.j.identity.next_level, 3);
-  assert.equal(p1.j.identity.exp_threshold_next, 120);
-  assert.equal(p1.j.identity.exp_gap, 90);
-  assert.equal(p1.j.identity.income_threshold_next, 0.55, 'L3 门 0.55/秒');
-  assert.equal(p1.j.identity.income_gap, 0, '店已拉满，赚速够');
+  assert.equal(p1.j.level, 1, '(C) 读档不再自动升');
+  assert.equal(p1.j.exp, 150, '阅历不动');
+  const c1 = await levelUp(tok5);
+  assert.equal(c1.s, 200, JSON.stringify(c1.j));
+  assert.equal(c1.j.level, 2);
+  assert.equal(c1.j.exp, 30, '150 − 2 级费用 120 = 30，多余留到下一级');
+  const p1b = await call('GET', '/api/game/profile', null, tok5);
+  assert.equal(p1b.j.level, 2, JSON.stringify(p1b.j.identity));
+  assert.equal(p1b.j.exp, 30);
+  assert.equal(p1b.j.identity.next_level, 3);
+  assert.equal(p1b.j.identity.exp_threshold_next, 120);
+  assert.equal(p1b.j.identity.exp_gap, 90);
+  assert.equal(p1b.j.identity.income_threshold_next, 0.55, 'L3 门 0.55/秒');
+  assert.equal(p1b.j.identity.income_gap, 0, '店已拉满，赚速够');
   // total_earned 不在这里断言：店拉到 100 级后两次读档之间几毫秒的离线结算也会进账（测试 3 专门验累计收入）
   // 1050 从 2 级起扣：3–10 级 8×120 = 960 → 10 级剩 90（11 级费用 240 不够）
   db().prepare('UPDATE game_profiles SET exp=1050 WHERE user_id=?').run(uid5);
+  await levelUpTo(tok5, 10);
   const p2 = await call('GET', '/api/game/profile', null, tok5);
   assert.equal(p2.j.level, 10, JSON.stringify(p2.j.identity));
   assert.equal(p2.j.exp, 90, '多余 90 留到 11 级');
@@ -934,7 +966,7 @@ test('§E8 第 3 派工位：身份 20 级开（10 级只能 2 人）', async ()
   assert.equal(a3.j.dispatch_level, 0);
 });
 
-test('§E8 满级：100 级封顶无下一级，333480 全段费用扣光剩 0，两称号各发一次', async () => {
+test('§E8 满级（C）：100 级封顶无下一级，333480 全段费用点光剩 0，两称号各发一次', async () => {
   const reg = await call('POST', '/api/auth/register', {agree: true, username: 'game_user9', email: 'g9@x.test', password: 'Passw0rd123'});
   assert.equal(reg.s, 200, JSON.stringify(reg.j));
   const tok9 = reg.j.token, uid9 = reg.j.user.id;
@@ -942,6 +974,10 @@ test('§E8 满级：100 级封顶无下一级，333480 全段费用扣光剩 0�
   // 快餐店拉到 200 级（赚速约 82 万/秒，过 100 级门 108194.89），否则赚速门卡在低级升不到满级
   db().prepare("UPDATE game_shops SET level=200 WHERE user_id=? AND shop_key='fastfood'").run(uid9);
   db().prepare('UPDATE game_profiles SET exp=333480 WHERE user_id=?').run(uid9);
+  const p0 = await call('GET', '/api/game/profile', null, tok9);
+  assert.equal(p0.j.level, 1, '(C) 读档不再自动升');
+  assert.equal(p0.j.exp, 333480, '阅历不动');
+  await levelUpTo(tok9, 100);
   const p = await call('GET', '/api/game/profile', null, tok9);
   assert.equal(p.j.level, 100, JSON.stringify(p.j.identity));
   assert.equal(p.j.exp, 0, '全段费用 333480 正好扣光');
@@ -958,6 +994,9 @@ test('§E8 满级：100 级封顶无下一级，333480 全段费用扣光剩 0�
   assert.equal(p2.j.level, 100, '阅历再涨也不超 100 级');
   assert.equal(p2.j.exp, 400000, '满级后阅历无处可扣，原样留着');
   assert.equal(db().prepare("SELECT count FROM game_materials WHERE user_id=? AND material_key='title:百货传奇·满级'").get(uid9).count, 1, '满级称号不重复发');
+  const cm = await levelUp(tok9);
+  assert.equal(cm.s, 400, JSON.stringify(cm.j));
+  assert.equal(cm.j.error.code, 'LEVEL_MAX', '满级后再点不升');
   // 收尾：快餐店恢复 1 级，别留一个 27 万/秒的赚速去挤后面 §E3 收益榜的前三（A 也是 200 级店，会打平）
   db().prepare("UPDATE game_shops SET level=1 WHERE user_id=? AND shop_key='fastfood'").run(uid9);
 });
