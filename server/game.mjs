@@ -165,6 +165,9 @@ export function createGame(db, {now, audit}) {
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
     gachaFreeGet: db.prepare('SELECT * FROM game_gacha_free WHERE user_id=? AND day_key=?'),
     gachaFreeUse: db.prepare('INSERT INTO game_gacha_free(user_id,day_key,free_used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET free_used=free_used+1'),
+    // 扭蛋保底 V3（迁移 093）：game_profiles.gacha_pity，当前保底计数（0–499）。
+    gachaPityGet: db.prepare('SELECT gacha_pity FROM game_profiles WHERE user_id=?'),
+    gachaPitySet: db.prepare('UPDATE game_profiles SET gacha_pity=? WHERE user_id=?'),
     // 福利在线时长服务端记（2026-12-02 主聊派单，迁移 088）：每天一行，seconds = 当天已累积在线秒数。
     onlineGet: db.prepare('SELECT * FROM game_online_daily WHERE user_id=? AND day_key=?'),
     onlineIns: db.prepare('INSERT INTO game_online_daily(user_id,day_key,seconds,last_seen_at) VALUES(?,?,0,?)'),
@@ -2030,16 +2033,20 @@ export function createGame(db, {now, audit}) {
       })();
       const gacha = (() => {
         // 幸运扭蛋 V3（2026-12-02 后端补口）：免费次数（今天已用，game_gacha_free）、券数、
-        // 卡片库存（星光卡/魅力卡/人资卡，存在 game_materials，不进背包）、奖池 12 种。
+        // 卡片库存（星光卡/魅力卡/人资卡，存在 game_materials，不进背包）、奖池 12 种（含单项权重）、
+        // 保底计数 pity_count（迁移 093，game_profiles.gacha_pity）+ 保底阈值 pity_threshold 500。
         const today = dayKey(now());
         const freeRow = q.gachaFreeGet.get(user.id, today);
         const matMap = new Map(visibleMaterials(user.id).map(r => [r.material_key, r.count]));
+        const pityRow = q.gachaPityGet.get(user.id);
         return {
           free_left: Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0)),
           free_date: today,
           tickets: matMap.get('lottery_ticket') || 0,
           cards: {starlight_card: matMap.get('starlight_card') || 0, charm_card: matMap.get('charm_card') || 0, hr_card: matMap.get('hr_card') || 0},
-          pool: CFG.gacha.pool.map(p => ({key: p.key, name: p.name, count: p.count, tier: p.tier, tier_name: CFG.gacha.tierNames[p.tier]})),
+          pool: CFG.gacha.pool.map(p => ({key: p.key, name: p.name, count: p.count, tier: p.tier, tier_name: CFG.gacha.tierNames[p.tier], weight: p.weight})),
+          pity_count: (pityRow || {}).gacha_pity || 0,
+          pity_threshold: CFG.gacha.pityThreshold,
         };
       })();
       const staff = q.staff.all(user.id).map(r => {
@@ -3001,22 +3008,28 @@ export function createGame(db, {now, audit}) {
 
   // ---- 16b. 幸运扭蛋 V3（POST /api/game/gacha/draw，2026-12-02 后端补口）----
   // 与 #8 staff/draw（直接抽人）不同：扭蛋只出道具和卡（方案 A，F8 提案）。奖池 12 种（CFG.gacha.pool，
-  // 与客户端 mock GACHA_POOL 同源）：普通 90% / 稀有 8% / 史诗 2%，档内等权；单抽免费（每日 10 次）
-  // 或 1 券，10 连 9 券且必出稀有及以上（末位重抽：稀有 80% / 史诗 20%，与 mock 同规则）。
+  // 与客户端 mock GACHA_POOL 同源）：单项权重（分母 100,000，V3 表，随机材料 12,245 归一化）一次加权抽；
+  // 单抽免费（每日 10 次）或 1 券，10 连 9 券且必出稀有及以上（前 9 发全普通时第 10 发强制人才碎片 ×2）。
+  // 500 抽保底：gacha_pity 每抽 +1（免费抽也算；随机抽中人资卡不重置），满 500 减 500 并额外送人资卡 ×1。
   // 卡片（星光卡/魅力卡/人资卡）不是背包材料，存在 game_materials、只在 state().gacha.cards 读；
   // random_material 按 randomMaterialPool 落点；其余奖品直接进背包材料。
   const GACHA_CARD_KEYS = new Set(['starlight_card', 'charm_card', 'hr_card']);
+  // 幸运扭蛋 V3 单抽（gacha-probability-pity-v1.md）：单项权重（分母 100,000）一次加权抽，
+  // 不再先抽档再档内等权。权重合计 100,000（随机材料 12,245 是归一化后的值，见 game-config）。
   function rollGachaOne() {
-    const r = Math.random();
-    const tier = r < CFG.gacha.rates.common ? 'common' : (r < CFG.gacha.rates.common + CFG.gacha.rates.rare ? 'rare' : 'epic');
-    const inTier = CFG.gacha.pool.filter(p => p.tier === tier);
-    const pick = inTier[randomInt(inTier.length)];
+    const roll = randomInt(100000);
+    let acc = 0;
+    let pick = CFG.gacha.pool[CFG.gacha.pool.length - 1];
+    for (const item of CFG.gacha.pool) {
+      acc += item.weight;
+      if (roll < acc) { pick = item; break; }
+    }
     let key = pick.key, name = pick.name;
     if (key === 'random_material') {
       key = CFG.randomMaterialPool[randomInt(CFG.randomMaterialPool.length)];
       name = (CFG.materialDefs.find(m => m.key === key) || {}).name || '随机材料';
     }
-    return {key, name, count: pick.count, tier};
+    return {key, name, count: pick.count, tier: pick.tier};
   }
   function gachaDraw(user, b = {}) {
     const idemKey = reqIdem(b);
@@ -3042,12 +3055,21 @@ export function createGame(db, {now, audit}) {
       }
       const results = [];
       for (let i = 0; i < count; i++) results.push(rollGachaOne());
-      if (count === 10 && !results.some(r => r.tier !== 'common')) {
-        const tier = Math.random() < 0.8 ? 'rare' : 'epic';
-        const inTier = CFG.gacha.pool.filter(p => p.tier === tier);
-        const pick = inTier[randomInt(inTier.length)];
-        results[9] = {key: pick.key, name: pick.name, count: pick.count, tier: pick.tier};
+      // 10 连保底（V3）：前 9 发全普通时，第 10 发强制人才碎片 ×2（不再重抽稀有 80% / 史诗 20%）。
+      if (count === 10 && !results.slice(0, 9).some(r => r.tier !== 'common')) {
+        results[9] = {key: 'talent_fragment', name: '人才碎片', count: 2, tier: 'rare'};
       }
+      // 500 抽保底（V3）：每抽 +1（含免费抽）；满 500 减 500，额外送人资卡 ×1（不占抽奖结果）。
+      // 随机抽中人资卡不重置计数；计数只增不减（除触发 −500 外），跨天、单池子（只算 gachaDraw）。
+      let pity = ((q.gachaPityGet.get(user.id) || {}).gacha_pity || 0) + count;
+      let pityGranted = 0;
+      while (pity >= CFG.gacha.pityThreshold) {
+        addMaterial(user.id, 'hr_card', 1);
+        pity -= CFG.gacha.pityThreshold;
+        pityGranted++;
+      }
+      q.gachaPitySet.run(pity, user.id);
+      if (pityGranted > 0) recordLedger(user.id, 'gacha_pity', `hr_card:${pityGranted}`, idemKey + ':pity');
       for (const r of results) addMaterial(user.id, r.key, r.count); // 卡片也走 game_materials（只在 gacha.cards 读，不进背包）
       const cards = {};
       for (const k of GACHA_CARD_KEYS) cards[k] = (q.material.get(user.id, k) || {}).count || 0;
@@ -3055,15 +3077,17 @@ export function createGame(db, {now, audit}) {
       return {results, free_used: freeUsed, ticket_cost: ticketCost,
         tickets_left: left ? left.count : 0,
         free_left: Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0) - freeUsed),
-        cards};
+        cards, pity_count: pity, pity_threshold: CFG.gacha.pityThreshold, pity_granted: pityGranted};
     }, () => {
       const today = dayKey(now());
       const freeRow = q.gachaFreeGet.get(user.id, today);
       const cards = {};
       for (const k of GACHA_CARD_KEYS) cards[k] = (q.material.get(user.id, k) || {}).count || 0;
       const left = q.material.get(user.id, 'lottery_ticket');
+      const pityRow = q.gachaPityGet.get(user.id);
       return {results: [], free_used: 0, ticket_cost: 0, tickets_left: left ? left.count : 0,
-        free_left: Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0)), cards};
+        free_left: Math.max(0, CFG.gacha.freePerDay - (freeRow ? freeRow.free_used : 0)), cards,
+        pity_count: (pityRow || {}).gacha_pity || 0, pity_threshold: CFG.gacha.pityThreshold, pity_granted: 0};
     });
   }
 
