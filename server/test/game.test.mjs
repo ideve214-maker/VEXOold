@@ -2344,7 +2344,7 @@ test('抽奖 draw：count 只能 1/10；免费单抽扣免费次数不扣券；�
   assert.equal(d10.j.tickets_left, matCount(uidF, 'lottery_ticket'));
 });
 
-test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次阅历 +10；第 120 次升 1 级清零；重放不重复扣；第 121 次 PRESS_DAILY_CAP', async () => {
+test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次阅历 +10；第 120 次升 1 级清零；重放不重复扣；第 121 次仍成功（无每日上限）', async () => {
   const {tok: tokG, uid: uidG} = await regUser(107);
   await call('GET', '/api/game/profile', null, tokG);
   assert.equal((await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG)).j.error.code, 'CASH_SHORT');
@@ -2377,10 +2377,13 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   assert.equal(r2.j.presses, p120.presses, '重放不重复按压');
   assert.equal(r2.j.level, p120.level);
   assert.equal(prof(uidG).cash, cashAfter, '重放不重复扣费');
-  // 每日上限 120（自动研发 V1，手动+自动共享硬上限）：当日第 121 次手动按压返 PRESS_DAILY_CAP
+  // 无每日上限（用户 2026-12-02 23:44 定：120 次是每关的按压数，不是每天的上限；
+  // PRESS_DAILY_CAP 已删）：升关后第 121 次（新关第 1 次）仍成功，继续给经验
   const over = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG);
-  assert.equal(over.s, 400, JSON.stringify(over.j));
-  assert.equal(over.j.error.code, 'PRESS_DAILY_CAP');
+  assert.equal(over.s, 200, JSON.stringify(over.j));
+  assert.equal(over.j.level, 2); assert.equal(over.j.presses, 1);
+  assert.equal(over.j.partner_exp_gained, 10, 'L1–10 档，升关后继续 +10');
+  assert.equal(matCount(uidG, 'partner_exp'), 1210);
 });
 
 test('工厂按压伙伴经验随关卡涨（L1–10 +10 / L21–30 +1000 / L61–70 +20000）+ 特训翻倍', async () => {
