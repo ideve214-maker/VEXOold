@@ -2213,7 +2213,10 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     const path = parsed.pathname;
     req.query = Object.fromEntries(parsed.searchParams);
     req.params = {};
-    if (rate && path !== '/api/health' && path !== '/api/version' && !path.startsWith('/legal/')) {
+    // 2026-12-02 限流例外：/api/media/<id>/ticket|file 是高频读口（主 App 批量加载图片，每张图先拿一张票），不占 global 桶；
+    // 否则图片票会把 strict global 桶（300/60s/IP）抽干，连带 /api/game/* 被 429。裸 POST /api/media（上传口，无尾斜杠）
+    // 不以 /api/media/ 开头，不受此外影响，仍走 kind=upload（40/小时）。
+    if (rate && path !== '/api/health' && path !== '/api/version' && !path.startsWith('/legal/') && !path.startsWith('/api/media/')) {
       try {
         const id = ip(req) || 'unknown';
         let kind = 'global';
