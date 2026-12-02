@@ -1,7 +1,7 @@
 // 商城新增 V1（2026-12-02 主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆/宴会商城展示 + 限购
 // 跑法：NODE_TEST_CONTEXT=1 node test/game-mall.test.mjs（:memory: 库，不碰线上）
 // 覆盖：① store() 返四店 + 5 页签 + 三币余额；② 钻石礼包买成功/钻石不足/日限 1/5000 档 30 天称号；
-// ③ 商战商城买成功/60 级门/商战币不足/日限 5/周限 1/月限 1/称号；④ 会馆 sku 未加会馆 → NOT_IN_GUILD（会馆商城已随 item 4 会馆系统上线）/宴会 sku → SHOP_NOT_READY；
+// ③ 商战商城买成功/60 级门/商战币不足/日限 5/周限 1/月限 1/称号；④ 会馆 sku 未加会馆 → NOT_IN_GUILD（会馆商城已随 item 4 会馆系统上线）/宴会 sku → LEVEL_LOW（宴会商城已随 item 4 宴会系统上线，30 级门）；
 // ⑤ 未知 sku → BAD_SKU；⑥ 幂等重放（钻石礼包 + 纯材料商战单）不双扣双发。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -157,15 +157,15 @@ test('商战商城：60 级门 + 商战币不足 + 买成功 + 日限 5 + 周限
 });
 
 // 会馆商城已随 item 4 会馆系统上线（未加会馆买报 NOT_IN_GUILD，见 game-guild.test.mjs）；
-// 宴会商城买口随 item 4 宴会系统落，本批仍 SHOP_NOT_READY；未知 sku → BAD_SKU。
-test('会馆 sku 未加会馆 → NOT_IN_GUILD；宴会 sku → SHOP_NOT_READY；未知 sku → BAD_SKU', async () => {
+// 宴会商城已随 item 4 宴会系统上线（未满 30 级买报 LEVEL_LOW，买成功见 game-banquet.test.mjs）；未知 sku → BAD_SKU。
+test('会馆 sku 未加会馆 → NOT_IN_GUILD；宴会 sku 未满 30 级 → LEVEL_LOW；未知 sku → BAD_SKU', async () => {
   const {tok} = await regUser(4);
   const r1 = await buy(tok, 'guild_star_shard_10');
   assert.equal(r1.s, 400);
   assert.equal(r1.j.error.code, 'NOT_IN_GUILD', JSON.stringify(r1.j));
   const r2 = await buy(tok, 'banquet_outfit_low');
-  assert.equal(r2.s, 409);
-  assert.equal(r2.j.error.code, 'SHOP_NOT_READY', JSON.stringify(r2.j));
+  assert.equal(r2.s, 400);
+  assert.equal(r2.j.error.code, 'LEVEL_LOW', JSON.stringify(r2.j));
   const r3 = await buy(tok, 'no_such_sku');
   assert.equal(r3.s, 404);
   assert.equal(r3.j.error.code, 'BAD_SKU', JSON.stringify(r3.j));
