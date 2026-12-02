@@ -201,6 +201,23 @@ export function createGame(db, {now, audit}) {
     restockCount: db.prepare("SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason='shop_restock'"),
     // 60/65/90/100 级考试附加锁：拥有艺人的最高晋升档位。
     maxArtistTier: db.prepare('SELECT COALESCE(MAX(tier),0) AS n FROM game_artists WHERE user_id=?'),
+    // 差旅 V4（2026-12-03 主聊派单，迁移 099）：次数恢复池 + 结识进度 + 待指定行程 + 活跃度。
+    travelStateGet: db.prepare('SELECT * FROM game_travel_state WHERE user_id=?'),
+    travelStateIns: db.prepare('INSERT INTO game_travel_state(user_id,pool_remaining,last_recover_at,updated_at) VALUES(?,?,?,?)'),
+    travelStateUpd: db.prepare('UPDATE game_travel_state SET pool_remaining=?, last_recover_at=?, updated_at=? WHERE user_id=?'),
+    travelProgressGet: db.prepare('SELECT progress FROM game_travel_progress WHERE user_id=? AND city_key=?'),
+    travelProgressAll: db.prepare('SELECT city_key, progress FROM game_travel_progress WHERE user_id=?'),
+    travelProgressUpsert: db.prepare('INSERT INTO game_travel_progress(user_id,city_key,progress) VALUES(?,?,?) ON CONFLICT(user_id,city_key) DO UPDATE SET progress=excluded.progress'),
+    travelPendingGet: db.prepare('SELECT * FROM game_travel_pending WHERE trip_id=?'),
+    travelPendingByUser: db.prepare("SELECT * FROM game_travel_pending WHERE user_id=? AND status='pending' ORDER BY created_at"),
+    travelPendingIns: db.prepare('INSERT INTO game_travel_pending(trip_id,user_id,city_key,created_at,status) VALUES(?,?,?,?,?)'),
+    travelPendingConfirm: db.prepare("UPDATE game_travel_pending SET status='confirmed' WHERE trip_id=?"),
+    travelPendingDel: db.prepare('DELETE FROM game_travel_pending WHERE trip_id=?'),
+    activityGet: db.prepare('SELECT * FROM game_activity_daily WHERE user_id=? AND day_key=?'),
+    activityIns: db.prepare('INSERT INTO game_activity_daily(user_id,day_key,points,travel_points) VALUES(?,?,?,?)'),
+    activityUpd: db.prepare('UPDATE game_activity_daily SET points=?, travel_points=? WHERE user_id=? AND day_key=?'),
+    // 人才临时能力值（差旅人才能力城，24 小时过期；abilityOf 读过期即 0）。
+    staffTempUpd: db.prepare('UPDATE game_staff SET temp_ability=?, temp_ability_expires_at=? WHERE user_id=? AND staff_key=?'),
     // 商城限购计数（2026-12-02 主聊派单，商城新增 V1，迁移 089）：同一周期内同一商品只记一行，count 累加。
     storePurchaseGet: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=? AND sku=? AND period_key=?'),
     storePurchasesAll: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=?'),
@@ -360,8 +377,8 @@ export function createGame(db, {now, audit}) {
     for (let l = 2; l <= 10; l++) if (contrib >= GUILD.levelThresholds[l]) lv = l;
     return lv;
   };
-  // 每日 3 任务：按日期确定性轮换（同日全员同 3 个；差旅/挑战系统未建，available=false 的不进池，
-  // 等差旅/挑战系统落地后把 available 改 true 放回池子，见契约 §A22）。
+  // 每日 3 任务：按日期确定性轮换（同日全员同 3 个；挑战系统未建，available=false 的不进池，
+  // 等挑战系统落地后把 available 改 true 放回池子，见契约 §A22；差旅已落，guild_travel 已放回）。
   function guildDailyTasks(day) {
     const pool = GUILD.taskPool.filter(t => t.available);
     const dayNum = Math.floor(dayStartMs(day) / 86400000);
@@ -1851,8 +1868,10 @@ export function createGame(db, {now, audit}) {
     const talentBonus = (r.talent_level || 1) * 10;
     const promoBonus = (r.promotions || 0) * 500;
     const outfitBonus = 0, affinityBonus = 0;
-    return {value: base + talentBonus + promoBonus + outfitBonus + affinityBonus,
-      breakdown: {base, talent_level: talentBonus, promotions: promoBonus, outfit: outfitBonus, affinity: affinityBonus}};
+    // 差旅人才能力城临时加成（V3 §3.2）：24 小时内有效，过期即 0（不进永久能力值；考试组队用纯公式，不走这里）。
+    const tempBonus = (r.temp_ability && r.temp_ability_expires_at && r.temp_ability_expires_at > now()) ? r.temp_ability : 0;
+    return {value: base + talentBonus + promoBonus + outfitBonus + affinityBonus + tempBonus,
+      breakdown: {base, talent_level: talentBonus, promotions: promoBonus, outfit: outfitBonus, affinity: affinityBonus, temp: tempBonus}};
   }
   function loadEconomy(userId) {
     const shops = q.shops.all(userId);
@@ -2688,6 +2707,219 @@ export function createGame(db, {now, audit}) {
       return {exam_id: examId, passed: true, rewards, progress: null};
     });
   }
+  // ---- 差旅系统 V4（2026-12-03 主聊派单，迁移 099；V4/V4.1 + V3 §三）----
+  // 单按钮随机：一次点按 = 从 40 城中按 CFG.travel.weights 加权抽一座（默认全 1 = 等概率）。
+  // 门：第 3 章考试（ch3）考后开（V2 §一；ch3 本身锁身份 ≥10）。次数是恢复池（满池不溢出，每天 00:00 不重置）。
+  // 魅力/人才能力城两段式：go 抽城扣次数（行程进 game_travel_pending），confirm 指定艺人/人才后结算——
+  // V4 明确不要“进页前选好默认艺人/人才”（多一步、选错给错），抽中时弹选择，玩家点 1 名点“确认”。
+  // 次数在 go 抽城时扣（不是 confirm 时）：抽中指定城后不选就弃抽、免费重抽，等于绕过随机定城——
+  // 前端的“可弃抽”只是把 pending 卡关掉（travelDiscard 只删行，不退次数），不是免费再抽一次。
+  // 次数用完（池空且无券）必须拒绝 TRAVEL_NO_TURNS；券（travel_ticket 材料）池空自动用，不占上限。
+  function travelCity(key) { return CFG.travel.cities.find(c => c.key === key) || null; }
+  function travelPoolMax(p, cards) {
+    if (cards.monthly && cards.yearly) return {max: CFG.travel.poolCaps.both, source: 'both'};
+    if (cards.yearly) return {max: CFG.travel.poolCaps.yearly, source: 'yearly'};
+    if (cards.monthly) return {max: CFG.travel.poolCaps.monthly, source: 'monthly'};
+    if (p.level >= 20) return {max: CFG.travel.poolCaps.level20, source: 'level20'};
+    return {max: CFG.travel.poolCaps.base, source: 'base'};
+  }
+  function travelRecoverMin(p, cards) {
+    if (cards.yearly) return {min: CFG.travel.recoverMin.yearly, source: 'yearly'};
+    if (cards.monthly) return {min: CFG.travel.recoverMin.monthly, source: 'monthly'};
+    if (p.level >= 40) return {min: CFG.travel.recoverMin.level40, source: 'level40'};
+    return {min: CFG.travel.recoverMin.base, source: 'base'};
+  }
+  // 次数池懒恢复（读/去时都调）：未满按恢复间隔补，满池不溢出且把计时归零（不攒 phantom）。
+  function travelPoolView(userId, p) {
+    const cards = activeCards(p);
+    const {max, source: maxSource} = travelPoolMax(p, cards);
+    const {min, source: recoverSource} = travelRecoverMin(p, cards);
+    const intervalMs = min * 60 * 1000;
+    const t = now();
+    let row = q.travelStateGet.get(userId);
+    if (!row) { q.travelStateIns.run(userId, max, t, t); return {remaining: max, max, next_recover_at: null, interval_ms: intervalMs, max_source: maxSource, recover_source: recoverSource, last_recover_at: t}; }
+    let pool = row.pool_remaining, last = row.last_recover_at;
+    if (pool < max && last > 0) {
+      const add = Math.min(max - pool, Math.floor((t - last) / intervalMs));
+      if (add > 0) { pool += add; last += add * intervalMs; }
+    }
+    if (pool >= max) last = t;
+    if (pool !== row.pool_remaining || last !== row.last_recover_at) q.travelStateUpd.run(pool, last, t, userId);
+    return {remaining: pool, max, next_recover_at: pool < max ? last + intervalMs : null, interval_ms: intervalMs, max_source: maxSource, recover_source: recoverSource, last_recover_at: last};
+  }
+  function travelActivityToday(userId) {
+    const row = q.activityGet.get(userId, dayKey(now()));
+    return row ? {points: row.points, travel_points: row.travel_points} : {points: 0, travel_points: 0};
+  }
+  function travelDrawCity() {
+    const cities = CFG.travel.cities;
+    let total = 0;
+    for (const c of cities) total += CFG.travel.weights[c.key] ?? 1;
+    let r = Math.random() * total;
+    for (const c of cities) { r -= CFG.travel.weights[c.key] ?? 1; if (r < 0) return c; }
+    return cities[cities.length - 1];
+  }
+  function travelCityView(userId, city) {
+    const v = {key: city.key, name: city.name, kind: city.kind};
+    if (city.kind === 'meet') {
+      const def = artistDef(city.artistKey);
+      const progress = q.travelProgressGet.get(userId, city.key)?.progress || 0;
+      const owned = !!q.artistOne.get(userId, city.artistKey);
+      v.artist_key = city.artistKey; v.artist_name = def ? def.name : city.artistKey; v.tier = city.tier;
+      v.visits_required = city.visits; v.progress = Math.min(progress, city.visits); v.obtained = owned || progress >= city.visits;
+      v.effect = {exp_after_obtain: CFG.travel.postObtainExpByTier[city.tier]};
+    } else if (city.kind === 'exp') v.effect = {exp: city.exp};
+    else if (city.kind === 'charm') v.effect = {charm: city.charm};
+    else if (city.kind === 'cash') v.effect = {cash: city.cash};
+    else if (city.kind === 'material') v.effect = {material: city.material, material_count: city.materialCount};
+    else if (city.kind === 'talent') v.effect = {ability_min: city.abilityMin, ability_max: city.abilityMax};
+    return v;
+  }
+  function travelGet(user) {
+    return withTx(() => {
+      const p = ensureProfile(user.id);
+      const examPassed = !!q.examPassGet.get(user.id, CFG.travel.unlockExam);
+      const pool = travelPoolView(user.id, p);
+      const tickets = q.material.get(user.id, 'travel_ticket')?.count || 0;
+      const act = travelActivityToday(user.id);
+      return {
+        locked: !examPassed, lock_reason: examPassed ? null : 'exam_ch3',
+        required_level: CFG.travel.unlockLevel, exam_ch3_passed: examPassed, identity_level: p.level,
+        pool, tickets,
+        activity: {points_today: act.points, travel_today: act.travel_points, travel_cap: CFG.travel.activityDailyCap},
+        cities: CFG.travel.cities.map(c => travelCityView(user.id, c)),
+        pending: q.travelPendingByUser.all(user.id).map(r => ({trip_id: r.trip_id, city_key: r.city_key, city_name: (travelCity(r.city_key) || {}).name || r.city_key, kind: (travelCity(r.city_key) || {}).kind || null, created_at: r.created_at})),
+      };
+    });
+  }
+  function travelGo(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      let p = ensureProfile(user.id);
+      if (!q.examPassGet.get(user.id, CFG.travel.unlockExam)) fail(400, 'TRAVEL_LOCKED', '需通过第 3 章考试后开启差旅');
+      const pool = travelPoolView(user.id, p);
+      let source;
+      if (pool.remaining > 0) {
+        q.travelStateUpd.run(pool.remaining - 1, pool.last_recover_at, now(), user.id);
+        source = 'pool';
+      } else {
+        const tickets = q.material.get(user.id, 'travel_ticket')?.count || 0;
+        if (tickets <= 0) fail(400, 'TRAVEL_NO_ATTEMPTS', '差旅次数已用完，可等恢复或购买差旅券礼包');
+        addMaterial(user.id, 'travel_ticket', -1);
+        source = 'ticket';
+      }
+      const city = travelDrawCity();
+      // 活跃度：每次 +5，每天差旅贡献最多 +30（宝箱另批，只记数）。
+      const today = dayKey(now());
+      const act = travelActivityToday(user.id);
+      const add = Math.min(CFG.travel.activityPerTrip, CFG.travel.activityDailyCap - act.travel_points);
+      if (add > 0) {
+        if (act.travel_points === 0 && act.points === 0) q.activityIns.run(user.id, today, add, add);
+        else q.activityUpd.run(act.points + add, act.travel_points + add, user.id, today);
+      }
+      advanceGuildTask(user.id, 'guild_travel', 1);
+      let reward;
+      if (city.kind === 'exp') {
+        p = grantExp(p, city.exp);
+        reward = {kind: 'exp', exp: city.exp};
+      } else if (city.kind === 'cash') {
+        p = applyDelta(p, {cash: city.cash}, 'travel', city.key, idemKey + ':cash');
+        reward = {kind: 'cash', cash: city.cash};
+      } else if (city.kind === 'material') {
+        addMaterial(user.id, city.material, city.materialCount);
+        reward = {kind: 'material', material: city.material, material_count: city.materialCount};
+      } else if (city.kind === 'meet') {
+        if (q.artistOne.get(user.id, city.artistKey)) {
+          const exp = CFG.travel.postObtainExpByTier[city.tier];
+          p = grantExp(p, exp);
+          reward = {kind: 'exp', exp, from: 'meet_obtained'};
+        } else {
+          const progress = (q.travelProgressGet.get(user.id, city.key)?.progress || 0) + 1;
+          q.travelProgressUpsert.run(user.id, city.key, progress);
+          if (progress >= city.visits) {
+            const charm = CFG.travel.obtainCharmByTier[city.tier];
+            q.insArtist.run(user.id, city.artistKey, city.tier, charm, 'travel', now());
+            const def = artistDef(city.artistKey);
+            reward = {kind: 'meet', progress, required: city.visits, obtained: true, artist: {artist_key: city.artistKey, name: def ? def.name : city.artistKey, tier: city.tier, charm}};
+          } else {
+            reward = {kind: 'meet', progress, required: city.visits, obtained: false};
+          }
+        }
+      } else if (city.kind === 'charm' || city.kind === 'talent') {
+        const tripId = `travel-${user.id}-${now()}-${randomInt(1e9)}`;
+        q.travelPendingIns.run(tripId, user.id, city.key, now(), 'pending');
+        reward = {kind: city.kind, needs_pick: true, trip_id: tripId};
+      }
+      recordLedger(user.id, 'travel', city.key, idemKey, JSON.stringify({c: city.key, r: reward, s: source, a: add}));
+      const after = travelPoolView(user.id, q.profile.get(user.id));
+      const actAfter = travelActivityToday(user.id);
+      return {
+        city: travelCityView(user.id, city), reward, source, activity_gained: add,
+        pool: after, tickets: q.material.get(user.id, 'travel_ticket')?.count || 0,
+        activity: {points_today: actAfter.points, travel_today: actAfter.travel_points, travel_cap: CFG.travel.activityDailyCap},
+      };
+    }, () => {
+      // 跨进程重放：流水 note 里存了本次抽的城 + 奖励 + 次数来源 + 活跃度，按原样返回（note 超 200 字被截则只回城 + 现状）。
+      const p = q.profile.get(user.id);
+      let note = null;
+      try { note = JSON.parse(q.ledgerByIdem.get(idemKey, user.id)?.note || 'null'); } catch { note = null; }
+      const city = note && note.c ? travelCity(note.c) : null;
+      return {city: city ? travelCityView(user.id, city) : null, reward: note ? note.r : null, source: note ? note.s : null, activity_gained: note ? note.a : 0,
+        pool: travelPoolView(user.id, p), tickets: q.material.get(user.id, 'travel_ticket')?.count || 0,
+        activity: {points_today: travelActivityToday(user.id).points, travel_today: travelActivityToday(user.id).travel_points, travel_cap: CFG.travel.activityDailyCap}};
+    });
+  }
+  // 弃抽（前端 pending 卡的“放弃”）：只删待指定行程，不退次数——次数在 go 抽城时已扣（见 travelGo 注释）。
+  function travelDiscard(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const tripId = reqStr(b, 'trip_id');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const trip = q.travelPendingGet.get(tripId);
+      if (!trip || trip.user_id !== user.id) fail(404, 'TRIP_NOT_FOUND', '行程不存在');
+      if (trip.status !== 'pending') fail(400, 'TRIP_ALREADY_CONFIRMED', '该行程已结算');
+      q.travelPendingDel.run(tripId);
+      recordLedger(user.id, 'travel_discard', tripId, idemKey);
+      return {trip_id: tripId, discarded: true};
+    }, () => ({trip_id: tripId, discarded: true}));
+  }
+  function travelConfirm(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const tripId = reqStr(b, 'trip_id');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const trip = q.travelPendingGet.get(tripId);
+      if (!trip || trip.user_id !== user.id) fail(404, 'TRIP_NOT_FOUND', '行程不存在');
+      if (trip.status !== 'pending') fail(400, 'TRIP_ALREADY_CONFIRMED', '该行程已结算');
+      const city = travelCity(trip.city_key);
+      if (!city || (city.kind !== 'charm' && city.kind !== 'talent')) fail(400, 'BAD_PARAM', '该行程无需指定');
+      let reward;
+      if (city.kind === 'charm') {
+        const artistKey = reqStr(b, 'artist_key');
+        const row = q.artistOne.get(user.id, artistKey);
+        if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+        q.updArtistCharm.run(row.charm + city.charm, user.id, artistKey);
+        reward = {kind: 'charm', artist_key: artistKey, charm_gained: city.charm, charm: row.charm + city.charm};
+      } else {
+        const staffKey = reqStr(b, 'staff_key');
+        const staff = q.staffOne.get(user.id, staffKey);
+        if (!staff) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该人才');
+        const amount = city.abilityMin + Math.floor(Math.random() * (city.abilityMax - city.abilityMin + 1));
+        const expiresAt = now() + 24 * 3600 * 1000;
+        q.staffTempUpd.run(amount, expiresAt, user.id, staffKey);
+        reward = {kind: 'talent', staff_key: staffKey, ability_gained: amount, ability_expires_at: expiresAt};
+      }
+      q.travelPendingConfirm.run(tripId);
+      recordLedger(user.id, 'travel_confirm', tripId, idemKey, JSON.stringify({c: city.key, r: reward}));
+      return {trip_id: tripId, city: travelCityView(user.id, city), reward};
+    }, () => {
+      // 跨进程重放：流水 note 里存了本次指定的城 + 奖励，按原样返回。
+      let note = null;
+      try { note = JSON.parse(q.ledgerByIdem.get(idemKey, user.id)?.note || 'null'); } catch { note = null; }
+      const city = note && note.c ? travelCity(note.c) : (q.travelPendingGet.get(tripId) ? travelCity(q.travelPendingGet.get(tripId).city_key) : null);
+      return {trip_id: tripId, city: city ? travelCityView(user.id, city) : null, reward: note ? note.r : null};
+    });
+  }
   function bossGet(user) {
     return withTx(() => {
       ensureProfile(user.id);
@@ -3441,7 +3673,7 @@ export function createGame(db, {now, audit}) {
   // ---- 14. 商店列表 ----
   // 反馈 #3 ①：store() 加 purchases（只含当前周期内有行的 sku；只含现行七店配置里的 sku——钻石礼包/商战/会馆/宴会/香水/影视城/主商城钻石胶卷；
   // 删档商品的旧行、过期周期的行不返；前端用 count >= item.limit.count 置灰）。
-  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop];
+  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop, ...CFG.travelTicketPack];
   function purchasesOf(userId) {
     const out = {};
     const cfgBySku = new Map(SHOP_ITEMS.map(it => [it.sku, it]));
@@ -3493,6 +3725,7 @@ export function createGame(db, {now, audit}) {
       perfume_shop: CFG.perfumeShop,
       film_city_shop: CFG.filmCityShop,
       film_diamond_shop: CFG.filmDiamondShop,
+      travel_ticket_pack: CFG.travelTicketPack,
     };
   }
 
@@ -3601,7 +3834,7 @@ export function createGame(db, {now, audit}) {
       // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
       // 胶卷两路（用户 2026-12-03 06:30 定⑥）：影视城商店 film_city_film_roll 扣钞票 500/张、日限 20；主商城 film_mall_film_roll 扣钻石 20/张、日限 20；
       // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku);
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku);
       if (mallItem) {
         const isDiamond = mallItem.price_diamond != null;
         const isCash = mallItem.price_cash != null;
@@ -5495,6 +5728,7 @@ export function createGame(db, {now, audit}) {
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp,
+    travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
     guildManagers, settleGuildRanking,
