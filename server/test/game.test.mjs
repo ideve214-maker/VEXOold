@@ -2386,9 +2386,9 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   assert.equal(gated.s, 400);
   assert.equal(gated.j.error.code, 'BOSS_GATE');
   assert.equal(prof(uidG).cash, cashAfter, '门口按压不扣费');
-  // 打赢 Boss：升 1 关，按压清零，+20 阅历（攻击 = 1 + 身份等级×0.1）
-  const lvl = prof(uidG).level;
-  const n = Math.ceil(100 / (1 + lvl * 0.1));
+  // 打赢 Boss：升 1 关，按压清零，+20 阅历（攻击 = 1 + 工厂关卡等级×0.1；主聊 2026-12-03 01:00 定工厂等级口径）
+  const fac = (await call('GET', '/api/game/levels', null, tokG)).j.factories[0];
+  const n = Math.ceil(fac.boss.boss_hp_max / (1 + fac.level * 0.1));
   let win;
   for (let i = 0; i < n; i++) {
     win = await call('POST', '/api/game/boss/attack', {idem_key: idem()}, tokG);
