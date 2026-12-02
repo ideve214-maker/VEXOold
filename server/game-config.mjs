@@ -789,8 +789,13 @@ export const GAME_CONFIG = {
   leaderboardRoundDays: 4,
   leaderboardTopN: 100,
   leaderboardTitleDays: 7,
-  leaderboardRewards: {
-    public: [
+  // 排行榜奖励 V6（VB 只到 50 名；公共榜 9 档 + 好友榜 7 档，见 §A17/§E3）。
+  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：4 个榜各一套，不再共用一个）：
+  // 商场/人气/收益三榜各一套（默认值都是 V6 公共表 9 档的复制），好友榜一套不变；
+  // beyond 三榜各钞票 10,000、好友榜 1,000。三榜共用同一份字面表会互相牵连，
+  // 所以先定义一份再深拷贝三份（每榜独立数组 + 独立档位对象，改一榜不影响另两榜）。
+  leaderboardRewards: (() => {
+    const pub = [
       {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, title: '商场之星'},
       {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60},
       {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30},
@@ -800,19 +805,27 @@ export const GAME_CONFIG = {
       {maxRank: 200, diamond: 30, lottery_ticket: 1, war_coin: 30},
       {maxRank: 500, diamond: 20, war_coin: 20},
       {maxRank: 1000, diamond: 10, war_coin: 10},
-    ],
-    publicBeyond: {cash: 10000},
-    friends: [
-      {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100},
-      {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60},
-      {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30},
-      {maxRank: 20, vb: 10},
-      {maxRank: 50, vb: 2},
-      {maxRank: 100, diamond: 10},
-      {maxRank: 1000, cash: 5000},
-    ],
-    friendsBeyond: {cash: 1000},
-  },
+    ];
+    const copy = () => pub.map(t => ({...t}));
+    return {
+      mall: copy(),
+      popularity: copy(),
+      income: copy(),
+      mallBeyond: {cash: 10000},
+      popularityBeyond: {cash: 10000},
+      incomeBeyond: {cash: 10000},
+      friends: [
+        {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100},
+        {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60},
+        {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30},
+        {maxRank: 20, vb: 10},
+        {maxRank: 50, vb: 2},
+        {maxRank: 100, diamond: 10},
+        {maxRank: 1000, cash: 5000},
+      ],
+      friendsBeyond: {cash: 1000},
+    };
+  })(),
   // 盲盒开盒（盲盒设计 files/blindbox-opening-design.md；主聊 2026-12-01 04:00 裁决写进契约 V1.3）：
   // 8 个系列，每系列 3 件奖品（普通 2 件各 45% + 稀有 1 件 8%）+ 神秘 4 件全系列共享（2%，各 0.5%）。
   // 盒子价是钞票：星愿 2000 / 梦幻 3000 / 海洋 4000 / 太空 6000（附录 A 有）；森林 5000 / 糖果 3500 / 星空 5500 / 萌宠 4500（建议值，阶段 4 校准）。
