@@ -1615,6 +1615,31 @@ test('艺人星级 V3 配置：11 档 + 15 星表（§C2，拍戏 V1.2）', () =
   assert.equal(23040000 - 7898676, 15141324);
 });
 
+test('profile() 称号字段：无称号 null；最新未过期称号；过期惰性清除；年卡端到端', async () => {
+  const {tok, uid} = await regUser(113);
+  let p = await call('GET', '/api/game/profile', null, tok);
+  assert.equal(p.j.title, null, '无称号时前端显示默认「新晋店长」');
+  db().prepare("INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,1)").run(uid, 'title:时尚大亨');
+  p = await call('GET', '/api/game/profile', null, tok);
+  assert.equal(p.j.title, '时尚大亨');
+  db().prepare("INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,1)").run(uid, 'title:钻石大亨');
+  db().prepare('INSERT INTO game_titles(user_id,title,expires_at) VALUES(?,?,?)').run(uid, '钻石大亨', Date.now() + 30 * 86400 * 1000);
+  p = await call('GET', '/api/game/profile', null, tok);
+  assert.equal(p.j.title, '钻石大亨', '最新获得的未过期称号优先');
+  db().prepare('UPDATE game_titles SET expires_at=? WHERE user_id=? AND title=?').run(Date.now() - 1000, uid, '钻石大亨');
+  p = await call('GET', '/api/game/profile', null, tok);
+  assert.equal(p.j.title, '时尚大亨', '过期后回落到上一个未过期称号');
+  assert.equal(db().prepare("SELECT COUNT(*) n FROM game_materials WHERE user_id=? AND material_key='title:钻石大亨'").get(uid).n, 0, '过期称号材料行应被惰性清除');
+  assert.equal(db().prepare("SELECT COUNT(*) n FROM game_titles WHERE user_id=? AND title='钻石大亨'").get(uid).n, 0, '过期称号到期行应被惰性清除');
+  const y = await regUser(114);
+  await call('GET', '/api/game/profile', null, y.tok); // 先建档：裸 UPDATE 在无档时静默 0 行
+  db().prepare('UPDATE game_profiles SET vb=? WHERE user_id=?').run(1000, y.uid);
+  const buyY = await call('POST', '/api/game/store/buy', {sku: 'card_yearly', idem_key: idem()}, y.tok);
+  assert.equal(buyY.s, 200, JSON.stringify(buyY.j));
+  p = await call('GET', '/api/game/profile', null, y.tok);
+  assert.equal(p.j.title, '时尚大亨', '买年卡当场得称号，profile 应透传');
+});
+
 test('主线任务阅历：40 个全有 exp 20–50（§E8 准表），合计 1,330；钻石每个 20（§E10），合计 800', () => {
   const m = GAME_CONFIG.mainTasks;
   assert.equal(m.length, 40);
