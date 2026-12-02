@@ -156,7 +156,7 @@ export const GAME_CONFIG = {
     {key: 'toolbox', name: '工具箱', kind: '扩建材料', icon: 'mat_toolbox.png', desc: '扩建材料，用于店铺装修。'},
     {key: 'furniture_coin', name: '家具币', kind: '货币', icon: 'mat_coin_furniture.png', desc: '用于购买家具装饰。'},
     {key: 'club_coin', name: '会馆币', kind: '货币', icon: 'mat_coin_club.png', locked: true, lockText: '未解锁', desc: '会馆货币，加入会馆后获得。'},
-    {key: 'war_coin', name: '商战币', kind: '货币', icon: 'mat_coin_business.png', locked: true, lockText: '60级开', desc: '商战货币，60 级开启商战后获得。'},
+    {key: 'war_coin', name: '商战币', kind: '货币', icon: 'mat_coin_business.png', locked: true, lockText: '3名人才开', desc: '商战货币，拥有 3 名人才开启商战后获得。'},
     {key: 'banquet_coin', name: '宴会币', kind: '货币', icon: 'mat_coin_banquet.png', locked: true, lockText: '30级开', desc: '宴会货币，办宴/随礼获得。'}, // 宴会币图标 mat_coin_banquet.png 尚未画（art/materials 里只有商战/会馆/家具币），待美术补；玩家未获得宴会币前不渲染，无破图
     // 商城新增 V1（2026-12-02，主聊派单）：以下 24 种是钻石礼包/商战商城/会馆商城/宴会商城发放的材料，
     // 键/名/种/图标/描述与前端 mock.js MAT_DEFS 一字不差（前端 24 张真图标已就位，art/materials/ 512×512 RGBA）。
