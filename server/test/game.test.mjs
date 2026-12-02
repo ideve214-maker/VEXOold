@@ -1980,7 +1980,10 @@ test('商场 GET /api/game/mall：#19 读口，人气实时算、升级费按当
 });
 
 test('关卡 GET /api/game/levels：单厂初始态 + 公式值', async () => {
-  const lv = await call('GET', '/api/game/levels', null, tok);
+  // 用新号测初始态：共享号在买卡测试里已开年卡，levels() 会自动研发按压，presses 不再是 0
+  const {tok: tokL} = await regUser(111);
+  await call('GET', '/api/game/profile', null, tokL);
+  const lv = await call('GET', '/api/game/levels', null, tokL);
   assert.equal(lv.s, 200, JSON.stringify(lv.j));
   assert.deepEqual(lv.j.research, []);
   assert.equal(lv.j.factories.length, 1);
@@ -2302,9 +2305,9 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(100000, uidG);
   const p1 = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG);
   assert.equal(p1.s, 200, JSON.stringify(p1.j));
-  assert.equal(p1.j.press_cost, 1); assert.equal(p1.j.presses, 1); assert.equal(p1.j.partner_exp_gained, 1);
+  assert.equal(p1.j.press_cost, 1); assert.equal(p1.j.presses, 1); assert.equal(p1.j.partner_exp_gained, 10);
   assert.equal(p1.j.exp_gained, 0); assert.equal(p1.j.leveled_up, false); assert.equal(p1.j.level, 1);
-  assert.equal(matCount(uidG, 'partner_exp'), 1);
+  assert.equal(matCount(uidG, 'partner_exp'), 10);
   let p20, p120, k120;
   for (let i = 2; i <= 120; i++) {
     const k = idem();
@@ -2318,7 +2321,7 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   assert.equal(p120.leveled_up, true);
   assert.equal(p120.level, 2); assert.equal(p120.presses, 0);
   assert.equal(p120.exp_gained, 10, '第 120 次也是 20 的倍数，阅历 +10');
-  assert.equal(matCount(uidG, 'partner_exp'), 120);
+  assert.equal(matCount(uidG, 'partner_exp'), 1200, 'L1 每次 +10，120 次 = 1200');
   const lv = await call('GET', '/api/game/levels', null, tokG);
   assert.equal(lv.j.factories[0].level, 2); assert.equal(lv.j.factories[0].presses, 0);
   assert.equal(lv.j.factories[0].income_per_sec, 4);
@@ -2332,6 +2335,34 @@ test('工厂按压：0 钞 CASH_SHORT；按压扣费 + 伙伴经验；第 20 次
   const over = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokG);
   assert.equal(over.s, 400, JSON.stringify(over.j));
   assert.equal(over.j.error.code, 'PRESS_DAILY_CAP');
+});
+
+test('工厂按压伙伴经验随关卡涨（L1–10 +10 / L21–30 +1000 / L61–70 +20000）+ 特训翻倍', async () => {
+  const {tok: tokI, uid: uidI} = await regUser(110);
+  await call('GET', '/api/game/profile', null, tokI);
+  await call('GET', '/api/game/levels', null, tokI); // 建工厂行 L1
+  db().prepare('UPDATE game_profiles SET cash=? WHERE user_id=?').run(100000000, uidI);
+  const p1 = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokI);
+  assert.equal(p1.j.partner_exp_gained, 10, 'L1–10 +10');
+  db().prepare('UPDATE game_levels SET level=25, presses=0 WHERE user_id=?').run(uidI);
+  const p25 = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokI);
+  assert.equal(p25.j.partner_exp_gained, 1000, 'L21–30 +1000（二十多关一千多）');
+  db().prepare('UPDATE game_levels SET level=65, presses=0 WHERE user_id=?').run(uidI);
+  const p65 = await call('POST', '/api/game/levels/press', {idem_key: idem()}, tokI);
+  assert.equal(p65.j.partner_exp_gained, 20000, 'L61–70 +20000（六十多关几万）');
+  // 特训翻倍：L65 + 特训感悟 ×1 → +40000，感悟扣 1
+  db().prepare("INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,1) ON CONFLICT(user_id,material_key) DO UPDATE SET count=count+1").run(uidI, 'training_insight');
+  const pt = await call('POST', '/api/game/levels/press', {idem_key: idem(), training: true}, tokI);
+  assert.equal(pt.s, 200, JSON.stringify(pt.j));
+  assert.equal(pt.j.partner_exp_gained, 40000, '特训翻倍');
+  assert.equal(pt.j.training_doubled, true);
+  assert.equal(matCount(uidI, 'training_insight'), 0);
+  // 特训感悟不足 → TRAINING_INSIGHT_SHORT，不扣费
+  const cashBefore = prof(uidI).cash;
+  const ps = await call('POST', '/api/game/levels/press', {idem_key: idem(), training: true}, tokI);
+  assert.equal(ps.s, 400);
+  assert.equal(ps.j.error.code, 'TRAINING_INSIGHT_SHORT');
+  assert.equal(prof(uidI).cash, cashBefore, '失败不扣费');
 });
 
 test('街区/设置/兑换码/头像：street 读口；settings 存开关；redeem 兑码（重兑 CODE_USED、错码 CODE_NOT_FOUND）；avatar 校验', async () => {
