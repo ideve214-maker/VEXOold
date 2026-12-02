@@ -227,15 +227,15 @@ export const GAME_CONFIG = {
     {key: 'linxiaoman', name: '林小满', shop: 'fastfood', domain: '餐饮', specialty: '收益加成', tier: 2, unlock: 'shop'},
     {key: 'sutang', name: '苏棠', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 3, unlock: 'shop'},
     {key: 'guwanqing', name: '顾晚晴', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 4, unlock: 'shop'},
-    {key: 'shenxingye', name: '沈星野', shop: 'toy', domain: '潮玩', specialty: '搭配灵感', tier: 6, unlock: 'shop'},
+    {key: 'shenxingye', name: '沈星野', shop: 'toy', domain: '潮玩', specialty: '搭配灵感', tier: 6, unlock: 'shop', fixedCard: true},
     {key: 'lutiantian', name: '陆甜甜', shop: 'dessert', domain: '餐饮', specialty: '耐心延长', tier: 3, unlock: 'shop'},
     {key: 'baizhi', name: '白芷', shop: 'beauty', domain: '时尚', specialty: '收益加成', tier: 4, unlock: 'shop'},
     {key: 'qiaoyinuo', name: '乔一诺', shop: 'fastfood', domain: '餐饮', specialty: '耐心延长', tier: 3, unlock: 'draw'},
     {key: 'chenmo', name: '陈默', shop: 'supermarket', domain: '商贸', specialty: '上架速度', tier: 4, unlock: 'draw'},
-    {key: 'tangxiaotang', name: '唐小糖', shop: 'dessert', domain: '餐饮', specialty: '收益加成', tier: 5, unlock: 'draw'},
-    {key: 'ailin', name: '艾琳', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 6, unlock: 'draw'},
-    {key: 'jiangchaosheng', name: '江潮生', shop: 'toy', domain: '潮玩', specialty: '搭配灵感', tier: 7, unlock: 'draw'},
-    {key: 'miduoduo', name: '米朵朵', shop: 'toy', domain: '潮玩', specialty: '搭配灵感', tier: 5, unlock: 'draw'},
+    {key: 'tangxiaotang', name: '唐小糖', shop: 'dessert', domain: '餐饮', specialty: '收益加成', tier: 5, unlock: 'draw', fixedCard: true},
+    {key: 'ailin', name: '艾琳', shop: 'clothing', domain: '时尚', specialty: '搭配灵感', tier: 6, unlock: 'draw', fixedCard: true},
+    {key: 'jiangchaosheng', name: '江潮生', shop: 'toy', domain: '潮玩', specialty: '搭配灵感', tier: 7, unlock: 'draw', fixedCard: true},
+    {key: 'miduoduo', name: '米朵朵', shop: 'toy', domain: '潮玩', specialty: '搭配灵感', tier: 5, unlock: 'draw', fixedCard: true},
     {key: 'qinguanlan', name: '秦观澜', shop: 'toy', domain: '潮玩', specialty: '收益加成', tier: 4, unlock: 'draw'},
     {key: 'xuman', name: '许蔓', shop: 'beauty', domain: '时尚', specialty: '收益加成', tier: 3, unlock: 'draw'},
     {key: 'yeqinghe', name: '叶青禾', shop: 'beauty', domain: '时尚', specialty: '上架速度', tier: 2, unlock: 'draw'},
@@ -284,10 +284,19 @@ export const GAME_CONFIG = {
   // 系列系统 V1.5（系列 V1.2 + 契约 V1.5 §A10–§A13 / §E11）：14 系 56 人；碎片 ID 101033–101046 按 §六顺序排。
   seriesFragmentsPerCard: 20, // 换 1 张系列卡要 20 张本系碎片
   seriesBonusRate: 0.1, // 集齐加成：该系人才每人专精加成 ×1.1（进 +300% 池）；艺人魅力 ×1.1（艺人系统读数时算）
-  seriesEventDefaultDailyCap: 3, // 系列活动每日碎片上限默认 3 张（提案 2–4 张/天，建议值）
+  seriesEventDefaultDailyCap: 3, // 系列活动每日碎片上限默认 3 张（契约 V1.5 #30 最小模型：每次 1 张、每天上限 3；旧提案“2–4 张/天”已作废）
   cardExchange: {
-    starlight: {1: 50, 2: 100, 3: 150, 4: 200, 5: 250, 6: 400, 7: 500}, // 人才：星光碎片按档（黑铁→皇冠）
+    starlight: {1: 50, 2: 100, 3: 150, 4: 200, 5: 250, 6: 400, 7: 500}, // 人才：星光碎片按档（黑铁→皇冠）——老口径，保留兼容（2026-12-02 23:51 主聊确认：去留后端定，保留）
+    talent: {1: 50, 2: 100, 3: 150, 4: 200, 5: 250, 6: 400, 7: 500}, // 人才：人才碎片按档（黑铁→皇冠）——正口径（talent-card-exchange-v1.md §二，2026-12-02 23:51 主聊确认）
     charm: {1: 20, 2: 40, 3: 60, 4: 100, 5: 200}, // 艺人：魅力碎片按档（1 档→5 档）
+  },
+  // 人才碎片低阶升星（talent-card-exchange-v1.md §四）：1 星升 2 星人才碎片 ×50、2 星升 3 星 ×100；
+  // 3 星升 4 星、4 星升 5 星用升星碎片 ×15/次（设计只写了 4→5 用升星碎片，3→4 按 item-usage-v1.md“升星碎片 ×15/次”同价，后端推断，主聊可纠）。
+  fragmentStarup: {talentFragment: {1: 50, 2: 100}, starupFragment: 15},
+  // 星光卡/魅力卡合成与分解（talent-card-exchange-v1.md §五）：50 星光碎片合 1 张星光卡、20 魅力碎片合 1 张魅力卡；分解同价返还。人资卡无合成/分解口。
+  cardSynthesize: {
+    starlight: {material: 'star_shard', cost: 50, cardKey: 'starlight_card'},
+    charm: {material: 'charm_fragment', cost: 20, cardKey: 'charm_card'},
   },
   artistCharmAtTier: {1: 0, 2: 100, 3: 300, 4: 800, 5: 1800}, // 艺人获得时魅力 = 档门槛值
   seriesConfig: [
