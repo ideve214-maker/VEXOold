@@ -58,8 +58,8 @@ export const GAME_CONFIG = {
   // 全部百分比加成相加、不连乘，总额封顶 +300%（bonusCap，建议值，阶段 4 校准）；费用按加成后实际收益定价，回本时间不受加成影响。
   // 气泡上限 = 该店若干小时产出（基础 2h，持卡按 perks 覆盖）。
   shopGrowthSegments: [{until: 99, rate: 0.10}, {until: 499, rate: 0.05}, {until: null, rate: 0.02}],
-  shopUpgradeCostBaseMin: 5,
-  shopUpgradeCostPerLevelMin: 0.05,
+  shopUpgradeCostBaseMin: 10, // 平衡 V1（2026-12-02 已批）：回本时间 5 + 0.05×级 → 10 + 0.1×级，升级费 ×6
+  shopUpgradeCostPerLevelMin: 0.1,
   bonusCap: 3.0,
   shopTopTierLevel: 30, // 外观档顶级（21-30 级档）；31 级以上外观不变，只涨数字
   // 气泡上限基础值 = 该店 2 小时产出；持卡按 perks.bubbleCapHours 覆盖（月卡 3h / 年卡 4h）
@@ -165,17 +165,17 @@ export const GAME_CONFIG = {
   // 6 家店：基础收益 = 1 级每分钟钞票；每升 1 级 +10%（用户已确认）；
   // 升级费 = 当前每分钟收益 × (5 + 0.05×当前等级) 分钟
   shops: {
-    fastfood: {name: '快餐店', floor: 1, domain: '餐饮', unlockLevel: 1, unlockCash: 0, baseCashPerMin: 10,
+    fastfood: {name: '快餐店', floor: 1, domain: '餐饮', unlockLevel: 1, unlockCash: 0, baseCashPerMin: 30,
       items: ['烤炉', '炸锅', '收银台', '餐桌', '外卖柜']},
-    supermarket: {name: '生鲜超市', floor: 1, domain: '商贸', unlockLevel: 5, unlockCash: 500, baseCashPerMin: 18,
+    supermarket: {name: '生鲜超市', floor: 1, domain: '商贸', unlockLevel: 5, unlockCash: 500, baseCashPerMin: 54,
       items: ['冷柜', '蔬果架', '收银台', '仓储间', '促销区']},
-    clothing: {name: '服装店', floor: 1, domain: '时尚', unlockLevel: 10, unlockCash: 2000, baseCashPerMin: 30,
+    clothing: {name: '服装店', floor: 1, domain: '时尚', unlockLevel: 10, unlockCash: 2000, baseCashPerMin: 90,
       items: ['衣架', '模特', '试衣间', '收银台', '橱窗']},
-    toy: {name: '玩具盲盒店', floor: 2, domain: '潮玩', unlockLevel: 15, unlockCash: 8000, baseCashPerMin: 55,
+    toy: {name: '玩具盲盒店', floor: 2, domain: '潮玩', unlockLevel: 15, unlockCash: 8000, baseCashPerMin: 165,
       items: ['盲盒墙', '玩偶架', '收银台', '展示柜', '扭蛋机']},
-    dessert: {name: '甜品咖啡店', floor: 2, domain: '餐饮', unlockLevel: 20, unlockCash: 25000, baseCashPerMin: 95,
+    dessert: {name: '甜品咖啡店', floor: 2, domain: '餐饮', unlockLevel: 20, unlockCash: 25000, baseCashPerMin: 285,
       items: ['蛋糕柜', '咖啡机', '烤箱', '座位区', '收银台']},
-    beauty: {name: '美妆精品店', floor: 2, domain: '时尚', unlockLevel: 25, unlockCash: 80000, baseCashPerMin: 160,
+    beauty: {name: '美妆精品店', floor: 2, domain: '时尚', unlockLevel: 25, unlockCash: 80000, baseCashPerMin: 480,
       items: ['香水架', '口红墙', '试妆台', '收银台', '橱窗']},
   },
   // 每家店的设备名按 items 顺序编号：item_key = `item_${index + 1}`
