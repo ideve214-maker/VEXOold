@@ -2003,6 +2003,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/shop/unlock'(req, b) { const {user} = gameAuth(req); return game.shopUnlock(user, b || {}); },
     'POST /api/game/staff/assign'(req, b) { const {user} = gameAuth(req); return game.staffAssign(user, b || {}); },
     'POST /api/game/staff/starup'(req, b) { const {user} = gameAuth(req); return game.staffStarup(user, b || {}); },
+    'POST /api/game/staff/starup/fragment'(req, b) { const {user} = gameAuth(req); return game.fragmentStarup(user, b || {}); },
     'POST /api/game/staff/skill/upgrade'(req, b) { const {user} = gameAuth(req); return game.staffSkillUpgrade(user, b || {}); },
     'POST /api/game/staff/draw'(req, b) { const {user} = gameAuth(req); return game.staffDraw(user, b || {}); },
     'POST /api/game/minigame/start'(req, b) { const {user} = gameAuth(req); return game.minigameStart(user, b || {}); },
@@ -2051,6 +2052,10 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/series/exchange'(req, b) { const {user} = gameAuth(req); return game.seriesExchange(user, b || {}); },
     'POST /api/game/series/event/claim'(req, b) { const {user} = gameAuth(req); return game.seriesEventClaim(user, b || {}); },
     'POST /api/game/cards/exchange'(req, b) { const {user} = gameAuth(req); return game.cardsExchange(user, b || {}); },
+    'GET /api/game/cards/exchange/list'(req) { const {user} = gameAuth(req); return game.exchangeList(user); },
+    'POST /api/game/cards/exchange/talent'(req, b) { const {user} = gameAuth(req); return game.talentExchange(user, b || {}); },
+    'POST /api/game/cards/synthesize'(req, b) { const {user} = gameAuth(req); return game.cardSynthesize(user, b || {}); },
+    'POST /api/game/cards/breakdown'(req, b) { const {user} = gameAuth(req); return game.cardBreakdown(user, b || {}); },
     'POST /api/admin/game/series/event'(req, b) { const {admin} = adminAuth(req); return game.seriesEventAdmin(admin, b || {}, ip(req)); },
     // 时尚都市小游戏 · 管理端接口 #34–#59 + 礼包码 #37–#40（2026-12-02）
     'GET /api/admin/game/leaderboard/rounds'(req) { const {admin} = adminAuth(req); return game.roundsList(admin, req.query || {}); },
