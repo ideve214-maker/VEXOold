@@ -409,8 +409,8 @@ export const GAME_CONFIG = {
       {key: 'chensisi', kind: 'artist', name: '陈思思', tier: 4},
       {key: 'zhouyutong', kind: 'artist', name: '周雨桐', tier: 3}]},
     {id: 'kusayese', name: '酷飒夜色', fragmentId: 101042, members: [
-      {key: 'luman', kind: 'artist', name: '陆满', tier: 4},
-      {key: 'lexuanxuan', kind: 'artist', name: '乐萱萱', tier: 3},
+      {key: 'luman', kind: 'artist', name: '陆瀚', tier: 4},
+      {key: 'lexuanxuan', kind: 'artist', name: '乐莹莹', tier: 3},
       {key: 'suke', kind: 'artist', name: '苏可', tier: 2},
       {key: 'yaoanran', kind: 'artist', name: '姚安然', tier: 2}]},
     {id: 'cuicanxingguang', name: '璀璨星光', fragmentId: 101043, members: [
@@ -431,7 +431,7 @@ export const GAME_CONFIG = {
     {id: 'yangguangxingnan', name: '阳光型男', fragmentId: 101046, members: [
       {key: 'dapeng', kind: 'artist', name: '大鹏', tier: 1},
       {key: 'handong', kind: 'artist', name: '韩东', tier: 2},
-      {key: 'zhangyang', kind: 'artist', name: '张杨', tier: 2},
+      {key: 'zhangyang', kind: 'artist', name: '张扬', tier: 2},
       {key: 'zhouxingyu', kind: 'artist', name: '周星宇', tier: 5}]},
   ],
   // 艺人名册 45 人：24 名系列新艺人（series 有值）+ 21 名现有艺人（series 为 null）。
@@ -441,8 +441,8 @@ export const GAME_CONFIG = {
     {key: 'linxiaowan', name: '林小婉', tier: 3, series: 'guofeng', fixedCard: false},
     {key: 'chensisi', name: '陈思思', tier: 4, series: 'guofeng', fixedCard: false},
     {key: 'zhouyutong', name: '周雨桐', tier: 3, series: 'guofeng', fixedCard: false},
-    {key: 'luman', name: '陆满', tier: 4, series: 'kusayese', fixedCard: false},
-    {key: 'lexuanxuan', name: '乐萱萱', tier: 3, series: 'kusayese', fixedCard: false},
+    {key: 'luman', name: '陆瀚', tier: 4, series: 'kusayese', fixedCard: false},
+    {key: 'lexuanxuan', name: '乐莹莹', tier: 3, series: 'kusayese', fixedCard: false},
     {key: 'suke', name: '苏可', tier: 2, series: 'kusayese', fixedCard: false},
     {key: 'yaoanran', name: '姚安然', tier: 2, series: 'kusayese', fixedCard: false},
     {key: 'tianxinyue', name: '甜心玥', tier: 5, series: 'cuicanxingguang', fixedCard: false},
@@ -459,7 +459,7 @@ export const GAME_CONFIG = {
     {key: 'wuhao', name: '吴浩', tier: 3, series: 'kushuaijietou', fixedCard: false},
     {key: 'dapeng', name: '大鹏', tier: 1, series: 'yangguangxingnan', fixedCard: false},
     {key: 'handong', name: '韩东', tier: 2, series: 'yangguangxingnan', fixedCard: false},
-    {key: 'zhangyang', name: '张杨', tier: 2, series: 'yangguangxingnan', fixedCard: false},
+    {key: 'zhangyang', name: '张扬', tier: 2, series: 'yangguangxingnan', fixedCard: false},
     {key: 'zhouxingyu', name: '周星宇', tier: 5, series: 'yangguangxingnan', fixedCard: false},
     {key: 'anqi', name: '安琪', tier: 1, series: null, fixedCard: false},
     {key: 'luoyufei', name: '洛雨霏', tier: 1, series: null, fixedCard: false},
