@@ -4406,7 +4406,7 @@ export function createGame(db, {now, audit}) {
     const active = q.roundActive.get();
     const last = db.prepare("SELECT * FROM game_leaderboard_rounds WHERE status='settled' ORDER BY settled_at DESC, id DESC LIMIT 1").get();
     const names = nicknames();
-    const top = board => computeBoard(board, null, names).slice(0, 5).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value}));
+    const top = board => computeBoard(board, null, names).slice(0, 5).map(r => ({user_id: r.user_id, nickname: r.nickname, value: r.value, level: r.level}));
     return {
       period,
       players: {total, new_in_period: newIn},
