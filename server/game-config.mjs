@@ -676,6 +676,31 @@ export const GAME_CONFIG = {
     // 管理层 % 总和加到每成员每秒收入，进 +300% 加成区（超了不溢出，见跨系统文档 V1 §二）。
     dispatchAbilityDivisor: 40000,
   },
+  // 宴会系统（Banquet V3 已批，item 4 宴会后；前端 mock BANQUET_TIERS 同源，后端是唯一真源）
+  // 办宴：1 对鱼+酒（档位须成对），每周最多 2 次（触发宴会不占），宴会只存在 6 小时；
+  // 随礼：客人得与主人相同 100% 宴会币，主人另得 +50 阅历；每人每宴只能随礼 1 次；
+  // 结算：6 小时后懒结算——档位奖（抽奖券/随机材料/豪华钻石 ×50）+ 保底 +100 宴会币直接发主人，
+  // 人气按到场比例给（仅展示，无其他作用，不进 popularityOf/榜单口径）。
+  banquet: {
+    unlockLevel: 30,           // 宴会系统 30 级考试后解锁
+    hostLimitWeekly: 2,        // 每周最多办 2 次（手动办宴；触发宴会不占）
+    durationHours: 6,          // 宴会只存在 6 小时
+    settleBonusCoin: 100,      // 办宴保底 +100 宴会币（6 小时结算时发，没人随礼也有）
+    hostExpPerGift: 50,        // 主人每收到 1 次随礼 +50 阅历（固定，不随礼包档位变）
+    triggerStarThreshold: 8,   // 拍出 ≥8 星作品自动触发 1 场小型宴会
+    // 4 档（与 mock BANQUET_TIERS 一字不差）：guests 是总人数（含主人 1 名，客人最多 guests-1 名）；
+    // income_bonus_pct 是 6 小时内全店收益加成（进 +300% 池）；popularity 仅展示。
+    tiers: [
+      {tier: 'small', name: '小型宴会', level: 30, fish: '清蒸鲈鱼', wine: '桂花米酒', fish_key: 'fish_small', wine_key: 'wine_small', guests: 6, income_bonus_pct: 5, popularity: 100, lottery_ticket: 1, random_material: 3},
+      {tier: 'medium', name: '中型宴会', level: 40, fish: '香煎银鳕鱼', wine: '陈年花雕', fish_key: 'fish_medium', wine_key: 'wine_medium', guests: 20, income_bonus_pct: 8, popularity: 200, lottery_ticket: 2, random_material: 5},
+      {tier: 'large', name: '大型宴会', level: 75, fish: '蓝鳍金枪鱼', wine: '窖藏佳酿', fish_key: 'fish_large', wine_key: 'wine_large', guests: 50, income_bonus_pct: 15, popularity: 500, lottery_ticket: 3, random_material: 10},
+      {tier: 'luxury', name: '豪华宴会', level: 90, fish: '深海鱼王盛宴', wine: '大红袍茶', fish_key: 'fish_luxury', wine_key: 'wine_luxury', guests: 100, income_bonus_pct: 20, popularity: 800, lottery_ticket: 5, random_material: 15, diamond: 50},
+    ],
+    // 随礼 5 种（与 mock giftBanquet gains 一致）：key 是前端 kind；gain 是主客各得的宴会币；
+    // diamond 随 100 钻石；gift_* 随 1 个对应档位的随礼礼包（材料键 gift_pack_*）。
+    giftGains: {diamond: 100, gift_small: 50, gift_medium: 100, gift_high: 200, gift_luxury: 1000},
+    giftPackKeys: {gift_small: 'gift_pack_small', gift_medium: 'gift_pack_medium', gift_high: 'gift_pack_high', gift_luxury: 'gift_pack_luxury'},
+  },
   // 商城页 5 个页签（商城新增 V1 §一）：VB 礼包 / 钻石礼包 / 商战商城 / 会馆商城 / 宴会商城。
   // unlock：商战商城要身份 60 级、会馆商城要加入会馆、宴会商城要身份 30 级；未开显示对应文案（见 store.js）。
   mallTabs: [
