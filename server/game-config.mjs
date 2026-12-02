@@ -61,6 +61,50 @@ export const GAME_CONFIG = {
   // 全部百分比加成相加、不连乘，总额封顶 +300%（bonusCap，建议值，阶段 4 校准）；费用按加成后实际收益定价，回本时间不受加成影响。
   // 气泡上限 = 该店若干小时产出（基础 2h，持卡按 perks 覆盖）。
   shopGrowthSegments: [{until: 99, rate: 0.10}, {until: 499, rate: 0.05}, {until: null, rate: 0.02}],
+  // 考试 21 场（契约 §E9，任务指导 V1.6，已定，用户 2026-12-01 18:06）：
+  // 三把锁同时达标——①身份等级；②店铺等级（第 1–6 章为本章主角店，中章与 35–100 级为任意一家店）；③人物锁（自选 ≤5 名人才，能力 =（派驻等级 + 星级）× 1,000，5 人之和 ≥ 要求）。
+  // 第 2 章附加锁：进货次数 ≥3 次（进货小游戏开局数，ledger reason='shop_restock' 计）。
+  // 60/65/90/100 级附加锁：艺人晋升档位（拥有艺人的最高档 ≥ N 档）。
+  // 奖励（相对值）：钞票 = 1 小时全店总收入；阅历 = 下一级费用 ×10%；抽奖券 ×2；中章另给称号「百货传奇」+ 换装第 6 套。
+  exams: [
+    {id: 'ch1', name: '第 1 章考试', identity: 2, shop: {key: 'fastfood', level: 5}, ability: 5000, unlocks: '第 2 章主线'},
+    {id: 'ch2', name: '第 2 章考试', identity: 5, shop: {key: 'supermarket', level: 5}, ability: 10000, restock: 3, unlocks: '第 3 章主线；商场等级任务线；互联网舆论任务线'},
+    {id: 'ch3', name: '第 3 章考试', identity: 10, shop: {key: 'clothing', level: 8}, ability: 30000, unlocks: '第 4 章主线；人才差旅任务线'},
+    {id: 'ch4', name: '第 4 章考试', identity: 15, shop: {key: 'toy', level: 8}, ability: 30000, unlocks: '第 5 章主线；影视城拍戏任务线；艺人见面任务线'},
+    {id: 'ch5', name: '第 5 章考试', identity: 20, shop: {key: 'dessert', level: 10}, ability: 45000, unlocks: '第 6 章主线；关卡/工厂任务线'},
+    {id: 'ch6', name: '第 6 章考试', identity: 25, shop: {key: 'beauty', level: 10}, ability: 45000, unlocks: '30 级中章考试预告；图鉴收集任务线'},
+    {id: 'mid30', name: '中章考试（30 级）', identity: 30, shop: {key: null, level: 30}, ability: 80000, title: '百货传奇', outfit: 6, unlocks: '宴会系统；31–100 级长线'},
+    {id: 'lv35', name: '35 级考试', identity: 35, shop: {key: null, level: 35}, ability: 90000, unlocks: '第 7 家店：宠物店；艺人进阶任务线；称号「百货新锐」'},
+    {id: 'lv40', name: '40 级考试', identity: 40, shop: {key: null, level: 40}, ability: 100000, unlocks: '第 8 家店：花店；关卡/工厂二阶任务线；交易合作一阶：批量采购合同'},
+    {id: 'lv45', name: '45 级考试', identity: 45, shop: {key: null, level: 45}, ability: 110000, unlocks: '第 9 家店：书店；跨国贸易预告任务线；会员系统'},
+    {id: 'lv50', name: '50 级考试', identity: 50, shop: {key: null, level: 50}, ability: 120000, unlocks: '第 10 家店：珠宝店；加楼预告任务线；交易合作二阶：供货合同'},
+    {id: 'lv55', name: '55 级考试', identity: 55, shop: {key: null, level: 55}, ability: 130000, unlocks: '第 11 家店：运动用品店；股市预告任务线；线上商城/外卖任务线'},
+    {id: 'lv60', name: '60 级考试', identity: 60, shop: {key: null, level: 60}, ability: 140000, artistTier: 3, unlocks: '第 12 家店：家居生活馆；危机系统任务线；交易合作三阶：联名商品；称号「百货巨擘」'},
+    {id: 'lv65', name: '65 级考试', identity: 65, shop: {key: null, level: 65}, ability: 150000, artistTier: 4, unlocks: '第 13 家店：母婴店；影视城三阶任务线；员工培训学校'},
+    {id: 'lv70', name: '70 级考试', identity: 70, shop: {key: null, level: 70}, ability: 160000, unlocks: '第 14 家店：电器店；交易合作四阶：店铺转让/收购'},
+    {id: 'lv75', name: '75 级考试', identity: 75, shop: {key: null, level: 75}, ability: 170000, unlocks: '第 15 家店：文具店；豪华宴会任务线；称号「商场传奇」'},
+    {id: 'lv80', name: '80 级考试', identity: 80, shop: {key: null, level: 80}, ability: 180000, unlocks: '第 16 家店：箱包店；主角换装第 8 套'},
+    {id: 'lv85', name: '85 级考试', identity: 85, shop: {key: null, level: 85}, ability: 190000, unlocks: '第 17 家店：健身房'},
+    {id: 'lv90', name: '90 级考试', identity: 90, shop: {key: null, level: 90}, ability: 200000, artistTier: 5, unlocks: '第 18 家店：电影院；全系统大师任务线；称号「百货宗师」'},
+    {id: 'lv95', name: '95 级考试', identity: 95, shop: {key: null, level: 95}, ability: 210000, unlocks: '第 19 家店：美发沙龙；满级前置任务线'},
+    {id: 'lv100', name: '100 级考试（满级）', identity: 100, shop: {key: null, level: 100}, ability: 220000, artistTier: 5, unlocks: '第 20 家店：游戏厅；称号「百货传奇·满级」；满级纪念换装'},
+  ],
+  // 小解锁（任务指导 V1.6 §6.5，31–100 级每 5 级区间第 2/4 级各 1 个，到了就给，不用考试；纯配置）：
+  // 31–60 级的 16 个已定；61–100 级名目等二期定，本表暂不列（不编造）。
+  examSmallUnlocks: [
+    {level: 32, name: '差旅新目的地“海滨小镇”+ 随机事件新类型“明星路过”'},
+    {level: 34, name: '拍戏新剧本类型“喜剧”+ 图鉴新页“海滨图鉴”'},
+    {level: 37, name: '差旅新目的地“山间温泉”+ 盲盒新系列预告'},
+    {level: 39, name: '拍戏新剧本类型“古装”+ 主角换装部件“海滨发饰”'},
+    {level: 42, name: '工厂新生产线“零食线”+ 商场管理新功能“盈亏单按周汇总”'},
+    {level: 44, name: '拍戏新剧本类型“科幻”+ 随机事件新类型“美食节”'},
+    {level: 47, name: '差旅新目的地“海外集市”+ 图鉴新页“海外图鉴”'},
+    {level: 49, name: '盲盒新系列预告 + 称号碎片“旅行家”'},
+    {level: 52, name: '工厂新生产线“美妆线”+ 拍戏新剧本类型“悬疑”'},
+    {level: 54, name: '差旅新目的地“雪山小镇”+ 主角换装部件“雪山围巾”'},
+    {level: 57, name: '随机事件新类型“商场周年庆”+ 图鉴新页“周年图鉴”'},
+    {level: 59, name: '商场管理新功能“盈亏单按月汇总”+ 称号碎片“周年庆典”'},
+  ],
   shopUpgradeCostBaseMin: 10, // 平衡 V1（2026-12-02 已批）：回本时间 5 + 0.05×级 → 10 + 0.1×级，升级费 ×6
   shopUpgradeCostPerLevelMin: 0.1,
   bonusCap: 3.0,
