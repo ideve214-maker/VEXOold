@@ -157,6 +157,34 @@ export const GAME_CONFIG = {
     {key: 'furniture_coin', name: '家具币', kind: '货币', icon: 'mat_coin_furniture.png', desc: '用于购买家具装饰。'},
     {key: 'club_coin', name: '会馆币', kind: '货币', icon: 'mat_coin_club.png', locked: true, lockText: '未解锁', desc: '会馆货币，加入会馆后获得。'},
     {key: 'war_coin', name: '商战币', kind: '货币', icon: 'mat_coin_business.png', locked: true, lockText: '60级开', desc: '商战货币，60 级开启商战后获得。'},
+    {key: 'banquet_coin', name: '宴会币', kind: '货币', icon: 'mat_coin_banquet.png', locked: true, lockText: '30级开', desc: '宴会货币，办宴/随礼获得。'}, // 宴会币图标 mat_coin_banquet.png 尚未画（art/materials 里只有商战/会馆/家具币），待美术补；玩家未获得宴会币前不渲染，无破图
+    // 商城新增 V1（2026-12-02，主聊派单）：以下 24 种是钻石礼包/商战商城/会馆商城/宴会商城发放的材料，
+    // 键/名/种/图标/描述与前端 mock.js MAT_DEFS 一字不差（前端 24 张真图标已就位，art/materials/ 512×512 RGBA）。
+    {key: 'challenge_card', name: '挑战卡', kind: '材料', icon: 'mat_challenge_card.png', desc: '商战挑战用。'},
+    {key: 'renovation_blueprint', name: '改造图纸', kind: '扩建材料', icon: 'mat_blueprint_renovation.png', desc: '人才升级道具。'},
+    {key: 'hire_notice', name: '录用通知', kind: '材料', icon: 'mat_hire_notice.png', desc: '人才升级道具。'},
+    {key: 'film_roll', name: '胶卷', kind: '演出道具', icon: 'mat_film_roll.png', desc: '拍戏用胶卷。'},
+    {key: 'outfit_low', name: '低级衣服', kind: '材料', icon: 'mat_outfit_low.png', desc: '人才升级道具（衣服），低档。'},
+    {key: 'pants_low', name: '低级裤子', kind: '材料', icon: 'mat_pants_low.png', desc: '人才升级道具（裤子），低档。'},
+    {key: 'shoes_low', name: '低级鞋子', kind: '材料', icon: 'mat_shoes_low.png', desc: '人才升级道具（鞋子），低档。'},
+    {key: 'outfit_mid', name: '中级衣服', kind: '材料', icon: 'mat_outfit_mid.png', desc: '人才升级道具（衣服），中档。'},
+    {key: 'pants_mid', name: '中级裤子', kind: '材料', icon: 'mat_pants_mid.png', desc: '人才升级道具（裤子），中档。'},
+    {key: 'shoes_mid', name: '中级鞋子', kind: '材料', icon: 'mat_shoes_mid.png', desc: '人才升级道具（鞋子），中档。'},
+    {key: 'outfit_high', name: '高级衣服', kind: '材料', icon: 'mat_outfit_high.png', desc: '人才升级道具（衣服），高档。'},
+    {key: 'pants_high', name: '高级裤子', kind: '材料', icon: 'mat_pants_high.png', desc: '人才升级道具（裤子），高档。'},
+    {key: 'shoes_high', name: '高级鞋子', kind: '材料', icon: 'mat_shoes_high.png', desc: '人才升级道具（鞋子），高档。'},
+    {key: 'fish_small', name: '清蒸鲈鱼', kind: '材料', icon: 'mat_fish_small.png', desc: '开小型宴会的鱼道具。'},
+    {key: 'wine_small', name: '桂花米酒', kind: '材料', icon: 'mat_wine_small.png', desc: '开小型宴会的酒道具。'},
+    {key: 'fish_medium', name: '香煎银鳕鱼', kind: '材料', icon: 'mat_fish_medium.png', desc: '开中型宴会的鱼道具。'},
+    {key: 'wine_medium', name: '陈年花雕', kind: '材料', icon: 'mat_wine_medium.png', desc: '开中型宴会的酒道具。'},
+    {key: 'fish_large', name: '蓝鳍金枪鱼', kind: '材料', icon: 'mat_fish_large.png', desc: '开大型宴会的鱼道具。'},
+    {key: 'wine_large', name: '窖藏佳酿', kind: '材料', icon: 'mat_wine_large.png', desc: '开大型宴会的酒道具。'},
+    {key: 'fish_luxury', name: '深海鱼王盛宴', kind: '材料', icon: 'mat_fish_luxury.png', desc: '开豪华宴会的鱼道具。'},
+    {key: 'wine_luxury', name: '大红袍茶', kind: '材料', icon: 'mat_wine_luxury.png', desc: '开豪华宴会的酒道具。'},
+    {key: 'gift_pack_small', name: '小档随礼礼包', kind: '材料', icon: 'mat_gift_pack_small.png', desc: '随礼用礼包（小档）。'},
+    {key: 'gift_pack_medium', name: '中档随礼礼包', kind: '材料', icon: 'mat_gift_pack_medium.png', desc: '随礼用礼包（中档）。'},
+    {key: 'gift_pack_high', name: '高档随礼礼包', kind: '材料', icon: 'mat_gift_pack_high.png', desc: '随礼用礼包（高档）。'},
+    {key: 'gift_pack_luxury', name: '特级随礼礼包', kind: '材料', icon: 'mat_gift_pack_luxury.png', desc: '随礼用礼包（特级）。'},
   ],
   // 工厂/关卡（mock FACTORY + 工厂 V5.1 公式，契约 V1.4）：单厂生鲜食品厂；收入 = incomePerSec × 等级/秒；
   // 气泡上限 bubbleCapSec（2 小时产出，客户端 levels 视图同口径按 2 小时封顶）；按压 120 次/级
@@ -507,7 +535,102 @@ export const GAME_CONFIG = {
     {sku: 'pack_2988', priceVb: 30, contents: {diamond: 2988, cash: 120000, reputation: 200, materials: {lottery_ticket: 25, star_shard: 30, freshness: 30}}},
     {sku: 'pack_3988', priceVb: 40, contents: {diamond: 3988, cash: 200000, reputation: 300, materials: {lottery_ticket: 35, star_shard: 45, freshness: 40}, title: '璀璨店长'}},
   ],
-  // 每日宝箱：5 个每日任务全清后给随机材料（基数 chestBaseMaterials = 5，主聊 2026-12-01 03:56 已定，建议值，阶段 4 校准）；
+  // 商城新增 V1（2026-12-02，主聊派单，全按建议值）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 15 件。
+  // 与前端 mock.js 的 DIAMOND_PACKS / WAR_SHOP / GUILD_SHOP / BANQUET_SHOP 一字不差（sku/价格/内容/限购/解锁级），
+  // 后端是唯一真源，前端商城页/会馆页/宴会页都读同一批配置，不各自抄一份。
+  // 价格字段名即货币：price_diamond（扣 profile.diamond）、price_war_coin（扣 war_coin 材料）、
+  // price_guild_coin（扣会馆币材料，材料键 club_coin，前端显示名 guild_coin）、price_banquet_coin（扣 banquet_coin 材料）。
+  // 限购 limit：{period: 'daily'|'weekly'|'monthly', count}，周期键见迁移 089，每天 0 点刷新。
+  // title：{name, days, kind?}，days=30 是 30 天限时称号（grantTitleWithExpiry），kind='frame' 是头像框、'bubble' 是聊天气泡。
+  diamondPacks: [
+    {sku: 'diamond_pack_100', name: '钻石小礼包', price_diamond: 100,
+      contents: {cash: 50000, materials: {lottery_ticket: 5, star_shard: 10, random_material: 5}},
+      limit: {period: 'daily', count: 1}},
+    {sku: 'diamond_pack_200', name: '钻石中礼包', price_diamond: 200,
+      contents: {cash: 100000, materials: {lottery_ticket: 10, star_shard: 20, random_material: 10, starup_fragment: 5}},
+      limit: {period: 'daily', count: 1}},
+    {sku: 'diamond_pack_500', name: '钻石大礼包', price_diamond: 500,
+      contents: {cash: 250000, materials: {lottery_ticket: 20, star_shard: 50, random_material: 20, starup_fragment: 10, charm_fragment: 5}},
+      limit: {period: 'daily', count: 1}},
+    {sku: 'diamond_pack_1000', name: '钻石豪华礼包', price_diamond: 1000,
+      contents: {cash: 500000, materials: {lottery_ticket: 40, star_shard: 100, random_material: 40, starup_fragment: 20, charm_fragment: 10, talent_fragment: 5}},
+      limit: {period: 'daily', count: 1}},
+    {sku: 'diamond_pack_2000', name: '钻石至臻礼包', price_diamond: 2000,
+      contents: {cash: 1000000, materials: {lottery_ticket: 80, star_shard: 200, random_material: 80, starup_fragment: 40, charm_fragment: 20, talent_fragment: 10, toolbox: 1}},
+      limit: {period: 'daily', count: 1}},
+    {sku: 'diamond_pack_5000', name: '钻石限定礼包', price_diamond: 5000,
+      contents: {cash: 2500000, materials: {lottery_ticket: 200, star_shard: 500, random_material: 200, starup_fragment: 100, charm_fragment: 50, talent_fragment: 25, toolbox: 3},
+                  title: {name: '钻石大亨', days: 30}},
+      limit: {period: 'daily', count: 1}},
+  ],
+  // 商战商城：花商战币，身份 60 级开（storeBuy 校验 level >= 60，否则 LEVEL_LOW）。
+  warShop: [
+    {sku: 'war_challenge_card', name: '挑战卡 ×1', price_war_coin: 50, contents: {materials: {challenge_card: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'war_star_shard_10', name: '星光碎片 ×10', price_war_coin: 100, contents: {materials: {star_shard: 10}}, limit: {period: 'daily', count: 3}},
+    {sku: 'war_starup_shard_5', name: '升星碎片 ×5', price_war_coin: 200, contents: {materials: {starup_fragment: 5}}, limit: {period: 'daily', count: 2}},
+    {sku: 'war_partner_exp_50', name: '伙伴经验 ×50', price_war_coin: 150, contents: {materials: {partner_exp: 50}}, limit: {period: 'daily', count: 2}},
+    {sku: 'war_aptitude_exp_20', name: '资质经验 ×20', price_war_coin: 150, contents: {materials: {aptitude_exp: 20}}, limit: {period: 'daily', count: 2}},
+    {sku: 'war_lottery_ticket_1', name: '抽奖券 ×1', price_war_coin: 150, contents: {materials: {lottery_ticket: 1}}, limit: {period: 'daily', count: 1}},
+    {sku: 'war_diamond_50', name: '钻石 ×50', price_war_coin: 500, contents: {diamond: 50}, limit: {period: 'weekly', count: 1}},
+    {sku: 'war_diamond_200', name: '钻石 ×200', price_war_coin: 2000, contents: {diamond: 200}, limit: {period: 'monthly', count: 1}},
+    {sku: 'war_toolbox_1', name: '工具箱 ×1', price_war_coin: 5000, contents: {materials: {toolbox: 1}}, limit: {period: 'weekly', count: 1}},
+    {sku: 'war_blueprint_1', name: '改造图纸 ×1', price_war_coin: 1000, contents: {materials: {renovation_blueprint: 1}}, limit: {period: 'daily', count: 1}},
+    {sku: 'war_hire_notice_1', name: '录用通知 ×1', price_war_coin: 3000, contents: {materials: {hire_notice: 1}}, limit: {period: 'weekly', count: 1}},
+    {sku: 'war_title_king', name: '商战限定称号「商战王者」', price_war_coin: 10000, contents: {title: {name: '商战王者', days: 30}}, limit: {period: 'monthly', count: 1}},
+  ],
+  // 会馆商城（Guild V1.2 §六，21 件）：花会馆币，unlock_level = 会馆等级要求。
+  // 本批只放配置进 store() 供展示；购买口随会馆系统（item 4）一起落——买之前要验会馆成员 + 会馆等级，现在没会馆系统验不了。
+  guildShop: [
+    {sku: 'guild_star_shard_10', name: '星光碎片 ×10', price_guild_coin: 50, contents: {materials: {star_shard: 10}}, limit: {period: 'daily', count: 3}, unlock_level: 1},
+    {sku: 'guild_starup_shard_5', name: '升星碎片 ×5', price_guild_coin: 150, contents: {materials: {starup_fragment: 5}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
+    {sku: 'guild_partner_exp_50', name: '伙伴经验 ×50', price_guild_coin: 100, contents: {materials: {partner_exp: 50}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
+    {sku: 'guild_aptitude_exp_20', name: '资质经验 ×20', price_guild_coin: 100, contents: {materials: {aptitude_exp: 20}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
+    {sku: 'guild_charm_point_10', name: '魅力点 ×10', price_guild_coin: 100, contents: {materials: {charm_point: 10}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
+    {sku: 'guild_film_roll_5', name: '胶卷 ×5', price_guild_coin: 100, contents: {materials: {film_roll: 5}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
+    {sku: 'guild_lottery_ticket_1', name: '抽奖券 ×1', price_guild_coin: 100, contents: {materials: {lottery_ticket: 1}}, limit: {period: 'daily', count: 1}, unlock_level: 1},
+    {sku: 'guild_blueprint_1', name: '拓展图纸 ×1', price_guild_coin: 200, contents: {materials: {blueprint: 1}}, limit: {period: 'weekly', count: 2}, unlock_level: 3},
+    {sku: 'guild_freshness_10', name: '新鲜度 ×10', price_guild_coin: 50, contents: {materials: {freshness: 10}}, limit: {period: 'daily', count: 3}, unlock_level: 1},
+    {sku: 'guild_toolbox_1', name: '工具箱 ×1', price_guild_coin: 20000, contents: {materials: {toolbox: 1}}, limit: {period: 'weekly', count: 1}, unlock_level: 3},
+    {sku: 'guild_outfit_low_1', name: '低级衣服 ×1', price_guild_coin: 1000, contents: {materials: {outfit_low: 1}}, limit: {period: 'daily', count: 5}, unlock_level: 1},
+    {sku: 'guild_pants_low_1', name: '低级裤子 ×1', price_guild_coin: 1000, contents: {materials: {pants_low: 1}}, limit: {period: 'daily', count: 5}, unlock_level: 1},
+    {sku: 'guild_shoes_low_1', name: '低级鞋子 ×1', price_guild_coin: 1000, contents: {materials: {shoes_low: 1}}, limit: {period: 'daily', count: 5}, unlock_level: 1},
+    {sku: 'guild_hire_notice_1', name: '录用通知 ×1', price_guild_coin: 5000, contents: {materials: {hire_notice: 1}}, limit: {period: 'weekly', count: 1}, unlock_level: 5},
+    {sku: 'guild_renovation_blueprint_1', name: '改造图纸 ×1', price_guild_coin: 2000, contents: {materials: {renovation_blueprint: 1}}, limit: {period: 'daily', count: 1}, unlock_level: 5},
+    {sku: 'guild_diamond_50', name: '钻石 ×50', price_guild_coin: 500, contents: {diamond: 50}, limit: {period: 'weekly', count: 1}, unlock_level: 5},
+    {sku: 'guild_diamond_500', name: '钻石 ×500', price_guild_coin: 10000, contents: {diamond: 500}, limit: {period: 'monthly', count: 1}, unlock_level: 7},
+    {sku: 'guild_title_elite', name: '会馆限定称号「会馆精英」', price_guild_coin: 10000, contents: {title: {name: '会馆精英', days: 30}}, limit: {period: 'monthly', count: 1}, unlock_level: 7},
+    {sku: 'guild_avatar_frame_elite', name: '会馆限定头像框「会馆精英框」', price_guild_coin: 15000, contents: {title: {name: '会馆精英框', days: 30, kind: 'frame'}}, limit: {period: 'monthly', count: 1}, unlock_level: 7},
+    {sku: 'guild_bubble_gold', name: '会馆限定聊天气泡「会馆金泡」', price_guild_coin: 10000, contents: {title: {name: '会馆金泡', days: 30, kind: 'bubble'}}, limit: {period: 'monthly', count: 1}, unlock_level: 7},
+    {sku: 'guild_random_material_3', name: '随机材料 ×3', price_guild_coin: 100, contents: {materials: {random_material: 3}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
+  ],
+  // 宴会商城（Banquet V3 §四，15 件）：花宴会币，钻石区 3 件花钻石。
+  // 本批只放配置进 store() 供展示；购买口随宴会系统（item 4）一起落——宴会币要靠办宴/随礼得，现在没宴会系统发不了。
+  banquetShop: [
+    {sku: 'banquet_outfit_low', name: '低级衣服', price_banquet_coin: 100, contents: {materials: {outfit_low: 1}}, limit: {period: 'daily', count: 20}},
+    {sku: 'banquet_pants_low', name: '低级裤子', price_banquet_coin: 100, contents: {materials: {pants_low: 1}}, limit: {period: 'daily', count: 20}},
+    {sku: 'banquet_shoes_low', name: '低级鞋子', price_banquet_coin: 100, contents: {materials: {shoes_low: 1}}, limit: {period: 'daily', count: 20}},
+    {sku: 'banquet_outfit_mid', name: '中级衣服', price_banquet_coin: 200, contents: {materials: {outfit_mid: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_pants_mid', name: '中级裤子', price_banquet_coin: 200, contents: {materials: {pants_mid: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_shoes_mid', name: '中级鞋子', price_banquet_coin: 200, contents: {materials: {shoes_mid: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_outfit_high', name: '高级衣服', price_banquet_coin: 6000, contents: {materials: {outfit_high: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_pants_high', name: '高级裤子', price_banquet_coin: 6000, contents: {materials: {pants_high: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_shoes_high', name: '高级鞋子', price_banquet_coin: 6000, contents: {materials: {shoes_high: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_film_roll', name: '胶卷', price_banquet_coin: 5, contents: {materials: {film_roll: 1}}, limit: {period: 'daily', count: 20}},
+    {sku: 'banquet_charm_point_10', name: '魅力点 ×10', price_banquet_coin: 100, contents: {materials: {charm_point: 10}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_cheer_stick_1', name: '应援荧光棒 ×1', price_banquet_coin: 200, contents: {materials: {cheer_stick: 1}}, limit: {period: 'daily', count: 2}},
+    {sku: 'banquet_fish_small', name: '清蒸鲈鱼（小鱼）', price_diamond: 200, contents: {materials: {fish_small: 1}}, limit: {period: 'daily', count: 3}},
+    {sku: 'banquet_wine_small', name: '桂花米酒（小酒）', price_diamond: 200, contents: {materials: {wine_small: 1}}, limit: {period: 'daily', count: 3}},
+    {sku: 'banquet_gift_pack_small', name: '小档随礼礼包', price_diamond: 388, contents: {materials: {gift_pack_small: 1}}, limit: {period: 'daily', count: 2}},
+  ],
+  // 商城页 5 个页签（商城新增 V1 §一）：VB 礼包 / 钻石礼包 / 商战商城 / 会馆商城 / 宴会商城。
+  // unlock：商战商城要身份 60 级、会馆商城要加入会馆、宴会商城要身份 30 级；未开显示对应文案（见 store.js）。
+  mallTabs: [
+    {key: 'vb', label: 'VB 礼包'},
+    {key: 'diamond', label: '钻石礼包'},
+    {key: 'war', label: '商战商城', require_level: 60, locked_text: '60级开'},
+    {key: 'guild', label: '会馆商城', require_member: true, locked_text: '加入会馆后解锁'},
+    {key: 'banquet', label: '宴会商城', require_level: 30, locked_text: '30级开'},
+  ],
   // 年卡有效期内材料数量 ×2（卡方案 V1.1 §2）。宝箱走 task/claim（task_key = daily_chest）。
   chestBaseMaterials: 5,
   // 年卡开卡赠礼：集齐全部伙伴后转星光碎片（卡方案 V1.1 §4，建议值）
