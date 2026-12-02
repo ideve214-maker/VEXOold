@@ -1464,6 +1464,36 @@ test('§系列 #30 活动领奖：未开/开活动/每日上限/跨天/关活动
   assert.equal(afterEnd.s, 400); assert.equal(afterEnd.j.error.code, 'SERIES_EVENT_CLOSED');
 });
 
+test('§系列 #28 events 字段：活动列表 + 今日领取进度（入口 V1 §1.2）', async () => {
+  const {tok, uid} = await regUser(112);
+  await call('GET', '/api/game/profile', null, tok);
+  // 无活动时 events 为空数组（#30 测试里开过/关掉的 guofeng 行还在表里：status ended，open false）
+  let r = await call('GET', '/api/game/series', null, tok);
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.ok(Array.isArray(r.j.events));
+  const gf = r.j.events.find(e => e.series_id === 'guofeng');
+  assert.equal(gf.status, 'ended'); assert.equal(gf.open, false);
+  assert.equal(gf.daily_cap, 3); assert.equal(gf.claimed_today, 0); assert.equal(gf.remaining_today, 3);
+  // 管理端开职业丽人活动（daily_cap 2）→ events 里 open true、今日进度 0/2
+  const open = await call('POST', '/api/admin/game/series/event', {series_id: 'zhiyeliren', status: 'active', daily_cap: 2}, adminTok);
+  assert.equal(open.s, 200, JSON.stringify(open.j));
+  r = await call('GET', '/api/game/series', null, tok);
+  const zy = r.j.events.find(e => e.series_id === 'zhiyeliren');
+  assert.equal(zy.status, 'active'); assert.equal(zy.open, true);
+  assert.equal(zy.starts_at, open.j.starts_at); assert.equal(zy.ends_at, open.j.ends_at);
+  assert.equal(zy.daily_cap, 2); assert.equal(zy.claimed_today, 0); assert.equal(zy.remaining_today, 2);
+  // 领 1 张 → 今日进度 1/2
+  const c = await call('POST', '/api/game/series/event/claim', {series_id: 'zhiyeliren', idem_key: idem()}, tok);
+  assert.equal(c.s, 200, JSON.stringify(c.j));
+  r = await call('GET', '/api/game/series', null, tok);
+  const zy2 = r.j.events.find(e => e.series_id === 'zhiyeliren');
+  assert.equal(zy2.claimed_today, 1); assert.equal(zy2.remaining_today, 1);
+  // 关活动 → open false（行保留，页面可显示已结束）
+  await call('POST', '/api/admin/game/series/event', {series_id: 'zhiyeliren', status: 'ended'}, adminTok);
+  r = await call('GET', '/api/game/series', null, tok);
+  assert.equal(r.j.events.find(e => e.series_id === 'zhiyeliren').open, false);
+});
+
 test('§系列 集齐加成：匠心职人集齐后高永年专精加成 ×1.1 进 eps', async () => {
   const {tok: tok22, uid: uid22} = await regUser(22);
   await call('GET', '/api/game/profile', null, tok22);
