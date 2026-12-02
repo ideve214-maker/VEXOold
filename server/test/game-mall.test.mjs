@@ -1,0 +1,194 @@
+// 商城新增 V1（2026-12-02 主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆/宴会商城展示 + 限购
+// 跑法：NODE_TEST_CONTEXT=1 node test/game-mall.test.mjs（:memory: 库，不碰线上）
+// 覆盖：① store() 返四店 + 5 页签 + 三币余额；② 钻石礼包买成功/钻石不足/日限 1/5000 档 30 天称号；
+// ③ 商战商城买成功/60 级门/商战币不足/日限 5/周限 1/月限 1/称号；④ 会馆/宴会 sku → SHOP_NOT_READY；
+// ⑤ 未知 sku → BAD_SKU；⑥ 幂等重放（钻石礼包 + 纯材料商战单）不双扣双发。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createApp} from '../index.mjs';
+
+let srv, base, seq = 0;
+const idem = () => 'idem-' + (++seq) + '-' + Date.now();
+test.before(async () => {
+  srv = createApp({rateLimitMode: 'strict', adminUsername: 'ops_usr', adminPassword: 'OpsUsrPass1'});
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  base = 'http://127.0.0.1:' + srv.address().port;
+});
+test.after(() => srv.close());
+const call = async (m, p, body, t) => {
+  const r = await fetch(base + p, {method: m, headers: {'Content-Type': 'application/json', ...(t ? {Authorization: 'Bearer ' + t} : {})}, body: body ? JSON.stringify(body) : undefined});
+  return {s: r.status, j: await r.json()};
+};
+const regUser = async (n) => {
+  const reg = await call('POST', '/api/auth/register', {agree: true, username: 'mall_user' + n, email: 'mall' + n + '@x.test', password: 'Passw0rd123'});
+  assert.equal(reg.s, 200, JSON.stringify(reg.j));
+  await call('GET', '/api/game/profile', null, reg.j.token); // 触发建档
+  return {tok: reg.j.token, uid: reg.j.user.id};
+};
+const setProfile = (uid, sql) => srv.db.prepare(sql).run(uid);
+const matCount = (uid, key) => {
+  const r = srv.db.prepare('SELECT count FROM game_materials WHERE user_id=? AND material_key=?').get(uid, key);
+  return r ? r.count : 0;
+};
+const giveMat = (uid, key, n) => srv.db.prepare("INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,?) ON CONFLICT(user_id,material_key) DO UPDATE SET count=count+excluded.count").run(uid, key, n);
+const buy = (tok, sku) => call('POST', '/api/game/store/buy', {sku, idem_key: idem()}, tok);
+const profile = (uid) => srv.db.prepare('SELECT * FROM game_profiles WHERE user_id=?').get(uid);
+
+test('store() 返四店 + 5 页签 + 三币余额（新号三币全 0）', async () => {
+  const {tok} = await regUser(1);
+  const r = await call('GET', '/api/game/store', null, tok);
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal(r.j.diamond_packs.length, 6, '钻石礼包 6 档');
+  assert.equal(r.j.war_shop.length, 12, '商战商城 12 件');
+  assert.equal(r.j.guild_shop.length, 21, '会馆商城 21 件');
+  assert.equal(r.j.banquet_shop.length, 15, '宴会商城 15 件');
+  assert.equal(r.j.mall_tabs.length, 5, '商城页签 5 个');
+  assert.deepEqual(r.j.balances.war_coin, 0);
+  assert.deepEqual(r.j.balances.guild_coin, 0);
+  assert.deepEqual(r.j.balances.banquet_coin, 0);
+  const p100 = r.j.diamond_packs.find(x => x.sku === 'diamond_pack_100');
+  assert.equal(p100.price_diamond, 100);
+  assert.equal(p100.contents.cash, 50000);
+  assert.deepEqual(p100.contents.materials, {lottery_ticket: 5, star_shard: 10, random_material: 5});
+  assert.deepEqual(p100.limit, {period: 'daily', count: 1});
+  const war = r.j.war_shop.find(x => x.sku === 'war_challenge_card');
+  assert.equal(war.price_war_coin, 50);
+  assert.deepEqual(war.limit, {period: 'daily', count: 5});
+  const g = r.j.guild_shop.find(x => x.sku === 'guild_star_shard_10');
+  assert.equal(g.price_guild_coin, 50);
+  assert.equal(g.unlock_level, 1);
+  const b = r.j.banquet_shop.find(x => x.sku === 'banquet_fish_small');
+  assert.equal(b.price_diamond, 200);
+  assert.equal(r.j.mall_tabs.find(t => t.key === 'war').require_level, 60);
+  assert.equal(r.j.mall_tabs.find(t => t.key === 'banquet').require_level, 30);
+});
+
+test('钻石礼包：买成功 + 钻石不足 + 日限 1 + 5000 档 30 天称号', async () => {
+  const {tok, uid} = await regUser(2);
+  setProfile(uid, 'UPDATE game_profiles SET diamond=1000 WHERE user_id=?');
+  // 成功：钻石小礼包
+  const before = profile(uid);
+  const r1 = await buy(tok, 'diamond_pack_100');
+  assert.equal(r1.s, 200, JSON.stringify(r1.j));
+  const after = profile(uid);
+  assert.equal(after.diamond, before.diamond - 100, '钻石 1000→900');
+  assert.equal(after.cash, before.cash + 50000, '钞票 +50000');
+  assert.equal(matCount(uid, 'lottery_ticket'), 5, '抽奖券 +5');
+  // 星光直接 +10，随机材料 5 落在 star_shard/starup_fragment/freshness 三池，总和 +15
+  const pool = matCount(uid, 'star_shard') + matCount(uid, 'starup_fragment') + matCount(uid, 'freshness');
+  assert.equal(pool, 15, '星光 10 + 随机 5 = 池子总和 15，实测 ' + pool);
+  // 钻石不足：用没买过的 200 档（100 档今天已买过，先报限购，不走到余额校验）
+  setProfile(uid, 'UPDATE game_profiles SET diamond=50 WHERE user_id=?');
+  const r2 = await buy(tok, 'diamond_pack_200');
+  assert.equal(r2.s, 400);
+  assert.equal(r2.j.error.code, 'INSUFFICIENT_DIAMOND', JSON.stringify(r2.j));
+  // 日限 1：100 档已买过，再买（新 idem_key）→ LIMIT_REACHED
+  setProfile(uid, 'UPDATE game_profiles SET diamond=1000 WHERE user_id=?');
+  const r3 = await buy(tok, 'diamond_pack_100');
+  assert.equal(r3.s, 400);
+  assert.equal(r3.j.error.code, 'LIMIT_REACHED', JSON.stringify(r3.j));
+  // 5000 档：30 天称号「钻石大亨」
+  setProfile(uid, 'UPDATE game_profiles SET diamond=10000 WHERE user_id=?');
+  const before5 = profile(uid);
+  const r5 = await buy(tok, 'diamond_pack_5000');
+  assert.equal(r5.s, 200, JSON.stringify(r5.j));
+  assert.equal(profile(uid).diamond, before5.diamond - 5000);
+  assert.equal(profile(uid).cash, before5.cash + 2500000);
+  assert.equal(matCount(uid, 'toolbox'), 3, '工具箱 +3');
+  assert.equal(matCount(uid, 'title:钻石大亨'), 1, '称号材料 title:钻石大亨');
+  const t = srv.db.prepare('SELECT * FROM game_titles WHERE user_id=? AND title=?').get(uid, '钻石大亨');
+  assert.ok(t, 'game_titles 有钻石大亨');
+  assert.ok(t.expires_at > Date.now() + 29 * 86400 * 1000 && t.expires_at <= Date.now() + 30 * 86400 * 1000, '30 天有效期，实测 ' + t.expires_at);
+});
+
+test('商战商城：60 级门 + 商战币不足 + 买成功 + 日限 5 + 周限 1 + 月限 1 + 称号', async () => {
+  const {tok, uid} = await regUser(3);
+  giveMat(uid, 'war_coin', 1000);
+  // 60 级门：新号 1 级
+  const r0 = await buy(tok, 'war_challenge_card');
+  assert.equal(r0.s, 400);
+  assert.equal(r0.j.error.code, 'LEVEL_LOW', JSON.stringify(r0.j));
+  // 商战币不足
+  setProfile(uid, 'UPDATE game_profiles SET level=60 WHERE user_id=?');
+  srv.db.prepare("UPDATE game_materials SET count=10 WHERE user_id=? AND material_key='war_coin'").run(uid);
+  const r1 = await buy(tok, 'war_challenge_card');
+  assert.equal(r1.s, 400);
+  assert.equal(r1.j.error.code, 'INSUFFICIENT_WAR_COIN', JSON.stringify(r1.j));
+  // 买成功：挑战卡 ×1（50 商战币）
+  giveMat(uid, 'war_coin', 10000);
+  const before = matCount(uid, 'war_coin');
+  const r2 = await buy(tok, 'war_challenge_card');
+  assert.equal(r2.s, 200, JSON.stringify(r2.j));
+  assert.equal(matCount(uid, 'war_coin'), before - 50);
+  assert.equal(matCount(uid, 'challenge_card'), 1);
+  // 日限 5：再买 4 次成功（共 5 次），第 6 次 LIMIT_REACHED
+  for (let i = 0; i < 4; i++) {
+    const r = await buy(tok, 'war_challenge_card');
+    assert.equal(r.s, 200, '第 ' + (i + 2) + ' 次应成功：' + JSON.stringify(r.j));
+  }
+  assert.equal(matCount(uid, 'challenge_card'), 5);
+  const r6 = await buy(tok, 'war_challenge_card');
+  assert.equal(r6.s, 400);
+  assert.equal(r6.j.error.code, 'LIMIT_REACHED', JSON.stringify(r6.j));
+  // 周限 1：钻石 ×50（500 商战币）
+  const d0 = profile(uid).diamond;
+  const w0 = matCount(uid, 'war_coin');
+  const r7 = await buy(tok, 'war_diamond_50');
+  assert.equal(r7.s, 200, JSON.stringify(r7.j));
+  assert.equal(profile(uid).diamond, d0 + 50, '钻石 +50');
+  assert.equal(matCount(uid, 'war_coin'), w0 - 500);
+  const r8 = await buy(tok, 'war_diamond_50');
+  assert.equal(r8.s, 400);
+  assert.equal(r8.j.error.code, 'LIMIT_REACHED', JSON.stringify(r8.j));
+  // 月限 1：钻石 ×200（2000 商战币）
+  const r9 = await buy(tok, 'war_diamond_200');
+  assert.equal(r9.s, 200, JSON.stringify(r9.j));
+  assert.equal(profile(uid).diamond, d0 + 250, '钻石累计 +250');
+  const r10 = await buy(tok, 'war_diamond_200');
+  assert.equal(r10.s, 400);
+  assert.equal(r10.j.error.code, 'LIMIT_REACHED', JSON.stringify(r10.j));
+  // 称号：商战王者（10000 商战币，月限 1，30 天）
+  giveMat(uid, 'war_coin', 20000);
+  const r11 = await buy(tok, 'war_title_king');
+  assert.equal(r11.s, 200, JSON.stringify(r11.j));
+  assert.equal(matCount(uid, 'title:商战王者'), 1);
+  const t = srv.db.prepare('SELECT * FROM game_titles WHERE user_id=? AND title=?').get(uid, '商战王者');
+  assert.ok(t && t.expires_at > Date.now() + 29 * 86400 * 1000, '商战王者 30 天有效期');
+});
+
+test('会馆/宴会 sku 本批不卖 → SHOP_NOT_READY；未知 sku → BAD_SKU', async () => {
+  const {tok} = await regUser(4);
+  const r1 = await buy(tok, 'guild_star_shard_10');
+  assert.equal(r1.s, 409);
+  assert.equal(r1.j.error.code, 'SHOP_NOT_READY', JSON.stringify(r1.j));
+  const r2 = await buy(tok, 'banquet_outfit_low');
+  assert.equal(r2.s, 409);
+  assert.equal(r2.j.error.code, 'SHOP_NOT_READY', JSON.stringify(r2.j));
+  const r3 = await buy(tok, 'no_such_sku');
+  assert.equal(r3.s, 404);
+  assert.equal(r3.j.error.code, 'BAD_SKU', JSON.stringify(r3.j));
+});
+
+test('幂等重放不双扣双发（钻石礼包 + 纯材料商战单）', async () => {
+  const {tok, uid} = await regUser(5);
+  setProfile(uid, 'UPDATE game_profiles SET diamond=1000, level=60 WHERE user_id=?');
+  giveMat(uid, 'war_coin', 1000);
+  // 钻石礼包重放
+  const k1 = idem();
+  const a1 = await call('POST', '/api/game/store/buy', {sku: 'diamond_pack_100', idem_key: k1}, tok);
+  assert.equal(a1.s, 200, JSON.stringify(a1.j));
+  const a2 = await call('POST', '/api/game/store/buy', {sku: 'diamond_pack_100', idem_key: k1}, tok);
+  assert.equal(a2.s, 200);
+  assert.equal(a2.j.idempotent, true, '重放应标 idempotent');
+  assert.equal(profile(uid).diamond, 900, '钻石只扣一次 1000→900');
+  assert.equal(matCount(uid, 'lottery_ticket'), 5, '抽奖券只发一次');
+  // 纯材料商战单重放（不走 applyDelta，靠 recordLedger 锚 idem_key）
+  const k2 = idem();
+  const b1 = await call('POST', '/api/game/store/buy', {sku: 'war_challenge_card', idem_key: k2}, tok);
+  assert.equal(b1.s, 200, JSON.stringify(b1.j));
+  const b2 = await call('POST', '/api/game/store/buy', {sku: 'war_challenge_card', idem_key: k2}, tok);
+  assert.equal(b2.s, 200);
+  assert.equal(b2.j.idempotent, true, '重放应标 idempotent');
+  assert.equal(matCount(uid, 'war_coin'), 950, '商战币只扣一次 1000→950');
+  assert.equal(matCount(uid, 'challenge_card'), 1, '挑战卡只发一次');
+});
