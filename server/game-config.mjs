@@ -189,10 +189,17 @@ export const GAME_CONFIG = {
   // 工厂/关卡（mock FACTORY + 工厂 V5.1 公式，契约 V1.4）：单厂生鲜食品厂；收入 = incomePerSec × 等级/秒；
   // 气泡上限 bubbleCapSec（2 小时产出，客户端 levels 视图同口径按 2 小时封顶）；按压 120 次/级
   factory: {key: 'factory_1', name: '生鲜食品厂', pressesPerLevel: 120, incomePerSec: 2, bubbleCapSec: 7200},
-  // 自动研发 V1（auto-rd-v1.md）：月卡/年卡权益，系统自动按压；间隔月卡 5 分钟/次、年卡 3 分钟/次；
+  // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 的 5 分钟/3 分钟作废）：
+  // 月卡/年卡都是一秒按一次；年卡只要在线就按（任意界面），月卡必须待在工厂界面才按（离开停）。
   // 每天最多 120 次（和手动按压共享上限，硬上限）；只在线时进行（懒结算：levels()/state() 读时补算）；
   // 开关默认开（可关），无卡不可用。费用/奖励与手动按压完全一致（见 levelsPress）。
-  autoRd: {intervalSec: {monthly: 300, yearly: 180}, dailyCap: 120},
+  autoRd: {intervalSec: {monthly: 1, yearly: 1}, dailyCap: 120},
+  // 伙伴经验重算 V1（partner-exp-recalc-v1.md，用户 2026-12-02 23:18 原话：越给越多、随关卡涨）：
+  // 按压一次给多少随工厂关卡走：[关卡上限, 经验]；L1–10 +10、L11–20 +100、L21–30 +1,000、
+  // L31–40 +2,000、L41–50 +5,000、L51–60 +10,000、L61–70 +20,000、L71–80 +50,000、
+  // L81–90 +100,000、L91–100 +200,000、L101–150 +500,000、L151–200 +1,000,000、L201–300 +2,000,000；
+  // 300 关以上按最后一档 +2,000,000。每天 120 次上限内都给（超上限的按压不存在，硬上限拦住）。
+  partnerExpByLevel: [[10, 10], [20, 100], [30, 1000], [40, 2000], [50, 5000], [60, 10000], [70, 20000], [80, 50000], [90, 100000], [100, 200000], [150, 500000], [200, 1000000], [300, 2000000]],
 
   // 6 家店：基础收益 = 1 级每分钟钞票；每升 1 级 +10%（用户已确认）；
   // 升级费 = 当前每分钟收益 × (5 + 0.05×当前等级) 分钟
@@ -710,7 +717,7 @@ export const GAME_CONFIG = {
   mallTabs: [
     {key: 'vb', label: 'VB 礼包'},
     {key: 'diamond', label: '钻石礼包'},
-    {key: 'war', label: '商战商城', require_level: 60, locked_text: '60级开'},
+    {key: 'war', label: '商战商城', require_staff: 3, locked_text: '3名人才开'},
     {key: 'guild', label: '会馆商城', require_member: true, locked_text: '加入会馆后解锁'},
     {key: 'banquet', label: '宴会商城', require_level: 30, locked_text: '30级开'},
   ],
