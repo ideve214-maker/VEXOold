@@ -2039,6 +2039,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/film/promote'(req, b) { const {user} = gameAuth(req); return game.filmPromote(user, b || {}); },
     // 会馆系统（Guild V1.2，item 4 会馆先；契约 §A22）
     'GET /api/game/guild'(req) { const {user} = gameAuth(req); return game.guild(user); },
+    'GET /api/game/guild/leaderboard'(req) { const {user} = gameAuth(req); return game.guildLeaderboard(user); },
     'POST /api/game/guild/create'(req, b) { const {user} = gameAuth(req); return game.guildCreate(user, b || {}); },
     'POST /api/game/guild/join'(req, b) { const {user} = gameAuth(req); return game.guildJoin(user, b || {}); },
     'POST /api/game/guild/apply'(req, b) { const {user} = gameAuth(req); return game.guildApply(user, b || {}); },
