@@ -173,6 +173,59 @@ export function createGame(db, {now, audit}) {
     // 使每人每码最多领 1 次（per_user_limit>1 在此表结构下实际也是 1，见 giftRedeem 注释）
     giftRedemptionOne: db.prepare('SELECT * FROM game_gift_redemptions WHERE code=? AND user_id=?'),
     insGiftRedemption: db.prepare('INSERT INTO game_gift_redemptions(code,user_id,claimed_at,channel) VALUES(?,?,?,?)'),
+    // 会馆系统（2026-12-02 主聊派单，item 4 会馆先；Guild V1.2 已批，迁移 090）
+    guildById: db.prepare('SELECT * FROM game_guilds WHERE id=?'),
+    guildByName: db.prepare('SELECT * FROM game_guilds WHERE name=?'),
+    guildList: db.prepare('SELECT * FROM game_guilds ORDER BY level DESC, contribution_week DESC LIMIT ?'),
+    guildMemberCount: db.prepare('SELECT COUNT(*) AS n FROM game_guild_members WHERE guild_id=?'),
+    guildMember: db.prepare('SELECT * FROM game_guild_members WHERE guild_id=? AND user_id=?'),
+    myGuildMember: db.prepare('SELECT * FROM game_guild_members WHERE user_id=?'),
+    guildMembers: db.prepare('SELECT * FROM game_guild_members WHERE guild_id=? ORDER BY role, contribution DESC'),
+    insGuild: db.prepare('INSERT INTO game_guilds(name,motto,type,level,contribution,contribution_week,week_key,leader_id,announcement,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)'),
+    updGuild: db.prepare('UPDATE game_guilds SET name=?,motto=?,type=?,announcement=?,last_rename_at=? WHERE id=?'),
+    updGuildContrib: db.prepare('UPDATE game_guilds SET level=?,contribution=?,contribution_week=?,week_key=? WHERE id=?'),
+    updGuildLeader: db.prepare('UPDATE game_guilds SET leader_id=? WHERE id=?'),
+    updGuildWeeklySettled: db.prepare('UPDATE game_guilds SET last_weekly_settled=? WHERE id=?'),
+    delGuild: db.prepare('DELETE FROM game_guilds WHERE id=?'),
+    insGuildMember: db.prepare('INSERT INTO game_guild_members(guild_id,user_id,role,contribution,contribution_week,tasks_done_week,joined_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)'),
+    updGuildMemberRole: db.prepare('UPDATE game_guild_members SET role=? WHERE guild_id=? AND user_id=?'),
+    updGuildMemberContrib: db.prepare('UPDATE game_guild_members SET contribution=?,contribution_week=?,tasks_done_week=?,last_seen_at=? WHERE guild_id=? AND user_id=?'),
+    delGuildMember: db.prepare('DELETE FROM game_guild_members WHERE guild_id=? AND user_id=?'),
+    delGuildMembersAll: db.prepare('DELETE FROM game_guild_members WHERE guild_id=?'),
+    guildTasks: db.prepare('SELECT * FROM game_guild_tasks WHERE user_id=? AND guild_id=? AND day_key=?'),
+    guildTask: db.prepare('SELECT * FROM game_guild_tasks WHERE user_id=? AND guild_id=? AND day_key=? AND task_key=?'),
+    insGuildTask: db.prepare('INSERT OR IGNORE INTO game_guild_tasks(user_id,guild_id,day_key,task_key,progress,target,status) VALUES(?,?,?,?,?,?,?)'),
+    updGuildTask: db.prepare('UPDATE game_guild_tasks SET progress=?,status=? WHERE user_id=? AND guild_id=? AND day_key=? AND task_key=?'),
+    guildTasksDoneWeek: db.prepare("SELECT COUNT(*) AS n FROM game_guild_tasks WHERE guild_id=? AND day_key>=? AND status='claimed'"),
+    guildTasksDoneWeekRange: db.prepare("SELECT COUNT(*) AS n FROM game_guild_tasks WHERE guild_id=? AND day_key>=? AND day_key<? AND status='claimed'"),
+    guildTasksDoneWeekByUser: db.prepare("SELECT COUNT(*) AS n FROM game_guild_tasks WHERE user_id=? AND guild_id=? AND day_key>=? AND status='claimed'"),
+    delGuildTasks: db.prepare('DELETE FROM game_guild_tasks WHERE guild_id=?'),
+    guildAppsPending: db.prepare("SELECT * FROM game_guild_applications WHERE guild_id=? AND status='pending' ORDER BY created_at"),
+    guildApp: db.prepare('SELECT * FROM game_guild_applications WHERE id=?'),
+    guildAppPending: db.prepare("SELECT * FROM game_guild_applications WHERE guild_id=? AND user_id=? AND status='pending'"),
+    insGuildApp: db.prepare('INSERT INTO game_guild_applications(guild_id,user_id,status,created_at) VALUES(?,?,?,?)'),
+    updGuildApp: db.prepare('UPDATE game_guild_applications SET status=?,decided_at=?,decided_by=? WHERE id=?'),
+    expireGuildApps: db.prepare("UPDATE game_guild_applications SET status='expired' WHERE status='pending' AND created_at<?"),
+    delGuildApps: db.prepare('DELETE FROM game_guild_applications WHERE guild_id=?'),
+    guildChatRecent: db.prepare('SELECT * FROM game_guild_chat WHERE guild_id=? ORDER BY created_at DESC LIMIT ?'),
+    insGuildChat: db.prepare('INSERT INTO game_guild_chat(guild_id,user_id,text,created_at) VALUES(?,?,?,?)'),
+    delGuildChat: db.prepare('DELETE FROM game_guild_chat WHERE guild_id=?'),
+    guildBuildGet: db.prepare('SELECT * FROM game_guild_builds WHERE user_id=? AND guild_id=? AND day_key=? AND kind=?'),
+    guildBuildBump: db.prepare('INSERT INTO game_guild_builds(user_id,guild_id,day_key,kind,count) VALUES(?,?,?,?,1) ON CONFLICT(user_id,guild_id,day_key,kind) DO UPDATE SET count=count+1'),
+    delGuildBuilds: db.prepare('DELETE FROM game_guild_builds WHERE guild_id=?'),
+    guildManagers: db.prepare('SELECT * FROM game_guild_managers WHERE guild_id=?'),
+    guildManager: db.prepare('SELECT * FROM game_guild_managers WHERE guild_id=? AND user_id=?'),
+    insGuildManager: db.prepare('INSERT INTO game_guild_managers(guild_id,user_id,staff_key,position,assigned_at) VALUES(?,?,?,?,?)'),
+    updGuildManager: db.prepare('UPDATE game_guild_managers SET staff_key=?,position=? WHERE guild_id=? AND user_id=?'),
+    delGuildManager: db.prepare('DELETE FROM game_guild_managers WHERE guild_id=? AND user_id=?'),
+    delGuildManagers: db.prepare('DELETE FROM game_guild_managers WHERE guild_id=?'),
+    guildCooldown: db.prepare('SELECT * FROM game_guild_cooldowns WHERE user_id=?'),
+    upsertGuildCooldown: db.prepare('INSERT INTO game_guild_cooldowns(user_id,cooldown_until) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET cooldown_until=excluded.cooldown_until'),
+    delGuildCooldown: db.prepare('DELETE FROM game_guild_cooldowns WHERE user_id=?'),
+    usernameById: db.prepare('SELECT username FROM users WHERE id=?'),
+    guildRanking: db.prepare('SELECT id,name,level,contribution_week FROM game_guilds ORDER BY contribution_week DESC LIMIT ?'),
+    guildMembersAll: db.prepare('SELECT user_id FROM game_guild_members WHERE guild_id=?'),
+    resetGuildMembersWeek: db.prepare('UPDATE game_guild_members SET contribution_week=0, tasks_done_week=0 WHERE guild_id=?'),
     updGiftCodeUsed: db.prepare('UPDATE game_gift_codes SET used_count=used_count+1 WHERE code=?'),
     giftRedeemedCount: db.prepare('SELECT COUNT(*) AS n FROM game_gift_redemptions WHERE user_id=?'),
     // 设置/头像（POST /api/game/street/settings、POST /api/game/profile/avatar；迁移 086 加列）
@@ -238,6 +291,624 @@ export function createGame(db, {now, audit}) {
     const result = withTx(fn);
     idemPut(`${userId}:${idemKey}`, result);
     return result;
+  }
+
+  // ---- 会馆系统（Guild V1.2 已批，item 4 会馆先；迁移 090）----
+  // 贡献度只存一个数：guilds.contribution 累计（升级用）+ contribution_week 本周（排行用）；
+  // 得贡献度同时按 1:1 得等量会馆币（材料键 club_coin，前端显示键 guild_coin）。
+  const GUILD = CFG.guild;
+  const guildMaxMembers = level => GUILD.maxMembers[level] || GUILD.maxMembers[10];
+  const guildLevelFor = contrib => {
+    let lv = 1;
+    for (let l = 2; l <= 10; l++) if (contrib >= GUILD.levelThresholds[l]) lv = l;
+    return lv;
+  };
+  // 每日 3 任务：按日期确定性轮换（同日全员同 3 个；差旅/挑战系统未建，available=false 的不进池，
+  // 等差旅/挑战系统落地后把 available 改 true 放回池子，见契约 §A22）。
+  function guildDailyTasks(day) {
+    const pool = GUILD.taskPool.filter(t => t.available);
+    const dayNum = Math.floor(dayStartMs(day) / 86400000);
+    const start = ((dayNum % pool.length) + pool.length) % pool.length;
+    const out = [];
+    for (let i = 0; i < 3; i++) out.push(pool[(start + i) % pool.length]);
+    return out;
+  }
+  function myGuildRow(userId) { return q.myGuildMember.get(userId) || null; }
+  function guildRow(guildId) { return q.guildById.get(guildId) || null; }
+  function usernameOf(userId) { const r = q.usernameById.get(userId); return r ? r.username : ''; }
+  // 本周周一的 day_key（上海时间；与 weekStartKey 同口径，周一起算）。
+  function guildWeekKey(t) { return weekStartKey(t); }
+  // 周滚动：contribution_week 只属于当前周；跨周读到时清零（懒重置，累计 contribution 不动）。
+  function refreshGuildWeek(g) {
+    const wk = weekStartKey(now());
+    if (g.week_key !== wk) {
+      q.updGuildContrib.run(g.level, g.contribution, 0, wk, g.id);
+      q.resetGuildMembersWeek.run(g.id);
+      return {...g, contribution_week: 0, week_key: wk};
+    }
+    return g;
+  }
+  // 升级：累计贡献度达到下一级阈值就升（可能连升多级）。
+  function maybeLevelUp(g) {
+    const lv = guildLevelFor(g.contribution);
+    if (lv !== g.level) {
+      q.updGuildContrib.run(lv, g.contribution, g.contribution_week, g.week_key, g.id);
+      return {...g, level: lv};
+    }
+    return g;
+  }
+  // 加贡献度（核心）：会馆累计+本周、成员累计+本周、玩家 1:1 得会馆币；可能升级。返回更新后的会馆行。
+  function grantContribution(guildId, userId, amount) {
+    let g = guildRow(guildId);
+    g = refreshGuildWeek(g);
+    if (amount > 0) addMaterial(userId, 'club_coin', amount);
+    const newContrib = g.contribution + amount;
+    const newWeek = g.contribution_week + amount;
+    const newLevel = guildLevelFor(newContrib);
+    q.updGuildContrib.run(newLevel, newContrib, newWeek, g.week_key, g.id);
+    const m = q.guildMember.get(guildId, userId);
+    if (m) q.updGuildMemberContrib.run(m.contribution + amount, m.contribution_week + amount, m.tasks_done_week, m.last_seen_at, guildId, userId);
+    return {...g, level: newLevel, contribution: newContrib, contribution_week: newWeek};
+  }
+  // 会馆展示形（前端 guild.js 读的字段：leader 是会长用户名，vice_leaders 是副会长用户名数组）。
+  function guildView(g) {
+    g = refreshGuildWeek(g);
+    g = maybeLevelUp(g);
+    const members = q.guildMembers.all(g.id);
+    const vices = members.filter(m => m.role === 'vice').map(m => usernameOf(m.user_id));
+    return {
+      id: g.id, name: g.name, motto: g.motto, type: g.type, level: g.level,
+      members: members.length, max_members: guildMaxMembers(g.level),
+      contribution: g.contribution, weekly_contribution: g.contribution_week,
+      leader: usernameOf(g.leader_id), leader_id: g.leader_id, vice_leaders: vices,
+      announcement: g.announcement,
+    };
+  }
+  // 会馆列表（未加会馆时显示；公开/审核都列，按等级+本周贡献度排）。
+  function guildListView() {
+    return q.guildList.all(50).map(g => {
+      const n = q.guildMemberCount.get(g.id).n;
+      return {id: g.id, name: g.name, motto: g.motto, type: g.type, level: g.level,
+        members: n, max_members: guildMaxMembers(g.level)};
+    });
+  }
+  // 当日任务行（不存在就按当日 3 个种出来；status todo/claimable/claimed）。
+  function guildTasksToday(userId, guildId, today) {
+    const defs = guildDailyTasks(today);
+    for (const d of defs) q.insGuildTask.run(userId, guildId, today, d.key, 0, d.target, 'todo');
+    const rows = q.guildTasks.all(userId, guildId, today);
+    return rows.map(r => {
+      const d = GUILD.taskPool.find(t => t.key === r.task_key);
+      const base = d ? d.reward.guild_coin : 0;
+      const mult = 1 + GUILD.taskCoinBonusPerLevel * (guildRow(guildId).level - 1);
+      return {key: r.task_key, title: d ? d.title : r.task_key, progress: r.progress, target: r.target,
+        status: r.status, reward: {guild_coin: Math.round(base * mult), contribution: d ? d.reward.contribution : 10}};
+    });
+  }
+  // 会馆周任务（读时算：本周全会馆已领任务数 vs 成员数×10；周一 00:00 与排行同批结算，见 settleGuildWeek）。
+  function guildWeeklyView(guildId) {
+    const g = refreshGuildWeek(guildRow(guildId));
+    const members = q.guildMemberCount.get(guildId).n;
+    const target = Math.max(1, members * GUILD.weeklyTask.targetPerMember);
+    const progress = q.guildTasksDoneWeek.get(guildId, guildWeekKey(now())).n;
+    const settled = g.last_weekly_settled === guildWeekKey(now());
+    return {key: 'guild_weekly', title: '全会馆本周累计完成会馆任务数 ≥ 成员数 × 10',
+      progress, target, status: progress >= target ? 'done' : 'todo', settled,
+      reward: {guild_coin: GUILD.weeklyTask.reward.guild_coin, contribution: GUILD.weeklyTask.reward.contribution}};
+  }
+  // 会馆排行（读时算：按本周贡献度排，前 10 + 自己会馆名次；奖励跟冲榜轮次走，见 settleGuildRanking）。
+  function guildRankingView(myGuildId) {
+    const rows = q.guildRanking.all(10);
+    const ranking = rows.map((r, i) => ({rank: i + 1, guild_id: r.id, name: r.name, level: r.level, weekly_contribution: r.contribution_week}));
+    let myRank = null;
+    if (myGuildId) {
+      const all = q.guildRanking.all(10000);
+      const idx = all.findIndex(r => r.id === myGuildId);
+      if (idx >= 0) myRank = idx + 1;
+    }
+    return {ranking, myRank};
+  }
+  // 周任务结算（懒结算：周一 00:00 过后第一次读到时结算上周；同一周只结一次，事务内做）。
+  // 贡献度直接加到会馆/成员（会馆级数据，不走邮件领）；会馆币进可领邮件（1 天有效，玩家领时才发，
+  // 与排行榜结算同口径：settleRound 写 q.insMail、mailClaim 领时发币——结算时不直接发币，防双份）。
+  // 周任务奖励 = 会馆币 ×100 + 贡献度 ×500；贡献度 1:1 转会馆币，所以邮件里是 100 + 500 = 600 会馆币。
+  function settleGuildWeek(g) {
+    const wk = guildWeekKey(now());
+    if (g.last_weekly_settled === wk) return;
+    withTx(() => {
+      const prevWk = guildWeekKey(now() - 7 * 86400 * 1000);
+      const target = Math.max(1, q.guildMemberCount.get(g.id).n * GUILD.weeklyTask.targetPerMember);
+      const progress = q.guildTasksDoneWeekRange.get(g.id, prevWk, wk).n;
+      q.updGuildWeeklySettled.run(wk, g.id);
+      if (progress < target) return;
+      const r = GUILD.weeklyTask.reward;
+      const members = q.guildMembersAll.all(g.id);
+      for (const m of members) {
+        grantContributionOnly(g.id, m.user_id, r.contribution);
+        sendGuildRewardMail(m.user_id, g, 'guild_weekly', r.guild_coin + r.contribution,
+          0, 0, '会馆周任务完成', `上周会馆任务 ${progress}/${target}，全员奖励会馆币 ×${r.guild_coin + r.contribution}（任务奖 ×${r.guild_coin} + 贡献度 1:1 ×${r.contribution}）、贡献度 ×${r.contribution}。请在邮件中领取。`);
+      }
+    });
+  }
+  // 只加贡献度（不发会馆币）：周任务奖励的贡献度部分（会馆币已进可领邮件，不在这里发，防双份）。
+  function grantContributionOnly(guildId, userId, amount) {
+    const g = refreshGuildWeek(guildRow(guildId));
+    const newContrib = g.contribution + amount;
+    const newWeek = g.contribution_week + amount;
+    const newLevel = guildLevelFor(newContrib);
+    q.updGuildContrib.run(newLevel, newContrib, newWeek, g.week_key, g.id);
+    const m = q.guildMember.get(guildId, userId);
+    if (m) q.updGuildMemberContrib.run(m.contribution + amount, m.contribution_week + amount, m.tasks_done_week, m.last_seen_at, guildId, userId);
+  }
+  // 会馆奖励写可领邮件（1 天有效；会馆币走 materials.club_coin，mailClaim 领时经 grantMaterials 发；
+  // VB/钻石是官方发放，mailClaim 领时 admin:true 发——与排行榜结算同口径）。
+  function sendGuildRewardMail(userId, g, reason, guildCoin, vb, diamond, title, body) {
+    const reward = {};
+    if (vb > 0) reward.vb = vb;
+    if (diamond > 0) reward.diamond = diamond;
+    if (guildCoin > 0) reward.materials = {club_coin: guildCoin};
+    q.insMail.run(userId, title, body, JSON.stringify(reward), now(), now() + 86400 * 1000, null);
+  }
+  // 会馆排行结算（跟冲榜轮次走：排行榜轮次结算时调；无轮次不发。奖励按名次全员各得，VB 不跟 4 榜统一；
+  // 本周贡献度为 0 的会馆不参与（没做任务不发奖）；奖进可领邮件，1 天有效）。
+  function settleGuildRanking() {
+    withTx(() => {
+      const rows = q.guildRanking.all(10000).filter(r => r.contribution_week > 0);
+      for (let i = 0; i < rows.length; i++) {
+        const rank = i + 1;
+        const rw = GUILD.rankingRewards.find(r => rank >= r.rankMin && (r.rankMax == null || rank <= r.rankMax));
+        if (!rw) continue;
+        const g = guildRow(rows[i].id);
+        const members = q.guildMembersAll.all(g.id);
+        for (const m of members) {
+          sendGuildRewardMail(m.user_id, g, 'guild_ranking', rw.guild_coin || 0, rw.vb || 0, rw.diamond || 0,
+            '会馆排行奖励', `本轮会馆排行第 ${rank} 名（${g.name}），全员奖励${rw.vb ? ` VB ×${rw.vb}` : ''}${rw.guild_coin ? ` 会馆币 ×${rw.guild_coin}` : ''}${rw.diamond ? ` 钻石 ×${rw.diamond}` : ''}。请在邮件中领取。`);
+        }
+      }
+    });
+  }
+  // ---- 会馆读（GET /api/game/guild；前端 getGuild() 的形状）----
+  function guild(user) {
+    const p = ensureProfile(user.id);
+    const my = myGuildRow(user.id);
+    let g = my ? guildRow(my.guild_id) : null;
+    if (g) {
+      g = refreshGuildWeek(g);
+      g = maybeLevelUp(g);
+      settleGuildWeek(g);
+    }
+    const today = dayKey(now());
+    const coinRow = q.material.get(user.id, 'club_coin');
+    const rankView = guildRankingView(g ? g.id : null);
+    const out = {
+      member: !!my,
+      guild: g ? guildView(g) : null,
+      guilds: guildListView(),
+      tasks: g ? guildTasksToday(user.id, g.id, today) : [],
+      weeklyTask: g ? guildWeeklyView(g.id) : null,
+      shop: CFG.guildShop,
+      ranking: rankView.ranking,
+      myRank: rankView.myRank,
+      coins: {guild_coin: coinRow ? coinRow.count : 0},
+    };
+    if (g) {
+      out.chat = q.guildChatRecent.all(g.id, 20).reverse().map(r => ({user_id: r.user_id, username: usernameOf(r.user_id), text: r.text, created_at: r.created_at}));
+      out.members = q.guildMembers.all(g.id).map(m => ({user_id: m.user_id, username: usernameOf(m.user_id), role: m.role, contribution: m.contribution, contribution_week: m.contribution_week}));
+      out.applications = (my.role === 'leader' || my.role === 'vice')
+        ? q.guildAppsPending.all(g.id).map(a => ({id: a.id, user_id: a.user_id, username: usernameOf(a.user_id), created_at: a.created_at}))
+        : [];
+      out.managers = q.guildManagers.all(g.id).map(m => ({user_id: m.user_id, username: usernameOf(m.user_id), staff_key: m.staff_key, position: m.position}));
+    }
+    return out;
+  }
+  // ---- 建会馆（POST /api/game/guild/create；身份 ≥10 级 + 钻石 ×200）----
+  function guildCreate(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const name = reqStr(b, 'name', 8).trim();
+    const motto = (typeof b.motto === 'string' ? b.motto : '').slice(0, GUILD.mottoMaxLen);
+    const type = b.type === 'review' ? 'review' : 'public';
+    if (name.length < GUILD.nameMinLen || name.length > GUILD.nameMaxLen) fail(400, 'BAD_PARAM', '会馆名需要 2–8 个字');
+    return writeOp(user.id, idemKey, () => {
+      const p = ensureProfile(user.id);
+      if (p.level < GUILD.createLevel) fail(400, 'LEVEL_LOW', '创建会馆需要 10 级');
+      if (myGuildRow(user.id)) fail(400, 'ALREADY_IN_GUILD', '已加入会馆');
+      if (q.guildByName.get(name)) fail(400, 'GUILD_NAME_TAKEN', '会馆名已被占用');
+      if (p.diamond < GUILD.createCostDiamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足，创建会馆需要 200 钻石');
+      const t = now();
+      const np = applyDelta(p, {diamond: -GUILD.createCostDiamond}, 'guild_create', null, idemKey);
+      const info = q.insGuild.run(name, motto, type, 1, 0, 0, weekStartKey(t), user.id, motto, t);
+      const gid = Number(info.lastInsertRowid);
+      q.insGuildMember.run(gid, user.id, 'leader', 0, 0, 0, t, t);
+      const g = guildRow(gid);
+      return {guild: guildView(g), diamond: np.diamond};
+    }, () => {
+      const my = myGuildRow(user.id);
+      const p = q.profile.get(user.id);
+      return {guild: my ? guildView(guildRow(my.guild_id)) : null, diamond: p ? p.diamond : 0};
+    });
+  }
+  // ---- 加会馆（POST /api/game/guild/join；公开直接进，审核走申请）----
+  function guildJoin(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const guildId = Number(b.guild_id);
+    if (!guildId) fail(400, 'BAD_PARAM', '缺少会馆 id');
+    return writeOp(user.id, idemKey, () => {
+      const p = ensureProfile(user.id);
+      if (p.level < GUILD.createLevel) fail(400, 'LEVEL_LOW', '加入会馆需要 10 级');
+      if (myGuildRow(user.id)) fail(400, 'ALREADY_IN_GUILD', '已加入会馆');
+      const cd = q.guildCooldown.get(user.id);
+      if (cd && cd.cooldown_until > now()) fail(400, 'GUILD_COOLDOWN', '退出会馆后 24 小时内不能加新会馆');
+      let g = guildRow(guildId);
+      if (!g) fail(404, 'GUILD_NOT_FOUND', '会馆不存在');
+      g = refreshGuildWeek(g);
+      const n = q.guildMemberCount.get(guildId).n;
+      if (n >= guildMaxMembers(g.level)) fail(400, 'GUILD_FULL', '会馆已满员');
+      if (g.type === 'review') {
+        if (q.guildAppPending.get(guildId, user.id)) fail(400, 'ALREADY_APPLIED', '已申请，等待会长审批');
+        q.insGuildApp.run(guildId, user.id, 'pending', now());
+        recordLedger(user.id, 'guild_apply', `guild:${guildId}`, idemKey);
+        return {applied: true, guild_id: guildId, status: 'pending'};
+      }
+      const t = now();
+      q.insGuildMember.run(guildId, user.id, 'member', 0, 0, 0, t, t);
+      recordLedger(user.id, 'guild_join', `guild:${guildId}`, idemKey);
+      return {guild: guildView(guildRow(guildId))};
+    }, () => {
+      const my = myGuildRow(user.id);
+      return my ? {guild: guildView(guildRow(my.guild_id))} : {applied: true, guild_id: guildId, status: 'pending'};
+    });
+  }
+  // ---- 批加入申请（POST /api/game/guild/apply；会长/副会长批；24h 不批自动过期）----
+  function guildApply(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const appId = Number(b.application_id);
+    const approve = b.approve === true || b.approve === 'true';
+    if (!appId) fail(400, 'BAD_PARAM', '缺少申请 id');
+    return writeOp(user.id, idemKey, () => {
+      const app = q.guildApp.get(appId);
+      if (!app || app.status !== 'pending') fail(404, 'GUILD_APP_NOT_FOUND', '申请不存在或已处理');
+      const my = myGuildRow(user.id);
+      if (!my || my.guild_id !== app.guild_id || (my.role !== 'leader' && my.role !== 'vice')) fail(403, 'GUILD_NO_PERMISSION', '只有会长/副会长能审批');
+      let g = refreshGuildWeek(guildRow(app.guild_id));
+      if (app.created_at + GUILD.applyExpireHours * 3600 * 1000 < now()) {
+        q.updGuildApp.run('expired', now(), user.id, appId);
+        fail(400, 'GUILD_APP_EXPIRED', '申请已过期（24 小时内未批）');
+      }
+      if (!approve) {
+        q.updGuildApp.run('rejected', now(), user.id, appId);
+        recordLedger(user.id, 'guild_apply_reject', `guild:${app.guild_id}`, idemKey);
+        return {ok: true, approved: false};
+      }
+      const n = q.guildMemberCount.get(app.guild_id).n;
+      if (n >= guildMaxMembers(g.level)) fail(400, 'GUILD_FULL', '会馆已满员');
+      if (myGuildRow(app.user_id)) fail(400, 'ALREADY_IN_GUILD', '该玩家已加入其他会馆');
+      q.updGuildApp.run('approved', now(), user.id, appId);
+      const t = now();
+      q.insGuildMember.run(app.guild_id, app.user_id, 'member', 0, 0, 0, t, t);
+      recordLedger(user.id, 'guild_apply_approve', `guild:${app.guild_id}`, idemKey);
+      return {ok: true, approved: true, guild: guildView(guildRow(app.guild_id))};
+    }, () => ({ok: true, approved: approve}));
+  }
+  // ---- 退出会馆（POST /api/game/guild/leave；贡献度留会馆，会馆币保留，任务进度清零，24h 冷却）----
+  function guildLeave(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my) fail(400, 'NOT_IN_GUILD', '未加入会馆');
+      const g = guildRow(my.guild_id);
+      if (my.role === 'leader') fail(400, 'GUILD_LEADER_CANNOT_LEAVE', '会长不能直接退出，请先转让会长或解散会馆');
+      const t = now();
+      q.delGuildMember.run(my.guild_id, user.id);
+      q.delGuildManager.run(my.guild_id, user.id);
+      q.upsertGuildCooldown.run(user.id, t + GUILD.rejoinCooldownHours * 3600 * 1000);
+      recordLedger(user.id, 'guild_leave', `guild:${g.id}`, idemKey);
+      return {ok: true};
+    }, () => ({ok: true}));
+  }
+  // ---- 踢人（POST /api/game/guild/kick；会长/副会长踢；副会长不能踢会长与其他副会长）----
+  function guildKick(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const targetId = Number(b.user_id);
+    if (!targetId) fail(400, 'BAD_PARAM', '缺少玩家 id');
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my) fail(400, 'NOT_IN_GUILD', '未加入会馆');
+      if (my.role !== 'leader' && my.role !== 'vice') fail(403, 'GUILD_NO_PERMISSION', '只有会长/副会长能踢人');
+      const target = q.guildMember.get(my.guild_id, targetId);
+      if (!target) fail(404, 'GUILD_MEMBER_NOT_FOUND', '该玩家不是会馆成员');
+      if (target.role === 'leader') fail(400, 'GUILD_CANNOT_KICK_LEADER', '不能踢会长');
+      if (my.role === 'vice' && target.role === 'vice') fail(400, 'GUILD_CANNOT_KICK_VICE', '副会长不能踢其他副会长');
+      if (targetId === user.id) fail(400, 'BAD_PARAM', '不能踢自己，请用退出会馆');
+      const t = now();
+      q.delGuildMember.run(my.guild_id, targetId);
+      q.delGuildManager.run(my.guild_id, targetId);
+      q.upsertGuildCooldown.run(targetId, t + GUILD.rejoinCooldownHours * 3600 * 1000);
+      recordLedger(user.id, 'guild_kick', `guild:${my.guild_id}`, idemKey);
+      return {ok: true};
+    }, () => ({ok: true}));
+  }
+  // ---- 转让会长（POST /api/game/guild/transfer；会长转给任意成员，免费随时）----
+  function guildTransfer(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const targetId = Number(b.user_id);
+    if (!targetId) fail(400, 'BAD_PARAM', '缺少玩家 id');
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my || my.role !== 'leader') fail(403, 'GUILD_NO_PERMISSION', '只有会长能转让');
+      const target = q.guildMember.get(my.guild_id, targetId);
+      if (!target) fail(404, 'GUILD_MEMBER_NOT_FOUND', '该玩家不是会馆成员');
+      if (targetId === user.id) fail(400, 'BAD_PARAM', '不能转让给自己');
+      const t = now();
+      q.updGuildMemberRole.run('member', my.guild_id, user.id);
+      q.updGuildMemberRole.run('leader', my.guild_id, targetId);
+      q.updGuildLeader.run(targetId, my.guild_id);
+      recordLedger(user.id, 'guild_transfer', `guild:${my.guild_id}`, idemKey);
+      return {ok: true, guild: guildView(guildRow(my.guild_id))};
+    }, () => {
+      const my = myGuildRow(user.id);
+      return {ok: true, guild: my ? guildView(guildRow(my.guild_id)) : null};
+    });
+  }
+  // ---- 任免副会长（POST /api/game/guild/promote；会长任免，最多 2 名；role: 'vice' | 'member'）----
+  function guildPromote(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const targetId = Number(b.user_id);
+    const role = b.role === 'vice' ? 'vice' : 'member';
+    if (!targetId) fail(400, 'BAD_PARAM', '缺少玩家 id');
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my || my.role !== 'leader') fail(403, 'GUILD_NO_PERMISSION', '只有会长能任免副会长');
+      const target = q.guildMember.get(my.guild_id, targetId);
+      if (!target) fail(404, 'GUILD_MEMBER_NOT_FOUND', '该玩家不是会馆成员');
+      if (target.role === 'leader') fail(400, 'BAD_PARAM', '不能改会长的角色');
+      if (role === 'vice' && target.role !== 'vice') {
+        const vices = q.guildMembers.all(my.guild_id).filter(m => m.role === 'vice');
+        if (vices.length >= GUILD.maxViceLeaders) fail(400, 'GUILD_VICE_FULL', '副会长已满 2 名');
+      }
+      q.updGuildMemberRole.run(role, my.guild_id, targetId);
+      recordLedger(user.id, 'guild_promote', `guild:${my.guild_id}`, idemKey);
+      return {ok: true, guild: guildView(guildRow(my.guild_id))};
+    }, () => {
+      const my = myGuildRow(user.id);
+      return {ok: true, guild: my ? guildView(guildRow(my.guild_id)) : null};
+    });
+  }
+  // ---- 改会馆名/宣言/类型（POST /api/game/guild/update；会长改；改名每周 1 次）----
+  function guildUpdate(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my || my.role !== 'leader') fail(403, 'GUILD_NO_PERMISSION', '只有会长能改会馆信息');
+      const g = guildRow(my.guild_id);
+      let name = g.name, motto = g.motto, type = g.type, renameAt = g.last_rename_at;
+      if (b.name != null) {
+        name = String(b.name).trim();
+        if (name.length < GUILD.nameMinLen || name.length > GUILD.nameMaxLen) fail(400, 'BAD_PARAM', '会馆名需要 2–8 个字');
+        if (name !== g.name) {
+          if (g.last_rename_at && g.last_rename_at + GUILD.renameCooldownDays * 86400 * 1000 > now()) fail(400, 'GUILD_RENAME_COOLDOWN', '会馆改名每周只能 1 次');
+          if (q.guildByName.get(name)) fail(400, 'GUILD_NAME_TAKEN', '会馆名已被占用');
+          renameAt = now();
+        }
+      }
+      if (b.motto != null) motto = String(b.motto).slice(0, GUILD.mottoMaxLen);
+      if (b.type != null) type = b.type === 'review' ? 'review' : 'public';
+      q.updGuild.run(name, motto, type, g.announcement, renameAt, g.id);
+      recordLedger(user.id, 'guild_update', `guild:${g.id}`, idemKey);
+      return {ok: true, guild: guildView(guildRow(g.id))};
+    }, () => {
+      const my = myGuildRow(user.id);
+      return {ok: true, guild: my ? guildView(guildRow(my.guild_id)) : null};
+    });
+  }
+  // ---- 解散会馆（POST /api/game/guild/dissolve；会长解散；成员会馆币保留，任务进度清零，24h 冷却）----
+  function guildDissolve(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my || my.role !== 'leader') fail(403, 'GUILD_NO_PERMISSION', '只有会长能解散会馆');
+      const gid = my.guild_id;
+      const t = now();
+      const members = q.guildMembersAll.all(gid);
+      for (const m of members) {
+        q.upsertGuildCooldown.run(m.user_id, t + GUILD.rejoinCooldownHours * 3600 * 1000);
+      }
+      q.delGuildMembersAll.run(gid);
+      q.delGuildApps.run(gid);
+      q.delGuildChat.run(gid);
+      q.delGuildBuilds.run(gid);
+      q.delGuildManagers.run(gid);
+      q.delGuildTasks.run(gid);
+      q.delGuild.run(gid);
+      recordLedger(user.id, 'guild_dissolve', `guild:${gid}`, idemKey);
+      return {ok: true};
+    }, () => ({ok: true}));
+  }
+
+  // ---- 领会馆任务（POST /api/game/guild/task/claim；捐任务领取时扣费，收钱/拍戏靠动作推进）----
+  function guildTaskClaim(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const taskKey = reqStr(b, 'task_key', 64);
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my) fail(400, 'NOT_IN_GUILD', '未加入会馆');
+      const g = refreshGuildWeek(guildRow(my.guild_id));
+      const today = dayKey(now());
+      const t = q.guildTask.get(user.id, my.guild_id, today, taskKey);
+      if (!t) fail(404, 'BAD_TASK', '任务不存在');
+      if (t.status === 'claimed') fail(400, 'ALREADY_CLAIMED', '已领取');
+      const def = GUILD.taskPool.find(x => x.key === taskKey);
+      const isDonate = !!(def && def.cost && (def.cost.cash || def.cost.materials));
+      // 捐任务：领取就是捐（扣 10,000 钞票 / 5 星光碎片），不用先做进度；收钱/拍戏要进度满才可领。
+      if (!isDonate && t.status !== 'claimable') fail(400, 'NOT_READY', '任务未完成');
+      let p = ensureProfile(user.id);
+      if (isDonate && def.cost) {
+        if (def.cost.cash) {
+          if (p.cash < def.cost.cash) fail(400, 'CASH_SHORT', '钞票不足');
+          p = applyDelta(p, {cash: -def.cost.cash}, 'guild_task_donate', taskKey, idemKey);
+        }
+        if (def.cost.materials) {
+          for (const [k, c] of Object.entries(def.cost.materials)) addMaterial(user.id, k, -c);
+          recordLedger(user.id, 'guild_task_donate', taskKey, idemKey);
+        }
+      }
+      // 奖励：会馆币（任务奖，随会馆等级 +2%/级）+ 贡献度（经 grantContribution，1:1 再得等量会馆币）。
+      const base = def ? def.reward.guild_coin : 0;
+      const mult = 1 + GUILD.taskCoinBonusPerLevel * (g.level - 1);
+      const coinReward = Math.round(base * mult);
+      const contribReward = def ? def.reward.contribution : 10;
+      if (coinReward > 0) addMaterial(user.id, 'club_coin', coinReward);
+      const ng = grantContribution(my.guild_id, user.id, contribReward);
+      q.updGuildTask.run(t.target, 'claimed', user.id, my.guild_id, today, taskKey);
+      const m = q.guildMember.get(my.guild_id, user.id);
+      q.updGuildMemberContrib.run(m.contribution, m.contribution_week, m.tasks_done_week + 1, m.last_seen_at, my.guild_id, user.id);
+      const coinRow = q.material.get(user.id, 'club_coin');
+      return {task_key: taskKey, reward: {guild_coin: coinReward + contribReward, contribution: contribReward},
+        contribution: ng.contribution, guild_coin: coinRow ? coinRow.count : 0};
+    }, () => {
+      const coinRow = q.material.get(user.id, 'club_coin');
+      return {task_key: taskKey, reward: {guild_coin: 0, contribution: 0}, guild_coin: coinRow ? coinRow.count : 0, idempotent: true};
+    });
+  }
+  // ---- 贡献度建设 4 法（POST /api/game/guild/contribute；月卡/年卡免费的就是当日 1 次，不额外加次数）----
+  function guildContribute(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const kind = reqStr(b, 'kind', 32);
+    const method = GUILD.buildMethods[kind];
+    if (!method) fail(400, 'BAD_PARAM', '建设方式不存在');
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my) fail(400, 'NOT_IN_GUILD', '未加入会馆');
+      refreshGuildWeek(guildRow(my.guild_id));
+      const p = ensureProfile(user.id);
+      const today = dayKey(now());
+      const used = q.guildBuildGet.get(user.id, my.guild_id, today, kind);
+      const usedCount = used ? used.count : 0;
+      if (usedCount >= method.daily) fail(400, 'GUILD_LIMIT', '今日建设次数已用完');
+      // 月卡/年卡免费：钻石建设月卡/年卡免费 1 次/天，工具箱建设年卡免费 1 次/天；
+      // 免费的就是当日这 1 次（不额外加次数），不扣费，照样 +贡献度。
+      const cards = activeCards(p);
+      const isFree = (kind === 'diamond' && (cards.monthly || cards.yearly)) || (kind === 'toolbox' && cards.yearly);
+      let np = p;
+      if (!isFree && method.cost) {
+        if (method.cost.cash) {
+          if (p.cash < method.cost.cash) fail(400, 'CASH_SHORT', '钞票不足，钞票建设需要 10000 钞票');
+          np = applyDelta(p, {cash: -method.cost.cash}, 'guild_contribute', kind, idemKey);
+        }
+        if (method.cost.diamond) {
+          if (p.diamond < method.cost.diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足，钻石建设需要 200 钻石');
+          np = applyDelta(np, {diamond: -method.cost.diamond}, 'guild_contribute', kind, idemKey);
+        }
+        if (method.cost.materials) {
+          for (const [k, c] of Object.entries(method.cost.materials)) addMaterial(user.id, k, -c);
+          recordLedger(user.id, 'guild_contribute', kind, idemKey);
+        }
+      }
+      q.guildBuildBump.run(user.id, my.guild_id, today, kind);
+      const ng = grantContribution(my.guild_id, user.id, method.gain);
+      const coinRow = q.material.get(user.id, 'club_coin');
+      return {kind, contribution_gained: method.gain, contribution: ng.contribution,
+        guild_coin: coinRow ? coinRow.count : 0, free: isFree, cash: np.cash, diamond: np.diamond};
+    }, () => {
+      const coinRow = q.material.get(user.id, 'club_coin');
+      const my = myGuildRow(user.id);
+      const g = my ? guildRow(my.guild_id) : null;
+      return {kind, contribution_gained: 0, contribution: g ? g.contribution : 0,
+        guild_coin: coinRow ? coinRow.count : 0, free: false, idempotent: true};
+    });
+  }
+  // ---- 会馆商店购买（POST /api/game/guild/shop/buy；只卖会馆商城的 21 件，走 storeBuy 同一套限购/扣费）----
+  function guildShopBuy(user, b = {}) {
+    const sku = reqStr(b, 'sku');
+    if (!CFG.guildShop.find(x => x.sku === sku)) fail(404, 'BAD_SKU', '商品不存在');
+    return storeBuy(user, b);
+  }
+  // ---- 会馆聊天（POST /api/game/guild/chat；会馆成员发，会馆频道 20 字以内）----
+  function guildChat(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const text = (typeof b.text === 'string' ? b.text : '').trim().slice(0, 200);
+    if (!text) fail(400, 'BAD_PARAM', '消息不能为空');
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my) fail(400, 'NOT_IN_GUILD', '未加入会馆');
+      q.insGuildChat.run(my.guild_id, user.id, text, now());
+      recordLedger(user.id, 'guild_chat', `guild:${my.guild_id}`, idemKey);
+      return {ok: true};
+    }, () => ({ok: true, idempotent: true}));
+  }
+  // ---- 会馆公告（POST /api/game/guild/announce；会长/副会长发，20 字以内，会馆页置顶）----
+  function guildAnnounce(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const text = (typeof b.text === 'string' ? b.text : '').slice(0, GUILD.announcementMaxLen);
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my || (my.role !== 'leader' && my.role !== 'vice')) fail(403, 'GUILD_NO_PERMISSION', '只有会长/副会长能发公告');
+      const g = guildRow(my.guild_id);
+      q.updGuild.run(g.name, g.motto, g.type, text, g.last_rename_at, g.id);
+      recordLedger(user.id, 'guild_announce', `guild:${g.id}`, idemKey);
+      return {ok: true, announcement: text};
+    }, () => {
+      const my = myGuildRow(user.id);
+      const g = my ? guildRow(my.guild_id) : null;
+      return {ok: true, announcement: g ? g.announcement : '', idempotent: true};
+    });
+  }
+  // ---- 会馆派遣人才（POST /api/game/guild/managers；会长指派，管理层人数上限 = 会馆等级）----
+  // 单个人才收入加成 % = 能力值 / 40,000 %；管理层 % 总和进 +300% 加成区（见 loadEconomy 的 guildBonus）。
+  function guildManagers(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const targetId = Number(b.user_id);
+    const staffKey = reqStr(b, 'staff_key', 64);
+    const position = (typeof b.position === 'string' ? b.position : '').slice(0, 20);
+    const remove = b.remove === true || b.remove === 'true';
+    if (!targetId) fail(400, 'BAD_PARAM', '缺少玩家 id');
+    return writeOp(user.id, idemKey, () => {
+      const my = myGuildRow(user.id);
+      if (!my || my.role !== 'leader') fail(403, 'GUILD_NO_PERMISSION', '只有会长能指派管理层');
+      const g = guildRow(my.guild_id);
+      const target = q.guildMember.get(my.guild_id, targetId);
+      if (!target) fail(404, 'GUILD_MEMBER_NOT_FOUND', '该玩家不是会馆成员');
+      if (remove) {
+        q.delGuildManager.run(my.guild_id, targetId);
+        recordLedger(user.id, 'guild_manager_remove', `guild:${g.id}`, idemKey);
+        return {ok: true, removed: true};
+      }
+      if (!staffKey) fail(400, 'BAD_PARAM', '缺少人才 staff_key');
+      const staff = q.staffOne.get(targetId, staffKey);
+      if (!staff) fail(400, 'STAFF_NOT_OWNED', '该玩家尚未拥有该人才');
+      const managers = q.guildManagers.all(my.guild_id);
+      const existing = managers.find(m => m.user_id === targetId);
+      if (!existing && managers.length >= g.level) fail(400, 'GUILD_MANAGERS_FULL', `管理层已满（会馆 ${g.level} 级，最多 ${g.level} 人）`);
+      if (existing) q.updGuildManager.run(staffKey, position, my.guild_id, targetId);
+      else q.insGuildManager.run(my.guild_id, targetId, staffKey, position, now());
+      recordLedger(user.id, 'guild_manager_assign', `guild:${g.id}`, idemKey);
+      return {ok: true, managers: q.guildManagers.all(my.guild_id).map(m => ({user_id: m.user_id, username: usernameOf(m.user_id), staff_key: m.staff_key, position: m.position}))};
+    }, () => {
+      const my = myGuildRow(user.id);
+      return {ok: true, managers: my ? q.guildManagers.all(my.guild_id).map(m => ({user_id: m.user_id, username: usernameOf(m.user_id), staff_key: m.staff_key, position: m.position})) : [], idempotent: true};
+    });
+  }
+  // 会馆派遣加成 %（管理层人才能力值 / 40,000 求和；进 +300% 加成区，见 loadEconomy）。
+  function guildDispatchBonusPct(guildId) {
+    if (!guildId) return 0;
+    const managers = q.guildManagers.all(guildId);
+    let total = 0;
+    for (const m of managers) {
+      const staff = q.staffOne.get(m.user_id, m.staff_key);
+      if (!staff) continue;
+      total += abilityOf(staff).value / GUILD.dispatchAbilityDivisor;
+    }
+    return total;
+  }
+  // 会馆任务进度推进（收钱挂 collect()、拍戏挂 filmShoot()；捐任务不走这里，领取时扣费）。
+  function advanceGuildTask(userId, taskKey, n = 1) {
+    const my = myGuildRow(userId);
+    if (!my) return;
+    const today = dayKey(now());
+    const t = q.guildTask.get(userId, my.guild_id, today, taskKey);
+    if (!t || t.status === 'claimed') return;
+    const progress = Math.min(t.target, t.progress + n);
+    const status = progress >= t.target ? 'claimable' : 'todo';
+    q.updGuildTask.run(progress, status, userId, my.guild_id, today, taskKey);
   }
 
   // ---- 档案 ----
@@ -675,7 +1346,7 @@ export function createGame(db, {now, audit}) {
   // 打理 = 资质 × 星级 × 0.01% × 打理等级（只加派驻的那家店）；休假伙伴两项都不加。旧“对口全额/不对口一半”口径随两技能作废。
   // 每日收益加成上限（资质 × 星级 × 店等级 × 1,000 钞票/天）按费率折算进 eps：上限 ÷ 86400 秒，逐人每店封顶（委派+打理合计封顶）。
   // 年卡离线 +20% 与收益 ×2 都不进这个池：离线结算时单独乘系数，见 settleOffline；进货成本按本函数的基础收益算（OQ-16）。
-  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0) {
+  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0) {
     const cfg = CFG.shops[shopRow.shop_key];
     const base = cfg.baseCashPerMin * growthMultiplier(shopRow.level) / 60;
     const itemLv = (itemsByShop[shopRow.shop_key] || []).reduce((s, r) => s + r.level, 0);
@@ -694,7 +1365,8 @@ export function createGame(db, {now, audit}) {
       bonus += Math.min(delegateFrac + manageFrac, capRate / base) * seriesMult;
     }
     // 艺人店铺加成（§C2/§J 影视城落地）：全部已拥有艺人的 shopBonusPct 相加进 +300% 池（与派工/设备加成相加、不连乘）
-    bonus += artistShopBonusFrac;
+    // 会馆派遣加成（Guild V1.2 §九）：管理层人才能力值 / 40,000 % 求和，同样进 +300% 池（超了不溢出）。
+    bonus += artistShopBonusFrac + guildBonusFrac;
     bonus = Math.min(bonus, CFG.bonusCap);
     return base * (1 + bonus);
   }
@@ -719,7 +1391,10 @@ export function createGame(db, {now, audit}) {
     }
     const completedSeries = new Set(q.seriesCompleted.all(userId).map(r => r.series_id));
     const artistBonus = artistShopBonusFrac(userId);
-    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus)}));
+    // 会馆派遣加成（Guild V1.2 §九）：管理层 % 总和（能力值 / 40,000 %），进 +300% 池；未加会馆为 0。
+    const myGuild = myGuildRow(userId);
+    const guildBonusFrac = myGuild ? guildDispatchBonusPct(myGuild.guild_id) / 100 : 0;
+    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus, guildBonusFrac)}));
     const epsTotal = epsByShop.reduce((a, b) => a + b.eps, 0);
     // 工厂收入进总收入（2026-12-02 用户定）：工厂产量 2/秒 × 级别加进玩家每秒总收入，
     // 和店铺收入一起算总 eps，只走主界面一个一键收取。epsTotal 仍是纯店铺口径——
@@ -1325,6 +2000,8 @@ export function createGame(db, {now, audit}) {
         recordLedger(user.id, 'collect', shopKey, idemKey);
       }
       maybeGenerateEvent(user.id);
+      // 会馆任务：收钱 1 次（Guild V1.2 §四，每次收钱都算 1 次，与收多少无关）。
+      advanceGuildTask(user.id, 'guild_collect', 1);
       return {collected_cash: collected, per_shop: perShop, factory_cash: factoryCash, cash: p.cash};
     }, () => ({collected_cash: 0, per_shop: [], factory_cash: 0, cash: q.profile.get(user.id).cash}));
   }
@@ -1841,33 +2518,48 @@ export function createGame(db, {now, audit}) {
         }
         return {sku, balances: balancesOf(q.profile.get(user.id)), boosts: activeBoosts(user.id)};
       }
-      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件。
-      // 钻石礼包：扣 profile.diamond（花钻石买钞票 + 材料，不返钻石）；商战商城：扣 war_coin 材料，身份 60 级开。
+      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件。
+      // 钻石礼包：扣 profile.diamond（花钻石买钞票 + 材料，不返钻石）；商战商城：扣 war_coin 材料，身份 60 级开；
+      // 会馆商城：扣会馆币材料（club_coin），要加入会馆 + 会馆等级达到 unlock_level（item 4 会馆系统落）。
       // 限购：每件按 limit.period（日/周/月）+ count 计数，超了 → 400 LIMIT_REACHED；买完记一行 game_store_purchases。
+      // 校验顺序：限购 → 等级门 → 余额（与前端 mock 同序）。
       // 称号：contents.title 有 days → 30 天限时称号（grantTitleWithExpiry），无 days → 永久称号（grantTitle）。
-      // 钻石/钞票进同一笔流水（reason 'store_buy'，ref = sku）；钻石礼包的钞票、商战商城的钻石 ×50/×200 都是具名定额，
+      // 钻石/钞票进同一笔流水（reason 'store_buy'，ref = sku）；钻石礼包的钞票、商战/会馆商城的钻石 ×50/×200 都是具名定额，
       // {admin: true}——钻石数是服务端按商品档定额的，不是玩家自选（与 VB 礼包、mailClaim 的具名奖励同口径）。
       // 纯材料交易（不走 applyDelta）也要 recordLedger 写一行零流水锚定 idem_key，否则重放会双扣双发。
-      // 会馆/宴会两店的 sku 本批不卖（买口随 item 4 会馆/宴会系统落）→ 409 SHOP_NOT_READY，前端按 locked_text 显示锁定态。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku);
+      // 宴会商城的 sku 本批不卖（买口随 item 4 宴会系统落）→ 409 SHOP_NOT_READY，前端按 locked_text 显示锁定态。
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku);
       if (!mallItem) {
-        if (CFG.guildShop.find(x => x.sku === sku)) fail(409, 'SHOP_NOT_READY', '会馆商城随会馆系统上线');
         if (CFG.banquetShop.find(x => x.sku === sku)) fail(409, 'SHOP_NOT_READY', '宴会商城随宴会系统上线');
       }
       if (mallItem) {
         const isDiamond = mallItem.price_diamond != null;
+        const isGuild = mallItem.price_guild_coin != null;
         const key = shopPeriodKey(mallItem.limit.period, now());
         const bought = q.storePurchaseGet.get(user.id, sku, key);
         if (bought && bought.count >= mallItem.limit.count) {
           const msg = mallItem.limit.period === 'weekly' ? '本周已达限购' : mallItem.limit.period === 'monthly' ? '本月已达限购' : '今日已达限购';
           fail(400, 'LIMIT_REACHED', msg);
         }
-        if (!isDiamond && p.level < 60) fail(400, 'LEVEL_LOW', '商战商城需要 60 级');
+        if (isGuild) {
+          const my = myGuildRow(user.id);
+          if (!my) fail(400, 'NOT_IN_GUILD', '未加入会馆');
+          const g = refreshGuildWeek(guildRow(my.guild_id));
+          if (g.level < (mallItem.unlock_level || 1)) fail(400, 'LEVEL_LOW', `该商品需要会馆 ${mallItem.unlock_level} 级`);
+        } else if (!isDiamond && p.level < 60) fail(400, 'LEVEL_LOW', '商战商城需要 60 级');
         let wroteLedger = false;
         if (isDiamond) {
           if (p.diamond < mallItem.price_diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
           p = applyDelta(p, {diamond: -mallItem.price_diamond, cash: mallItem.contents.cash || 0}, 'store_buy', sku, idemKey, {admin: true});
           wroteLedger = true;
+        } else if (isGuild) {
+          const have = q.material.get(user.id, 'club_coin');
+          if (!have || have.count < mallItem.price_guild_coin) fail(400, 'INSUFFICIENT_GUILD_COIN', '会馆币不足');
+          addMaterial(user.id, 'club_coin', -mallItem.price_guild_coin);
+          if (mallItem.contents.diamond) {
+            p = applyDelta(p, {diamond: mallItem.contents.diamond}, 'store_buy', sku, idemKey, {admin: true});
+            wroteLedger = true;
+          }
         } else {
           const have = q.material.get(user.id, 'war_coin');
           if (!have || have.count < mallItem.price_war_coin) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
@@ -2247,6 +2939,8 @@ export function createGame(db, {now, audit}) {
     }
     q.updRoundSettled.run(t, round.id);
     q.updRoundSettlement.run(JSON.stringify(perBoard), round.id);
+    // 会馆排行跟冲榜轮次走（Guild V1.2 §七 + VB V3）：本轮结算时，会馆按本周贡献度排并发奖；无轮次不发。
+    settleGuildRanking();
   }
   // 惰性结算：轮次到期未结时，在读口/管理端入口处结算一次（同一轮只结一次；结算在事务内做，状态翻转后不再重复）。
   function maybeSettleRounds() {
@@ -2624,6 +3318,8 @@ export function createGame(db, {now, audit}) {
       let p = ensureProfile(user.id);
       p = applyDelta(p, {cash: income}, 'film_shoot', artistKey, idemKey);
       addEarned(user.id, income);
+      // 会馆任务：拍戏 1 部（Guild V1.2 §四）。
+      advanceGuildTask(user.id, 'guild_film', 1);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
         supporting}, cash: p.cash};
     }, () => {
@@ -3467,6 +4163,9 @@ export function createGame(db, {now, audit}) {
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
     film, filmShoot, filmPromote,
+    guild, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
+    guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
+    guildManagers, settleGuildRanking,
     roundsList, roundsDetail, roundsSettle, grantsList, rewardsRead, rewardsWrite, dashboard,
     configRead, configWrite, grantItems, adminMailSend,
     announcementCreate, announcementUpdate, announcementRetract, announcementsList, announcementsPlayer,
