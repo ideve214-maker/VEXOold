@@ -1627,8 +1627,13 @@ test('管理端 #34–#35 轮次列表/详情：开轮快照 V6、未结算 sett
   const det = await call('GET', `/api/admin/game/leaderboard/rounds/${adminRoundId}`, null, adminTok);
   assert.equal(det.s, 200, JSON.stringify(det.j));
   assert.equal(det.j.settlement, null);
-  assert.equal(det.j.round.rewards_snapshot.public[0].vb, 100, '快照是 V6（第 1 名 VB 100）');
-  assert.equal(det.j.round.rewards_snapshot.beyond.public.cash, 10000);
+  assert.equal(det.j.round.rewards_snapshot.mall[0].vb, 100, '快照是 V6（第 1 名 VB 100）');
+  assert.equal(det.j.round.rewards_snapshot.popularity[0].vb, 100, '快照三榜各一套，默认同值');
+  assert.equal(det.j.round.rewards_snapshot.income[0].vb, 100);
+  assert.equal(det.j.round.rewards_snapshot.beyond.mall.cash, 10000);
+  assert.equal(det.j.round.rewards_snapshot.beyond.popularity.cash, 10000);
+  assert.equal(det.j.round.rewards_snapshot.beyond.income.cash, 10000);
+  assert.equal(det.j.round.rewards_snapshot.beyond.friends.cash, 1000);
   assert.equal((await call('GET', '/api/admin/game/leaderboard/rounds/999999', null, adminTok)).j.error.code, 'ROUND_NOT_FOUND');
   assert.equal((await call('GET', '/api/admin/game/leaderboard/rounds', null, tok)).s, 403, '玩家 token 调管理端口 403');
 });
@@ -1665,31 +1670,60 @@ let rewardsDefaults = null;
 test('管理端 #42/#43 档位：读 V6 默认、单榜改、守门 BAD_TIER/VB_TOO_LARGE', async () => {
   const read = await call('GET', '/api/admin/game/leaderboard/rewards', null, adminTok);
   assert.equal(read.s, 200, JSON.stringify(read.j));
-  assert.equal(read.j.rewards.public[0].vb, 100);
-  assert.equal(read.j.defaults.public[0].vb, 100);
+  assert.equal(read.j.rewards.mall[0].vb, 100);
+  assert.equal(read.j.rewards.popularity[0].vb, 100, '三榜各一套，默认同值');
+  assert.equal(read.j.rewards.income[0].vb, 100);
+  assert.equal(read.j.defaults.mall[0].vb, 100);
+  assert.equal(read.j.rewards.beyond.mall.cash, 10000);
   assert.equal(read.j.updated_at, null, '没改过时 updated_at 为 null');
   rewardsDefaults = read.j.defaults;
-  // 单榜改：mall 榜第 1 名钻石 500→400（为后面的快照结算测试留口子）
-  const pub = JSON.parse(JSON.stringify(rewardsDefaults.public));
-  pub[0].diamond = 400;
-  const w1 = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', public: pub, idem_key: idem()}, adminTok);
+  // 单榜改：mall 榜第 1 名钻石 500→400（为后面的快照结算测试留口子）；人气/收益榜不动
+  const mallTiers = JSON.parse(JSON.stringify(rewardsDefaults.mall));
+  mallTiers[0].diamond = 400;
+  const w1 = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', mall: mallTiers, idem_key: idem()}, adminTok);
   assert.equal(w1.s, 200, JSON.stringify(w1.j));
-  assert.equal(w1.j.rewards.public[0].diamond, 400);
+  assert.equal(w1.j.rewards.mall[0].diamond, 400);
+  assert.equal(w1.j.rewards.popularity[0].diamond, 500, '单榜改不动人气榜');
+  assert.equal(w1.j.rewards.income[0].diamond, 500, '单榜改不动收益榜');
   assert.equal(w1.j.rewards.friends[0].vb, 100, '单榜改不动 friends');
+  // 旧键 public 是单榜别名：只改该榜，不再连带三榜（再改回 400 供结算快照测试用）
+  const pubAlias = JSON.parse(JSON.stringify(rewardsDefaults.mall));
+  pubAlias[0].diamond = 300;
+  const wAlias = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', public: pubAlias, idem_key: idem()}, adminTok);
+  assert.equal(wAlias.j.rewards.mall[0].diamond, 300, '旧键 public 单榜仍可用');
+  assert.equal(wAlias.j.rewards.popularity[0].diamond, 500, '旧键 public 不再连带人气榜');
+  const wBack400 = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', mall: mallTiers, idem_key: idem()}, adminTok);
+  assert.equal(wBack400.j.rewards.mall[0].diamond, 400);
   // 守门：末档不是 1000
-  const bad1 = JSON.parse(JSON.stringify(pub)); bad1[bad1.length - 1].maxRank = 999;
-  assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', public: bad1, idem_key: idem()}, adminTok)).j.error.code, 'BAD_TIER');
+  const bad1 = JSON.parse(JSON.stringify(mallTiers)); bad1[bad1.length - 1].maxRank = 999;
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', mall: bad1, idem_key: idem()}, adminTok)).j.error.code, 'BAD_TIER');
   // 守门：含 VB 的档 maxRank 超 50
-  const bad2 = JSON.parse(JSON.stringify(pub)); bad2[5].vb = 1;
-  assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', public: bad2, idem_key: idem()}, adminTok)).j.error.code, 'BAD_TIER');
+  const bad2 = JSON.parse(JSON.stringify(mallTiers)); bad2[5].vb = 1;
+  assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'mall', mall: bad2, idem_key: idem()}, adminTok)).j.error.code, 'BAD_TIER');
   // 守门：单档 VB 超 100
   const fr = JSON.parse(JSON.stringify(rewardsDefaults.friends)); fr[0].vb = 150;
   assert.equal((await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'friends', friends: fr, idem_key: idem()}, adminTok)).j.error.code, 'VB_TOO_LARGE');
   const frOk = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'friends', friends: fr, confirm_over_limit: true, idem_key: idem()}, adminTok);
   assert.equal(frOk.s, 200, JSON.stringify(frOk.j));
-  // friends 恢复默认（public 的 400 先留着，给结算快照测试用）
+  // friends 恢复默认（mall 的 400 先留着，给结算快照测试用）
   const frBack = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'friends', friends: rewardsDefaults.friends, idem_key: idem()}, adminTok);
   assert.equal(frBack.j.rewards.friends[0].vb, 100);
+});
+
+test('旧快照展开：public 形状的 rewards_json 读成三榜', async () => {
+  const old = {public: rewardsDefaults.mall, friends: rewardsDefaults.friends, beyond: {public: {cash: 10000}, friends: {cash: 1000}}};
+  db().prepare('UPDATE game_leaderboard_rounds SET rewards_json=? WHERE id=?').run(JSON.stringify(old), adminRoundId);
+  const det = await call('GET', `/api/admin/game/leaderboard/rounds/${adminRoundId}`, null, adminTok);
+  assert.equal(det.j.round.rewards_snapshot.mall[0].vb, 100);
+  assert.equal(det.j.round.rewards_snapshot.popularity[0].diamond, 500, '旧 public 展开成人气榜');
+  assert.equal(det.j.round.rewards_snapshot.income[0].diamond, 500, '旧 public 展开成收益榜');
+  assert.equal(det.j.round.rewards_snapshot.beyond.mall.cash, 10000);
+  assert.equal(det.j.round.rewards_snapshot.beyond.friends.cash, 1000);
+  // 恢复快照为新形状 V6 默认（结算测试要快照钻石 500）
+  const cur = JSON.parse(JSON.stringify(rewardsDefaults));
+  db().prepare('UPDATE game_leaderboard_rounds SET rewards_json=? WHERE id=?').run(JSON.stringify({mall: cur.mall, popularity: cur.popularity, income: cur.income, friends: cur.friends, beyond: cur.beyond}), adminRoundId);
+  const det2 = await call('GET', `/api/admin/game/leaderboard/rounds/${adminRoundId}`, null, adminTok);
+  assert.equal(det2.j.round.rewards_snapshot.mall[0].diamond, 500);
 });
 
 test('管理端 #45/#46 G1 配置：ai 110、staff 32 人、开关、economy 读写恢复', async () => {
@@ -1924,9 +1958,15 @@ test('管理端 #36 手动结算：按开轮快照发奖（不受 #43 事后改�
   assert.equal(det.j.settlement.per_board[0].board, 'mall');
   assert.equal(det.j.settlement.per_board[0].mails_issued, mailed);
   assert.equal((await call('POST', '/api/admin/game/leaderboard/rounds/999999/settle', {idem_key: idem()}, adminTok)).j.error.code, 'ROUND_NOT_FOUND');
-  // 档位恢复 V6 默认
-  const back = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'all', public: rewardsDefaults.public, friends: rewardsDefaults.friends, beyond: rewardsDefaults.beyond, idem_key: idem()}, adminTok);
-  assert.equal(back.j.rewards.public[0].diamond, 500, '档位已恢复默认');
+  // 档位恢复 V6 默认（新键）；旧键 public 在 all 分支一次写三榜（旧管理端兼容）
+  const back = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'all', mall: rewardsDefaults.mall, popularity: rewardsDefaults.popularity, income: rewardsDefaults.income, friends: rewardsDefaults.friends, beyond: rewardsDefaults.beyond, idem_key: idem()}, adminTok);
+  assert.equal(back.j.rewards.mall[0].diamond, 500, '档位已恢复默认');
+  assert.equal(back.j.rewards.popularity[0].diamond, 500);
+  assert.equal(back.j.rewards.income[0].diamond, 500);
+  const legacyAll = await call('POST', '/api/admin/game/leaderboard/rewards', {board: 'all', public: rewardsDefaults.mall, friends: rewardsDefaults.friends, beyond: rewardsDefaults.beyond, idem_key: idem()}, adminTok);
+  assert.equal(legacyAll.j.rewards.mall[0].diamond, 500, '旧 all 写法仍可用');
+  assert.equal(legacyAll.j.rewards.popularity[0].diamond, 500, '旧 all 写法一次写三榜');
+  assert.equal(legacyAll.j.rewards.income[0].diamond, 500);
 });
 
 test('背包 GET /api/game/backpack：47 项定表 + 实时数量 + 锁定格 + 盲盒/称号', async () => {
@@ -2284,7 +2324,11 @@ test('抽奖 draw：count 只能 1/10；免费单抽扣免费次数不扣券；�
   grantMat(uidF, 'lottery_ticket', 1);
   const d2 = await call('POST', '/api/game/gacha/draw', {count: 1, idem_key: idem()}, tokF);
   assert.equal(d2.s, 200, JSON.stringify(d2.j));
-  assert.equal(d2.j.free_used, 0); assert.equal(d2.j.ticket_cost, 1); assert.equal(d2.j.tickets_left, 0);
+  assert.equal(d2.j.free_used, 0); assert.equal(d2.j.ticket_cost, 1);
+  // 单抽也可能抽回 1 张券：只断言余券 = 实际库存，不要求 0（与下面 10 连同一写法）
+  assert.equal(d2.j.tickets_left, matCount(uidF, 'lottery_ticket'));
+  // d2 若抽回了券先清掉，保证 d3 券数为 0、必定 TICKET_SHORT
+  db().prepare("DELETE FROM game_materials WHERE user_id=? AND material_key='lottery_ticket'").run(uidF);
   const d3 = await call('POST', '/api/game/gacha/draw', {count: 1, idem_key: idem()}, tokF);
   assert.equal(d3.j.error.code, 'TICKET_SHORT');
   // 10 连
