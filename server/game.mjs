@@ -164,6 +164,9 @@ export function createGame(db, {now, audit}) {
     onlineIns: db.prepare('INSERT INTO game_online_daily(user_id,day_key,seconds,last_seen_at) VALUES(?,?,0,?)'),
     onlineAdd: db.prepare('UPDATE game_online_daily SET seconds=?, last_seen_at=? WHERE user_id=? AND day_key=?'),
     onlineTouch: db.prepare('UPDATE game_online_daily SET last_seen_at=? WHERE user_id=? AND day_key=?'),
+    // 商城限购计数（2026-12-02 主聊派单，商城新增 V1，迁移 089）：同一周期内同一商品只记一行，count 累加。
+    storePurchaseGet: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=? AND sku=? AND period_key=?'),
+    storePurchaseBump: db.prepare('INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,sku,period_key) DO UPDATE SET count=count+1, updated_at=excluded.updated_at'),
     // 补签周 cap：本周（周一至今天，上海日期）已领的补签次数
     makeupWeekCount: db.prepare("SELECT COUNT(*) AS n FROM game_tasks WHERE user_id=? AND task_key='checkin_makeup' AND status='claimed' AND day_key>=?"),
     // 礼包码玩家兑换（POST /api/game/street/redeem）：game_gift_redemptions 的 UNIQUE(code,user_id)
@@ -633,6 +636,19 @@ export function createGame(db, {now, audit}) {
     music_on: !!p.music_on, sfx_on: !!p.sfx_on, auto_restock_on: !!p.auto_restock_on, last_seen_at: p.last_seen_at,
   });
   const balancesOf = p => ({cash: p.cash, diamond: p.diamond, vb: p.vb});
+  // 商城三币余额（商城新增 V1，2026-12-02）：三种币都是材料（game_materials），不是 profile 列。
+  // 前端读的键是 war_coin / guild_coin / banquet_coin（见 store.js）；会馆币的材料键是 club_coin，
+  // 这里把 club_coin 映射成前端要的 guild_coin 键。0 余额也返回，前端余额栏直接读。
+  function shopCoinBalances(userId) {
+    const n = k => { const r = q.material.get(userId, k); return r ? r.count : 0; };
+    return {war_coin: n('war_coin'), guild_coin: n('club_coin'), banquet_coin: n('banquet_coin')};
+  }
+  // 商城限购周期键（商城新增 V1，迁移 089）：日限购 d:YYYY-MM-DD、周限购 w:本周周一 day_key、月限购 m:YYYY-MM（上海时间）。
+  function shopPeriodKey(period, ts) {
+    if (period === 'weekly') return 'w:' + weekStartKey(ts);
+    if (period === 'monthly') return 'm:' + dayKey(ts).slice(0, 7);
+    return 'd:' + dayKey(ts);
+  }
 
   // ---- 收益 ----
   function shopCfg(key) {
@@ -885,7 +901,7 @@ export function createGame(db, {now, audit}) {
     for (const r of rows) if (r >= level) return {level: r, text: CFG.identityThresholds.unlocks[r]};
     return null;
   }
-  // 赚速门（表②，用户 2026-12-02 认，100% 口径）：升到 L 级的门槛 = (10/60) × 1.1^(L−2) × shops(L−1)。
+  // 赚速门（表②，用户 2026-12-02 认，100% 口径）：升到 L 级的门槛 = (30/60) × 1.1^(L−2) × shops(L−1)。
   // shops(L) = 身份 L 级时已解锁店数（identityShopUnlockLevels 梯子）。门按公式精确值算；
   // income_threshold_next 给前端的是 2 位小数显示值（与表②全表一致，测试逐行核对过）。
   function shopsAtLevel(level) {
@@ -1708,7 +1724,7 @@ export function createGame(db, {now, audit}) {
   function store(user) {
     const p = ensureProfile(user.id);
     return {
-      balances: balancesOf(p),
+      balances: {...balancesOf(p), ...shopCoinBalances(user.id)},
       owned_cards: cardsOf(p),
       vb_packs: CFG.vbPacks.map(x => ({sku: x.sku, price_vb: x.priceVb, contents: x.contents})),
       cards: CFG.cards.map(x => ({sku: x.sku, name: x.name, price_vb: x.priceVb, days: x.days, offline_cap_hours: x.offlineCapHours, perks: x.perks})),
@@ -1723,6 +1739,14 @@ export function createGame(db, {now, audit}) {
         series: CFG.blindbox.series.map(s => ({series_key: s.key, name: s.name, price_cash: s.priceCash, prizes: s.prizes})),
         mythic: CFG.blindbox.mythic,
       },
+      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 15 件 + 5 页签。
+      // 与前端 mock.js 的 DIAMOND_PACKS / WAR_SHOP / GUILD_SHOP / BANQUET_SHOP 同源，后端是唯一真源。
+      // 会馆/宴会两店本批只供展示（买口随 item 4 会馆/宴会系统落）；未落之前对应页签按 locked_text 显示锁定态。
+      mall_tabs: CFG.mallTabs,
+      diamond_packs: CFG.diamondPacks,
+      war_shop: CFG.warShop,
+      guild_shop: CFG.guildShop,
+      banquet_shop: CFG.banquetShop,
     };
   }
 
@@ -1817,10 +1841,56 @@ export function createGame(db, {now, audit}) {
         }
         return {sku, balances: balancesOf(q.profile.get(user.id)), boosts: activeBoosts(user.id)};
       }
+      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件。
+      // 钻石礼包：扣 profile.diamond（花钻石买钞票 + 材料，不返钻石）；商战商城：扣 war_coin 材料，身份 60 级开。
+      // 限购：每件按 limit.period（日/周/月）+ count 计数，超了 → 400 LIMIT_REACHED；买完记一行 game_store_purchases。
+      // 称号：contents.title 有 days → 30 天限时称号（grantTitleWithExpiry），无 days → 永久称号（grantTitle）。
+      // 钻石/钞票进同一笔流水（reason 'store_buy'，ref = sku）；钻石礼包的钞票、商战商城的钻石 ×50/×200 都是具名定额，
+      // {admin: true}——钻石数是服务端按商品档定额的，不是玩家自选（与 VB 礼包、mailClaim 的具名奖励同口径）。
+      // 纯材料交易（不走 applyDelta）也要 recordLedger 写一行零流水锚定 idem_key，否则重放会双扣双发。
+      // 会馆/宴会两店的 sku 本批不卖（买口随 item 4 会馆/宴会系统落）→ 409 SHOP_NOT_READY，前端按 locked_text 显示锁定态。
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku);
+      if (!mallItem) {
+        if (CFG.guildShop.find(x => x.sku === sku)) fail(409, 'SHOP_NOT_READY', '会馆商城随会馆系统上线');
+        if (CFG.banquetShop.find(x => x.sku === sku)) fail(409, 'SHOP_NOT_READY', '宴会商城随宴会系统上线');
+      }
+      if (mallItem) {
+        const isDiamond = mallItem.price_diamond != null;
+        const key = shopPeriodKey(mallItem.limit.period, now());
+        const bought = q.storePurchaseGet.get(user.id, sku, key);
+        if (bought && bought.count >= mallItem.limit.count) {
+          const msg = mallItem.limit.period === 'weekly' ? '本周已达限购' : mallItem.limit.period === 'monthly' ? '本月已达限购' : '今日已达限购';
+          fail(400, 'LIMIT_REACHED', msg);
+        }
+        if (!isDiamond && p.level < 60) fail(400, 'LEVEL_LOW', '商战商城需要 60 级');
+        let wroteLedger = false;
+        if (isDiamond) {
+          if (p.diamond < mallItem.price_diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+          p = applyDelta(p, {diamond: -mallItem.price_diamond, cash: mallItem.contents.cash || 0}, 'store_buy', sku, idemKey, {admin: true});
+          wroteLedger = true;
+        } else {
+          const have = q.material.get(user.id, 'war_coin');
+          if (!have || have.count < mallItem.price_war_coin) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
+          addMaterial(user.id, 'war_coin', -mallItem.price_war_coin);
+          if (mallItem.contents.diamond) {
+            p = applyDelta(p, {diamond: mallItem.contents.diamond}, 'store_buy', sku, idemKey, {admin: true});
+            wroteLedger = true;
+          }
+        }
+        if (mallItem.contents.materials) grantMaterials(user.id, mallItem.contents.materials);
+        if (mallItem.contents.title) {
+          const t = mallItem.contents.title;
+          if (t.days) grantTitleWithExpiry(user.id, t.name, now() + t.days * 86400 * 1000);
+          else grantTitle(user.id, t.name);
+        }
+        if (!wroteLedger) recordLedger(user.id, 'store_buy', sku, idemKey);
+        q.storePurchaseBump.run(user.id, sku, key, 1, now());
+        return {sku, balances: {...balancesOf(q.profile.get(user.id)), ...shopCoinBalances(user.id)}};
+      }
       fail(404, 'BAD_SKU', '商品不存在');
     }, () => {
       const p = q.profile.get(user.id);
-      return {sku, balances: balancesOf(p), cards: cardsOf(p), gift_staff: null, gift_star_shards: 0, boosts: activeBoosts(user.id)};
+      return {sku, balances: {...balancesOf(p), ...shopCoinBalances(user.id)}, cards: cardsOf(p), gift_staff: null, gift_star_shards: 0, boosts: activeBoosts(user.id)};
     });
   }
 
