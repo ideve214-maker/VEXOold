@@ -88,6 +88,13 @@ export function createGame(db, {now, audit}) {
     // 特训每日计数（迁移 095，用户 23:44 决定⑦：每人每天 5 次；按上海日记数）
     trainingGet: db.prepare('SELECT used FROM game_training_daily WHERE user_id=? AND day_key=?'),
     trainingBump: db.prepare('INSERT INTO game_training_daily(user_id,day_key,used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET used=used+1'),
+    // 成长基金 + 等级礼包领取记录（迁移 096，设计 level-gift-growth-fund-v1.md）
+    fundGet: db.prepare('SELECT * FROM game_growth_fund WHERE user_id=?'),
+    fundIns: db.prepare('INSERT INTO game_growth_fund(user_id, purchased_at) VALUES(?,?)'),
+    fundClaims: db.prepare('SELECT level FROM game_growth_fund_claims WHERE user_id=?'),
+    fundClaimIns: db.prepare('INSERT INTO game_growth_fund_claims(user_id, level, claimed_at) VALUES(?,?,?)'),
+    levelGiftClaims: db.prepare('SELECT level FROM game_level_gift_claims WHERE user_id=?'),
+    levelGiftClaimIns: db.prepare('INSERT INTO game_level_gift_claims(user_id, level, claimed_at) VALUES(?,?,?)'),
     boostActive: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND boost_key=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC LIMIT 1'),
     boostsAll: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at'),
     boostsByKey: db.prepare('SELECT * FROM game_boosts WHERE user_id=? AND boost_key=? ORDER BY created_at DESC'),
@@ -2997,6 +3004,108 @@ export function createGame(db, {now, audit}) {
     });
   }
 
+  // ---- 等级礼包 + 成长基金（设计 level-gift-growth-fund-v1.md；迁移 096）----
+  // 等级礼包：设计只给了表和领取规则，没给口。任务系统是按天建行的（daily/welfare 当天行，
+  // main 行是 40 个主线任务的），终身 1 次的等级礼包塞不进去——所以按成长基金同款模式
+  // 单独立口：GET /api/game/welfare/level-gift（10 档 + reached/claimed）+
+  // POST /api/game/welfare/level-gift/claim {level}（单档领）。钻石具名口 level_gift
+  // （§E10 钻石清单新增：每档 20 级起 ×20、50 级 ×40；与主线任务 growth_task 同源口径）。
+  function levelGiftGet(user) {
+    const p = ensureProfile(user.id);
+    const claimed = new Set(q.levelGiftClaims.all(user.id).map(r => r.level));
+    const gifts = CFG.levelGifts.map(t => ({...t, reached: p.level >= t.level, claimed: claimed.has(t.level)}));
+    return {gifts, level: p.level};
+  }
+  function levelGiftClaim(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const level = b && Number.isInteger(b.level) ? b.level : 0;
+    return writeOp(user.id, idemKey, () => {
+      const tier = CFG.levelGifts.find(t => t.level === level);
+      if (!tier) fail(400, 'BAD_LEVEL', '等级礼包不存在');
+      const p0 = ensureProfile(user.id);
+      if (p0.level < level) fail(400, 'LEVEL_LOW', '等级未达到');
+      if (q.levelGiftClaims.all(user.id).some(r => r.level === level)) fail(400, 'ALREADY_CLAIMED', '该档礼包已领取');
+      let p = p0;
+      // 钞票 applyDelta 写裸 idem_key 做幂等锚（每档钞票都 >0，锚一定在）；钻石走 :diamond 后缀
+      if (tier.cash) p = applyDelta(p, {cash: tier.cash}, 'level_gift', `level:${level}`, idemKey);
+      if (tier.cash) addEarned(user.id, tier.cash);
+      else recordLedger(user.id, 'level_gift', `level:${level}`, idemKey);
+      if (tier.diamond) p = applyDelta(p, {diamond: tier.diamond}, 'level_gift', `level:${level}`, idemKey + ':diamond', {admin: true});
+      grantMaterials(user.id, {lottery_ticket: tier.lottery_ticket, random_material: tier.random_material});
+      q.levelGiftClaimIns.run(user.id, level, now());
+      return {level, reward: {cash: tier.cash, lottery_ticket: tier.lottery_ticket, random_material: tier.random_material, diamond: tier.diamond}, cash: p.cash, diamond: p.diamond};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const t = CFG.levelGifts.find(x => x.level === level) || {};
+      return {level, reward: {cash: t.cash || 0, lottery_ticket: t.lottery_ticket || 0, random_material: t.random_material || 0, diamond: t.diamond || 0}, cash: p ? p.cash : 0, diamond: p ? p.diamond : 0};
+    });
+  }
+  // 成长基金：30 VB 终身买 1 次（priceVb 是配置，改价不改结构），9 档共返钻石 ×6,000。
+  // claim {level?}：给 level 领单档；不给则一次领完当前已达且未领的全部档（设计“一次领完”）。
+  // 钻石具名口 growth_fund（§E10 钻石清单新增）；买基金是 VB 消费口，reason growth_fund_buy。
+  function growthFundGet(user) {
+    const p = ensureProfile(user.id);
+    const purchased = !!q.fundGet.get(user.id);
+    const claimed = new Set(q.fundClaims.all(user.id).map(r => r.level));
+    const tranches = CFG.growthFund.tranches.map(t => ({...t, reached: p.level >= t.level, claimed: claimed.has(t.level)}));
+    const next = tranches.find(t => !t.claimed) || null;
+    return {
+      purchased, price_vb: CFG.growthFund.priceVb,
+      total_diamond: CFG.growthFund.tranches.reduce((s, t) => s + t.diamond, 0),
+      claimed_diamond: tranches.filter(t => t.claimed).reduce((s, t) => s + t.diamond, 0),
+      level: p.level, tranches, next,
+    };
+  }
+  function growthFundBuy(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      const p0 = ensureProfile(user.id);
+      if (q.fundGet.get(user.id)) fail(400, 'FUND_ALREADY_BOUGHT', '成长基金已购买，终身限购 1 次');
+      if (p0.vb < CFG.growthFund.priceVb) fail(400, 'INSUFFICIENT_VB', 'VB 不足');
+      const p = applyDelta(p0, {vb: -CFG.growthFund.priceVb}, 'growth_fund_buy', 'fund', idemKey);
+      q.fundIns.run(user.id, now());
+      return {purchased: true, price_vb: CFG.growthFund.priceVb, vb: p.vb};
+    }, () => {
+      const p = q.profile.get(user.id);
+      return {purchased: true, price_vb: CFG.growthFund.priceVb, vb: p ? p.vb : 0};
+    });
+  }
+  function growthFundClaim(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const level = b && Number.isInteger(b.level) ? b.level : null;
+    return writeOp(user.id, idemKey, () => {
+      const p0 = ensureProfile(user.id);
+      if (!q.fundGet.get(user.id)) fail(400, 'FUND_NOT_BOUGHT', '未购买成长基金');
+      const claimed = new Set(q.fundClaims.all(user.id).map(r => r.level));
+      let targets;
+      if (level !== null) {
+        const t = CFG.growthFund.tranches.find(x => x.level === level);
+        if (!t) fail(400, 'BAD_LEVEL', '成长基金没有这一档');
+        if (p0.level < level) fail(400, 'LEVEL_LOW', '等级未达到');
+        if (claimed.has(level)) fail(400, 'ALREADY_CLAIMED', '该档已领取');
+        targets = [t];
+      } else {
+        targets = CFG.growthFund.tranches.filter(t => p0.level >= t.level && !claimed.has(t.level));
+        if (!targets.length) fail(400, 'NOTHING_TO_CLAIM', '暂无可领取的奖励');
+      }
+      let p = p0;
+      let first = true;
+      for (const t of targets) {
+        // 第一笔用裸 idem_key 做幂等锚（writeOp 靠流水 idem_key 认重放），其余用 :level 后缀
+        p = applyDelta(p, {diamond: t.diamond}, 'growth_fund', `level:${t.level}`, first ? idemKey : idemKey + ':' + t.level, {admin: true});
+        first = false;
+        q.fundClaimIns.run(user.id, t.level, now());
+      }
+      const total = targets.reduce((s, t) => s + t.diamond, 0);
+      return {claimed: targets.map(t => ({level: t.level, diamond: t.diamond})), total_diamond: total, diamond: p.diamond};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const claimed = new Set(q.fundClaims.all(user.id).map(r => r.level));
+      const list = CFG.growthFund.tranches.filter(t => claimed.has(t.level)).map(t => ({level: t.level, diamond: t.diamond}));
+      return {claimed: list, total_diamond: list.reduce((s, t) => s + t.diamond, 0), diamond: p ? p.diamond : 0};
+    });
+  }
+
   // ---- 14. 商店列表 ----
   function store(user) {
     const p = ensureProfile(user.id);
@@ -4932,6 +5041,7 @@ export function createGame(db, {now, audit}) {
     touchOnline,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
+    growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote,
     guild, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
