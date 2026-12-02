@@ -1442,6 +1442,8 @@ test('§系列 #30 活动领奖：未开/开活动/每日上限/跨天/关活动
   const open = await call('POST', '/api/admin/game/series/event', {series_id: 'guofeng', status: 'active', daily_cap: 3}, adminTok);
   assert.equal(open.s, 200, JSON.stringify(open.j));
   assert.equal(open.j.daily_cap, 3);
+  const aud = db().prepare("SELECT target FROM audit_log WHERE action='admin.game.series.event' ORDER BY id DESC LIMIT 1").get();
+  assert.equal(aud.target, 'series:guofeng', 'audit 目标须是 series:<id>（契约 §A14）');
   assert.equal(open.j.ends_at - open.j.starts_at, 7 * 86400 * 1000, '不传 ends_at 默认 7 天（契约 §A14）');
   for (let i = 1; i <= 3; i++) {
     const c = await call('POST', '/api/game/series/event/claim', {series_id: 'guofeng', idem_key: idem()}, tok21);
