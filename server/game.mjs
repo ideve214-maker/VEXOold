@@ -2092,7 +2092,7 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 系列系统 V1.5（#28–#31，系列 V1.2 + 契约 V1.5 §A10–§A13）----
-  // 材料键：星光碎片 starlight_fragment、魅力碎片 charm_fragment、
+  // 材料键：星光碎片 star_shard（TEST-006 统一：#29 补偿、#31 换卡、晋升、升星、全部奖励发放同键；旧键 starlight_fragment 作废）、魅力碎片 charm_fragment、
   // 系列碎片 series_fragment:<series_id>（ID 101033–101046 见 seriesConfig.fragmentId）、系列卡 series_card:<series_id>。
   // 碎片数以 game_materials 为准（背包同一份数据）；game_series 只记卡/集齐/加成旗标。
   const seriesFragKey = s => `series_fragment:${s}`;
@@ -2163,13 +2163,13 @@ export function createGame(db, {now, audit}) {
           else { q.insArtist.run(user.id, m.key, m.tier, CFG.artistCharmAtTier[m.tier], 'series', t); membersNew.push(m.key); }
         }
       }
-      if (compStar) addMaterial(user.id, 'starlight_fragment', compStar);
+      if (compStar) addMaterial(user.id, 'star_shard', compStar);
       if (compCharm) addMaterial(user.id, 'charm_fragment', compCharm);
       addMaterial(user.id, seriesCardKey(seriesId), 1);
       q.markSeriesCard.run(user.id, seriesId, t);
       recordLedger(user.id, 'series_exchange', seriesId, idemKey);
       const compensation = {};
-      if (compStar) compensation.starlight_fragment = compStar;
+      if (compStar) compensation.star_shard = compStar;
       if (compCharm) compensation.charm_fragment = compCharm;
       return {series_id: seriesId, card_obtained: true, members_obtained: def.members.map(m => m.key),
         members_new: membersNew, compensation, fragments_left: matCount(user.id, seriesFragKey(seriesId)), bonus_active: true};
@@ -2228,7 +2228,7 @@ export function createGame(db, {now, audit}) {
     const kind = card === 'starlight' ? 'staff' : 'artist';
     const tier = card === 'starlight' ? staffD.tier : artistD.tier;
     const price = card === 'starlight' ? CFG.cardExchange.starlight[tier] : CFG.cardExchange.charm[tier];
-    const fragKey = card === 'starlight' ? 'starlight_fragment' : 'charm_fragment';
+    const fragKey = card === 'starlight' ? 'star_shard' : 'charm_fragment';
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const owned = kind === 'staff' ? q.staffOne.get(user.id, targetKey) : q.artistOne.get(user.id, targetKey);
@@ -2354,13 +2354,13 @@ export function createGame(db, {now, audit}) {
       if (row.charm < next.charm) missing.charm = {need: next.charm, have: row.charm};
       const haveWorks = q.worksCountByArtistStars.get(user.id, artistKey, next.works.minStars).n;
       if (haveWorks < next.works.count) missing.works = {need: next.works, have: haveWorks};
-      const starlight = (q.material.get(user.id, 'starlight_fragment') || {count: 0}).count;
+      const starlight = (q.material.get(user.id, 'star_shard') || {count: 0}).count;
       if (starlight < next.starlight) missing.starlight = {need: next.starlight, have: starlight};
       let p = ensureProfile(user.id);
       if (p.cash < next.cash) missing.cash = {need: next.cash, have: p.cash};
       if (Object.keys(missing).length) throw new ApiError(400, 'PROMOTE_NOT_ELIGIBLE', '晋升条件未满足', {missing, tier: row.tier + 1, tier_name: next.name});
       // 四条件同时满足才升，一步一级：扣星光碎片 + 钞票，档位 +1（星级只看魅力自动升，不随档位动）。
-      addMaterial(user.id, 'starlight_fragment', -next.starlight);
+      addMaterial(user.id, 'star_shard', -next.starlight);
       p = applyDelta(p, {cash: -next.cash}, 'film_promote', artistKey, idemKey);
       q.updArtistTier.run(row.tier + 1, user.id, artistKey);
       return {artist_key: artistKey, tier: row.tier + 1, tier_name: next.name};
