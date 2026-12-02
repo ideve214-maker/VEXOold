@@ -2048,16 +2048,10 @@ export function createGame(db, {now, audit}) {
   // 赚速门（表②，用户 2026-12-02 认，100% 口径）：升到 L 级的门槛 = (30/60) × 1.1^(L−2) × shops(L−1)。
   // shops(L) = 身份 L 级时已解锁店数（identityShopUnlockLevels 梯子）。门按公式精确值算；
   // income_threshold_next 给前端的是 2 位小数显示值（与表②全表一致，测试逐行核对过）。
-  function shopsAtLevel(level) {
-    let n = 0;
-    for (const u of CFG.identityShopUnlockLevels) if (u <= level) n++;
-    return n;
-  }
   function rateThreshold(level) {
     if (level < 2 || level > CFG.maxLevel) return null;
-    // 分段口径（主聊 2026-12-03 定，契约 §E8）：35 级以后无用户表，按公式值；
-    // 2–34 级按用户表 9 行梯子查（行间继承，31–34 级取 43.26）。
-    if (level >= 35) return (30 / 60) * Math.pow(1.1, level - 2) * shopsAtLevel(level - 1); // 平衡 V1（2026-12-02 已批）：口径 B 基础收益 10 → 30，收入门 ×3
+    // 梯子口径（主聊 2026-12-03 定，契约 §E8）：9 行稀疏梯子 + 行间继承 + 30 级以上恒 43.26，
+    // 与前端 EPS_ROWS 对上；L35+ 绝不按公式（公式门 L60 1,384.01 是错的，43.26 是对的）。
     let v = CFG.identityThresholds.rateThresholds[0][1];
     for (const [l, t] of CFG.identityThresholds.rateThresholds) if (l <= level) v = t;
     return v;
