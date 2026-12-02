@@ -446,6 +446,29 @@ export function createGame(db, {now, audit}) {
     }
     return {ranking, myRank};
   }
+  // 会馆排行读口（GET /api/game/guild/leaderboard；主聊 2026-12-03 03:00 派单，按策划定口径：
+  // 按周贡献排名，返回会馆列表 + 我的会馆排名 + 距上一名差多少 + VB 奖励 tiers）。
+  // 结算已在 settleRound 里的 settleGuildRanking（按周贡献发奖），本批只补读口，不碰结算。
+  // 排序与结算同一口径：q.guildRanking（contribution_week DESC）；读前先把所有会馆的周
+  // 懒重置刷一遍（refreshGuildWeek），否则跨周未读的会馆会拿上周的数参排。
+  // gap_to_prev 与 #20 leaderboard 同口径：上一名贡献度 − 我的贡献度，第 1 名或无会馆 → 0。
+  function guildLeaderboard(user) {
+    maybeSettleRounds();
+    ensureProfile(user.id);
+    for (const g of q.guildList.all(10000)) refreshGuildWeek(g);
+    const my = myGuildRow(user.id);
+    const {ranking, myRank} = guildRankingView(my ? my.guild_id : null);
+    let gap = 0;
+    let myGuild = null;
+    if (myRank) {
+      const all = q.guildRanking.all(10000);
+      const idx = all.findIndex(r => r.id === my.guild_id);
+      if (idx > 0) gap = all[idx - 1].contribution_week - all[idx].contribution_week;
+      if (idx >= 0) myGuild = {guild_id: all[idx].id, name: all[idx].name, level: all[idx].level, rank: myRank, weekly_contribution: all[idx].contribution_week};
+    }
+    const rewards = GUILD.rankingRewards.map(r => ({rankMin: r.rankMin, rankMax: r.rankMax ?? null, vb: r.vb || 0, guild_coin: r.guild_coin || 0, diamond: r.diamond || 0}));
+    return {top: ranking, my_guild: myGuild, my_rank: myRank, gap_to_prev: gap, rewards};
+  }
   // 周任务结算（懒结算：周一 00:00 过后第一次读到时结算上周；同一周只结一次，事务内做）。
   // 贡献度直接加到会馆/成员（会馆级数据，不走邮件领）；会馆币进可领邮件（1 天有效，玩家领时才发，
   // 与排行榜结算同口径：settleRound 写 q.insMail、mailClaim 领时发币——结算时不直接发币，防双份）。
@@ -5044,7 +5067,7 @@ export function createGame(db, {now, audit}) {
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote,
-    guild, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
+    guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
     guildManagers, settleGuildRanking,
     banquet, banquetHost, banquetGift, banquetShopBuy,
