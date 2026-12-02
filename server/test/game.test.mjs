@@ -1361,7 +1361,7 @@ test('§系列 #29 换卡：人才系 4 人 + 艺人系 4 人（魅力按档）�
   assert.equal(ex2.s, 200, JSON.stringify(ex2.j));
   assert.deepEqual(ex2.j.members_obtained, ['houwanqing', 'linxiaowan', 'chensisi', 'zhouyutong']);
   const artists = db().prepare('SELECT artist_key, charm FROM game_artists WHERE user_id=? ORDER BY artist_key').all(uid18);
-  assert.deepEqual(artists.map(a => [a.artist_key, a.charm]), [['anqi', 0], ['chensisi', 800], ['houwanqing', 300], ['linxiaowan', 300], ['zhouyutong', 300]]);
+  assert.deepEqual(artists.map(a => [a.artist_key, a.charm]), [['anqi', 0], ['chensisi', 1800], ['houwanqing', 800], ['linxiaowan', 800], ['zhouyutong', 800]]);
 });
 
 test('§系列 #29 已有人补偿：先 #31 换苏晴，再换职业丽人卡补 200 星光碎片', async () => {
@@ -1406,11 +1406,11 @@ test('§系列 #31 个人兑换：价目/种类校验/固定人表除外/重复�
   assert.equal(a1.s, 200, JSON.stringify(a1.j));
   assert.deepEqual([a1.j.kind, a1.j.tier, a1.j.fragments_left], ['artist', 1, 0]);
   assert.equal(db().prepare("SELECT charm FROM game_artists WHERE user_id=? AND artist_key='luoyufei'").get(uid20).charm, 0);
-  // 新艺人 甜心玥 5 档 200，获得魅力 1800
+  // 新艺人 甜心玥 5 档 200，获得魅力 3500（V3 档门槛值）
   grantMat(uid20, 'charm_fragment', 200);
   const a2 = await call('POST', '/api/game/cards/exchange', {card: 'charm', target_key: 'tianxinyue', idem_key: idem()}, tok20);
   assert.equal(a2.s, 200, JSON.stringify(a2.j));
-  assert.equal(db().prepare("SELECT charm FROM game_artists WHERE user_id=? AND artist_key='tianxinyue'").get(uid20).charm, 1800);
+  assert.equal(db().prepare("SELECT charm FROM game_artists WHERE user_id=? AND artist_key='tianxinyue'").get(uid20).charm, 3500);
   // 重复换（新 idem_key）：幂等不扣
   grantMat(uid20, 'charm_fragment', 200);
   const again = await call('POST', '/api/game/cards/exchange', {card: 'charm', target_key: 'tianxinyue', idem_key: idem()}, tok20);
@@ -1607,6 +1607,9 @@ test('艺人星级 V3 配置：11 档 + 15 星表（§C2，拍戏 V1.2）', () =
   const starsFor = c => s.filter(x => c >= x).length;
   assert.equal(starsFor(10000), 8, '10,000 魅力 = 8 星（V2 的 9 星作废）');
   assert.equal(starsFor(9999), 7); assert.equal(starsFor(50000), 9);
+  // 获得时魅力 = 档门槛值（V3 11 档，与 mock ARTIST_CHARM_AT_TIER 同值；V2 旧值 0/100/300/800/1800 作废）
+  assert.deepEqual(GAME_CONFIG.artistCharmAtTier, {1: 0, 2: 300, 3: 800, 4: 1800, 5: 3500, 6: 6000, 7: 10000, 8: 10000, 9: 50000, 10: 100000, 11: 400000});
+  for (let tier = 1; tier <= 11; tier++) assert.equal(GAME_CONFIG.artistCharmAtTier[tier], t[tier].charm, `获得魅力与 artistTiers[${tier}] 阈值一致`);
   // 拍戏算例（V1.2 §三）：10,000 魅力 8 星大制作收入 23,040,000、利润 +15,141,324
   assert.equal(10000 * 8 * 8 * 2.0 * 1.2 * 1.5 * 10, 23040000);
   assert.equal(23040000 - 7898676, 15141324);
