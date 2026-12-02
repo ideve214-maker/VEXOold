@@ -196,10 +196,15 @@ export function createRateLimit({now = Date.now, onEvent, mode = 'lenient'} = {}
       const err = new ApiError(429, 'RATE_LIMIT', '请求过于频繁，请稍后再试', {retryAfter: r.retryAfter, bucket: kind});
       throw err;
     }
-    const g = hit('global:' + id, limits.global.n, limits.global.window);
-    if (!g.ok) {
-      if (onEvent) onEvent({kind: 'rate_limit', severity: 'warn', path, detail: {bucket: 'global', id, count: g.count}});
-      throw new ApiError(429, 'RATE_LIMIT', '请求过于频繁，请稍后再试', {retryAfter: g.retryAfter, bucket: 'global'});
+    // kind=global 时第一击已是 global 桶（global:<id>），不再重复记一次——否则每次 global 请求占 2 个位置，
+    // strict 300/60s 的桶实际只能接 150 次请求（2026-12-02 用户狂点按压 81% 被 429 的根因之一）。
+    let g = r;
+    if (kind !== 'global') {
+      g = hit('global:' + id, limits.global.n, limits.global.window);
+      if (!g.ok) {
+        if (onEvent) onEvent({kind: 'rate_limit', severity: 'warn', path, detail: {bucket: 'global', id, count: g.count}});
+        throw new ApiError(429, 'RATE_LIMIT', '请求过于频繁，请稍后再试', {retryAfter: g.retryAfter, bucket: 'global'});
+      }
     }
     if (g.count >= limits.highFreq) {
       const b = buckets.get('global:' + id);
