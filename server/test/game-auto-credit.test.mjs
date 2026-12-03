@@ -200,7 +200,8 @@ test('⑨ 收钱任务跟随自动入账（主聊 2026-12-03 派单）：每次�
 
   // A：无会馆，每日 collect_3——3 次到账做完，可领奖
   const a = await regUser(10);
-  for (let i = 0; i < 3; i++) { nowMs += 5 * 1000; await call('GET', '/api/game/profile', null, a.tok); }
+  // 收钱任务 10 分钟桶（主聊 2026-12-03 定）：每次到账之间隔 11 分钟，否则桶没到不 bump。
+  for (let i = 0; i < 3; i++) { nowMs += 11 * 60 * 1000; await call('GET', '/api/game/profile', null, a.tok); }
   assert.equal(taskRow(a.uid, 'collect_3').progress, 3, '3 次到账应为 3/3');
   assert.equal(taskRow(a.uid, 'collect_3').status, 'done');
   const matsBefore = matTotal(a.uid);
@@ -224,9 +225,9 @@ test('⑨ 收钱任务跟随自动入账（主聊 2026-12-03 派单）：每次�
   assert.ok(gb.j.tasks.some(t => t.key === 'guild_collect'), '当日轮换应含收钱任务');
   const empty = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: idem()}, b.tok);
   assert.equal(empty.j.collected_cash, 0, '刚建档空收应为 0');
-  assert.equal(guildTaskRow(b.uid, 'guild_collect').progress, 1, '空收会馆 +1（旧口径：每次收钱都算）');
+  assert.equal(guildTaskRow(b.uid, 'guild_collect').progress, 1, '空收会馆 +1（首次 bump 不限桶；旧口径：每次收钱都算）');
   assert.equal((taskRow(b.uid, 'collect_3') || {}).progress || 0, 0, '空收每日不动（旧口径：0 元不涨）');
-  for (let i = 0; i < 4; i++) { nowMs += 5 * 1000; await call('GET', '/api/game/profile', null, b.tok); }
+  for (let i = 0; i < 4; i++) { nowMs += 11 * 60 * 1000; await call('GET', '/api/game/profile', null, b.tok); }
   assert.equal(guildTaskRow(b.uid, 'guild_collect').progress, 5);
   assert.equal(guildTaskRow(b.uid, 'guild_collect').status, 'claimable');
   assert.ok(taskRow(b.uid, 'collect_3').progress >= 3, '每日 4 次到账应已做完');
@@ -236,4 +237,23 @@ test('⑨ 收钱任务跟随自动入账（主聊 2026-12-03 派单）：每次�
   assert.equal(gc.j.reward.contribution, 10);
   assert.equal(matCount(b.uid, 'club_coin'), 20, '会馆币 +20');
   assert.equal(guildTaskRow(b.uid, 'guild_collect').status, 'claimed');
+});
+
+test('⑩ 收钱任务 10 分钟桶（主聊 2026-12-03 定）：10 分钟内多次到账只 bump 一次', async () => {
+  const u = await regUser(12);
+  const prog = async () => (await call('GET', '/api/game/state', null, u.tok)).j.tasks.find(t => t.task_key === 'collect_3').progress;
+  nowMs += 10 * 1000;
+  await call('GET', '/api/game/profile', null, u.tok);
+  assert.equal(await prog(), 1, '首次到账 bump 1 次（桶是空的，不限）');
+  // 桶内再到账两次（各 5 秒后），都不 bump
+  nowMs += 5 * 1000;
+  await call('GET', '/api/game/profile', null, u.tok);
+  assert.equal(await prog(), 1, '5 秒后到账不 bump（桶没到）');
+  nowMs += 5 * 1000;
+  await call('GET', '/api/game/profile', null, u.tok);
+  assert.equal(await prog(), 1, '10 秒后到账仍不 bump（桶没到）');
+  // 隔 11 分钟再到账，桶到了，bump 到 2
+  nowMs += 11 * 60 * 1000;
+  await call('GET', '/api/game/profile', null, u.tok);
+  assert.equal(await prog(), 2, '11 分钟后到账 bump 到 2');
 });
