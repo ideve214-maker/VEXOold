@@ -2272,29 +2272,30 @@ test('拍戏 shoot：单艺人小成本收入公式 + 魅力得数 + 幂等 + �
   db().prepare("INSERT INTO game_materials(user_id,material_key,count) VALUES(?,?,?) ON CONFLICT(user_id,material_key) DO UPDATE SET count=count+excluded.count").run(uidF, 'film_roll', 10);
   // 开局送的安琪会进配角随机池，先删掉，保证“单艺人、无配角”的前提
   db().prepare('DELETE FROM game_artists WHERE user_id=? AND artist_key=?').run(uidF, 'anqi');
-  // 苏可 2 档 300 魅力 2 星，无配角：300×2×2×1.0×1.0×1.0×10 = 12,000（档位效果只用序号，不乘 filmBonusPct）；魅力 +10+10×2 = 30
+  // 苏可 2 档 300 魅力 2 星，无配角：300×2×2×1.0×1.0×1.0×10 = 12,000，部门默认 1 级 +7%（宣传 5% + 剪辑 2%）→ 12,840（档位效果只用序号，不乘 filmBonusPct）；魅力 +10+10×2 = 30
   const k = idem();
   const s1 = await call('POST', '/api/game/film/shoot', {artist_key: 'suke', idem_key: k}, tokF);
   assert.equal(s1.s, 200, JSON.stringify(s1.j));
   assert.equal(s1.j.work.stars, 2);
-  assert.equal(s1.j.work.income, 12000, JSON.stringify(s1.j));
+  assert.equal(s1.j.work.income, 12840, JSON.stringify(s1.j));
+  assert.equal(s1.j.dept_bonus_pct, 7, '部门默认 1 级：小成本 +7%');
   assert.equal(s1.j.work.charm_gained, 30);
   assert.deepEqual(s1.j.work.supporting, []);
-  assert.equal(s1.j.cash, 12000);
+  assert.equal(s1.j.cash, 12840);
   assert.equal(db().prepare('SELECT charm FROM game_artists WHERE user_id=? AND artist_key=?').get(uidF, 'suke').charm, 330);
   assert.equal(db().prepare("SELECT COUNT(*) AS n FROM game_works WHERE user_id=?").get(uidF).n, 1);
   const led = db().prepare("SELECT * FROM game_ledger WHERE user_id=? AND reason='film_shoot' ORDER BY id DESC LIMIT 1").get(uidF);
-  assert.equal(led.delta_cash, 12000, JSON.stringify(led));
+  assert.equal(led.delta_cash, 12840, JSON.stringify(led));
   const s1r = await call('POST', '/api/game/film/shoot', {artist_key: 'suke', idem_key: k}, tokF);
   assert.equal(s1r.j.work.work_id, s1.j.work.work_id, '重放返回同一作品');
   assert.equal(db().prepare("SELECT COUNT(*) AS n FROM game_works WHERE user_id=?").get(uidF).n, 1, '重放不重复拍片');
   assert.equal((await call('POST', '/api/game/film/shoot', {artist_key: 'suke', script_key: 'epic', idem_key: idem()}, tokF)).j.error.code, 'BAD_SCRIPT');
   assert.equal((await call('POST', '/api/game/film/shoot', {artist_key: 'nobody', idem_key: idem()}, tokF)).j.error.code, 'ARTIST_NOT_OWNED');
   assert.equal((await call('POST', '/api/game/film/shoot', {artist_key: 'suke'}, tokF)).j.error.code, 'BAD_IDEM_KEY');
-  // 第二部：魅力 330 仍 2 星，收入 330×2×2×10 = 13,200
+  // 第二部：魅力 330 仍 2 星，收入 330×2×2×10 = 13,200，+7% → 14,124
   const s2 = await call('POST', '/api/game/film/shoot', {artist_key: 'suke', idem_key: idem()}, tokF);
-  assert.equal(s2.j.work.income, 13200, JSON.stringify(s2.j));
-  assert.equal(s2.j.cash, 12000 + 13200);
+  assert.equal(s2.j.work.income, 14124, JSON.stringify(s2.j));
+  assert.equal(s2.j.cash, 12840 + 14124);
   const f = await call('GET', '/api/game/film', null, tokF);
   assert.equal(f.j.artists.find(a => a.artist_key === 'suke').works_count, 2);
   assert.equal(f.j.works.length, 2);
@@ -2308,12 +2309,13 @@ test('拍戏 shoot：殿堂 8 星大制作 + 2 配角，收入按 V1.2 公式（
   db().prepare('DELETE FROM game_artists WHERE user_id=? AND artist_key=?').run(uidF, 'anqi');
   db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(uidF, 'qinxue', 2, 300, 'test', Date.now());
   db().prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)').run(uidF, 'tianxinyue', 8, 10000, 'test', Date.now());
-  // 10,000 魅力 × 8 档 × 8 星 × 大制作 2.0 × 2 配角 1.2 × 票房 10 = 15,360,000（才艺 0）；
+  // 10,000 魅力 × 8 档 × 8 星 × 大制作 2.0 × 2 配角 1.2 × 票房 10 = 15,360,000（才艺 0），部门默认 1 级 +7%（美工 5% + 剪辑 2%）→ 16,435,200；
   // V1.2 算例 5 同条件才艺 10 时 ×1.5 = 23,040,000（准数）；filmBonusPct 不乘
   const s = await call('POST', '/api/game/film/shoot', {artist_key: 'tianxinyue', script_key: 'big', idem_key: idem()}, tokF);
   assert.equal(s.s, 200, JSON.stringify(s.j));
   assert.equal(s.j.work.stars, 8, '10,000 魅力 = 8 星');
-  assert.equal(s.j.work.income, 15360000, JSON.stringify(s.j));
+  assert.equal(s.j.work.income, 16435200, JSON.stringify(s.j));
+  assert.equal(s.j.dept_bonus_pct, 7, '大制作部门加成 +7%');
   assert.equal(s.j.work.charm_gained, 90);
   assert.equal(s.j.work.supporting.length, 2);
   assert.deepEqual(new Set(s.j.work.supporting), new Set(['suke', 'qinxue']));
