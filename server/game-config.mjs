@@ -303,6 +303,69 @@ export const GAME_CONFIG = {
     skillMaxLevel: 5,
     skillUpgradeCostPerLevel: 100, // 升到 L 级花费 100×L 商战币（1→2 花 200，4→5 花 500）
   },
+  // 艺人羁绊（时光机制第二批 2.3，V3 §2.2）：45 名艺人各配 1 名羁绊人才（配对表见 bonds；
+  // 规则：同性别优先、同档位优先，林小满—安琪固定；苏棠是人才不是艺人，林小满—苏棠那对作废。
+  // 配置里无 gender 字段，性别按名字惯用性别推断——45 对里 44 对同性别（男艺人 23 名、男人才 22 名，
+  // 必然有 1 对跨性别：王霁寒—林梦瑶）；同档位 32/45；剩下 7 名人才无羁绊艺人（等新艺人出了再配）。
+  // 技能类型按艺人档位定（后端定）：T1–T2 固定（每级 +100 能力）、T3–T5 百分比（每级 +1% 基础能力）。
+  bond: {
+    maxLevel: 10,
+    upgradeCostPerLevel: 100, // 升到 L 级花费 100×L 宣传经验（1→2 花 200，9→10 花 1000；满级累计 5400）
+    fixedBonusPerLevel: 100,
+    percentBonusPerLevel: 1, // 每级 +1% 基础能力（(派驻+星级)×1000 部分，向下取整）
+    promoExpPerFilm: 10, // 每拍 1 部戏 +10 宣传经验
+    promoExpPerCheer: 5, // 每天每名艺人首次点赞 +5 宣传经验
+    skillNames: {fixed: '情比金坚', percent: '珠联璧合'},
+  },
+  // 羁绊配对表：artist_key → {staff_key, skill_type}（后端按 V3 §2.2 规则生成，见 /tmp/bond_pair.py；
+  // 档位/性别按 CFG.staff 与 CFG.artistRoster 的 tier + 名字惯用性别配，单表可改）。
+  bonds: {
+    houwanqing: {staff_key: 'sutang', skill_type: 'percent'}, // 侯婉清 T3 — 苏棠 T3
+    linxiaowan: {staff_key: 'lutiantian', skill_type: 'percent'}, // 林小婉 T3 — 陆甜甜 T3
+    chensisi: {staff_key: 'guwanqing', skill_type: 'percent'}, // 陈思思 T4 — 顾晚晴 T4
+    zhouyutong: {staff_key: 'qiaoyinuo', skill_type: 'percent'}, // 周雨桐 T3 — 乔一诺 T3
+    luman: {staff_key: 'liangzhengyan', skill_type: 'percent'}, // 陆瀚 T4 — 梁正言 T4
+    lexuanxuan: {staff_key: 'xuman', skill_type: 'percent'}, // 乐莹莹 T3 — 许蔓 T3
+    suke: {staff_key: 'yeqinghe', skill_type: 'fixed'}, // 苏可 T2 — 叶青禾 T2
+    yaoanran: {staff_key: 'chensiyu', skill_type: 'fixed'}, // 姚安然 T2 — 陈思雨 T2
+    tianxinyue: {staff_key: 'tangxiaotang', skill_type: 'percent'}, // 甜心玥 T5 — 唐小糖 T5
+    yangli: {staff_key: 'baizhi', skill_type: 'percent'}, // 杨丽 T4 — 白芷 T4
+    qinxue: {staff_key: 'suwenjing', skill_type: 'fixed'}, // 秦雪 T2 — 苏文静 T2
+    dailuming: {staff_key: 'hexiaoyu', skill_type: 'fixed'}, // 戴鹿鸣 T1 — 何晓雨 T1
+    linyan: {staff_key: 'xuziang', skill_type: 'percent'}, // 林炎 T4 — 徐子昂 T4
+    litianyou: {staff_key: 'guotiancheng', skill_type: 'percent'}, // 李天佑 T4 — 郭天成 T5
+    lichengze: {staff_key: 'zhaotianyu', skill_type: 'percent'}, // 李承泽 T3 — 赵天宇 T3
+    luyuan: {staff_key: 'limingyuan', skill_type: 'percent'}, // 陆远 T3 — 李明远 T3
+    chenjunyu: {staff_key: 'chenzhiyuan', skill_type: 'percent'}, // 陈君玉 T4 — 陈志远 T5
+    wujunfeng: {staff_key: 'zhouzihao', skill_type: 'percent'}, // 吴峻峰 T3 — 周子豪 T3
+    zhangyida: {staff_key: 'liuwenbo', skill_type: 'fixed'}, // 张益达 T2 — 刘文博 T2
+    wuhao: {staff_key: 'cuijianjun', skill_type: 'percent'}, // 吴浩 T3 — 崔建军 T3
+    dapeng: {staff_key: 'hanyian', skill_type: 'fixed'}, // 大鹏 T1 — 韩亦安 T1
+    handong: {staff_key: 'zhangwei', skill_type: 'fixed'}, // 韩东 T2 — 张伟 T2
+    zhangyang: {staff_key: 'zhangjinsong', skill_type: 'fixed'}, // 张扬 T2 — 张劲松 T2
+    zhouxingyu: {staff_key: 'jiangchaosheng', skill_type: 'percent'}, // 周星宇 T5 — 江潮生 T7
+    anqi: {staff_key: 'linxiaoman', skill_type: 'fixed'}, // 安琪 T1 — 林小满 T2（开局赠送对，固定）
+    luoyufei: {staff_key: 'gaoya', skill_type: 'fixed'}, // 洛雨霏 T1 — 高雅 T1
+    yanruoxi: {staff_key: 'zhanglihua', skill_type: 'fixed'}, // 颜若溪 T2 — 张丽华 T2
+    wenyanning: {staff_key: 'xiameng', skill_type: 'fixed'}, // 温雅宁 T2 — 夏梦 T2
+    muxinglan: {staff_key: 'tangyouyou', skill_type: 'percent'}, // 慕星澜 T3 — 唐悠悠 T3
+    songqingyi: {staff_key: 'liwanting', skill_type: 'percent'}, // 宋清漪 T3 — 李婉婷 T3
+    huojingshu: {staff_key: 'qinguanlan', skill_type: 'percent'}, // 霍静姝 T4 — 秦观澜 T4
+    liuxingyao: {staff_key: 'shenmanqing', skill_type: 'percent'}, // 柳星遥 T4 — 沈曼卿 T4
+    xiexingyue: {staff_key: 'suqing', skill_type: 'percent'}, // 谢星玥 T4 — 苏晴 T4
+    yuwanzhou: {staff_key: 'miduoduo', skill_type: 'percent'}, // 郁晚舟 T5 — 米朵朵 T5
+    jixuanji: {staff_key: 'ailin', skill_type: 'percent'}, // 纪璇玑 T5 — 艾琳 T6
+    fujingxing: {staff_key: 'luozijie', skill_type: 'fixed'}, // 傅景行 T1 — 罗子杰 T1
+    zhouyushen: {staff_key: 'zhaodahai', skill_type: 'fixed'}, // 周聿深 T2 — 赵大海 T2
+    weilinyuan: {staff_key: 'chenmo', skill_type: 'percent'}, // 魏临渊 T3 — 陈默 T4
+    xueyanli: {staff_key: 'shenxingye', skill_type: 'percent'}, // 薛宴礼 T4 — 沈星野 T6
+    zhongyanbai: {staff_key: 'gaoyongnian', skill_type: 'percent'}, // 钟砚白 T5 — 高永年 T7
+    fengziqi: {staff_key: 'zhaoyanzhou', skill_type: 'fixed'}, // 冯子期 T1 — 赵砚舟 T2
+    jiangyunche: {staff_key: 'chengyu', skill_type: 'fixed'}, // 蒋云澈 T2 — 程聿 T3
+    caimingyan: {staff_key: 'wanghaoyu', skill_type: 'percent'}, // 蔡明晏 T3 — 王浩宇 T4
+    zhengshutong: {staff_key: 'zhangyuhang', skill_type: 'percent'}, // 郑疏桐 T4 — 张宇航 T6
+    wangjihan: {staff_key: 'linmengyao', skill_type: 'percent'}, // 王霁寒 T5 — 林梦瑶 T4（唯一跨性别对：男艺人 23 名、男人才 22 名）
+  },
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 的 5 分钟/3 分钟作废）：
   // 月卡/年卡都是一秒按一次；年卡只要在线就按（任意界面），月卡必须待在工厂界面才按（离开停）。
   // 按压次数无每日上限——用户 2026-12-02 23:44 定：120 次是每关的按压数（满 120 升关），
@@ -583,7 +646,7 @@ export const GAME_CONFIG = {
       // 计分：完成一单 +100，连击最高值每点 +20，做错一单 -30；score_claim 必须与该公式一致
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
       starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
-    stock: {name: '进货上架', durationSec: 75, shops: ['supermarket', 'beauty', 'pet', 'book', 'home', 'appliance', 'arcade'],
+    stock: {name: '进货上架', durationSec: 10, shops: ['supermarket', 'beauty', 'pet', 'book', 'home', 'appliance', 'arcade'], // 十秒点多少进多少（restock-10s-tap-spec-v1.md，2026-12-03 主聊定 B）：75→10
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
       starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
     outfit: {name: '搭配评分', durationSec: 90, shops: ['clothing', 'toy', 'flower', 'jewel', 'stationery', 'bag', 'cinema'],
