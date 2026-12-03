@@ -2340,7 +2340,12 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
         : lower.endsWith('.js') ? 'text/javascript; charset=utf-8'
         : lower.endsWith('.html') ? 'text/html; charset=utf-8'
         : 'image/jpeg';
-      res.writeHead(200, {...h, 'Content-Type': ext, 'Cache-Control': 'public, max-age=86400'});
+      const headers = {...h, 'Content-Type': ext, 'Cache-Control': 'public, max-age=86400'};
+      // R2-F1（主聊 2026-12-03 07:57 派单）：/assets/games/* 是游戏文件（HTML/JS/CSS 在标准浏览器里跑），
+      // 不能带 API 用的 default-src 'none'（禁掉全部脚本样式、白屏）；与 /updates/ 路径对齐——不发 CSP 头。
+      // 只动这一处：其余 /assets/（头像/图片等）照旧，其他头（X-Frame-Options 等）不动。
+      if (name.startsWith('games/')) delete headers['Content-Security-Policy'];
+      res.writeHead(200, headers);
       return createReadStream(fp).pipe(res);
     }
     if (req.method === 'GET' && (path === '/' || path === '/index.html' || path === '/nova_v5.html')) {
