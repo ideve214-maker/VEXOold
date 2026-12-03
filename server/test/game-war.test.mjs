@@ -55,9 +55,9 @@ const skillUp = (tok, key) => call('POST', '/api/game/war/skill/upgrade', {idem_
 const CATERING6 = ['linxiaoman', 'qiaoyinuo', 'hexiaoyu', 'gaoyongnian', 'chengyu', 'lutiantian'];
 const POWER6 = ['shenxingye', 'jiangchaosheng', 'miduoduo', 'qinguanlan', 'zhaoyuxin', 'zhangwei'];
 const REDUCE6 = ['guwanqing', 'baizhi', 'ailin', 'xuman', 'yeqinghe', 'shenmanqing'];
-// 强队：6 名餐饮派驻 19（能力 20000/人，队 120000；①积分技能各 1 级，赢积分 30×1.6=48）
+// 强队：6 名餐饮派驻 19（能力 20000/人，队 120000；+ 林小满羁绊 100 = 120160；①积分技能各 1 级，赢积分 30×1.6=48）
 const strongTeam = uid => CATERING6.forEach(k => grantStaff(uid, k, 19, 0));
-// 弱队：6 名餐饮派驻 0（能力 1000/人，队 6000；青铜对手最低 6480，必输）
+// 弱队：6 名餐饮派驻 0（能力 1000/人，队 6000；+ 林小满羁绊 100 = 6160，仍 < 青铜对手最低 6480，必输）
 const weakTeam = uid => CATERING6.forEach(k => grantStaff(uid, k, 0, 0));
 
 test('段位初始：青铜 0 星 0 分，1 次挑战；周结算首读 +50 商战币；同周不重复发', async () => {
@@ -90,7 +90,7 @@ test('强队赢：战力 120000，赢积分 48（①加成），商战币 300（
   const c = await challenge(tok, CATERING6);
   assert.equal(c.s, 200, JSON.stringify(c.j));
   assert.equal(c.j.result, 'win');
-  assert.equal(c.j.my_power, 120060, '6×20010（派驻 19 + 星 1 = 20000，人才 0 级计 10），无③加成');
+  assert.equal(c.j.my_power, 120160, '6×20010 + 林小满羁绊 100（安琪 L1 固定，2.3；其余 5 人羁绊艺人未拥有），无③加成');
   assert.ok(c.j.opp_power >= 6480 && c.j.opp_power <= 7920, `青铜对手 6480–7920，实测 ${c.j.opp_power}`);
   assert.equal(c.j.opponent.team.length, 6);
   assert.equal(c.j.points_gained, 48, '赢 30 × (1 + 10%×6 个①技能) = 48');
@@ -109,7 +109,7 @@ test('弱队输：青铜不掉星，输积分 16，商战币 30', async () => {
   const c = await challenge(tok, CATERING6);
   assert.equal(c.s, 200, JSON.stringify(c.j));
   assert.equal(c.j.result, 'lose');
-  assert.equal(c.j.my_power, 6060, '6×1010');
+  assert.equal(c.j.my_power, 6160, '6×1010 + 林小满羁绊 100（安琪 L1 固定，2.3）');
   assert.equal(c.j.points_gained, 16, '输 10 × 1.6 = 16');
   assert.equal(c.j.war_coin_gained, 30);
   assert.equal(c.j.daily_first_win, false);
