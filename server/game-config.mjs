@@ -1329,23 +1329,28 @@ export const GAME_CONFIG = {
     {sku: 'boost_protection', name: '破产保护卡', priceVb: 50},
   ],
   // 排行榜（契约 V1.4 §A2/§E3，已批；用户 2026-12-01 23:19 定 4 天一轮 + 官方排期，轮次由管理端开）：
-  // 榜：mall 商场（商场等级，同级按总资产）/ popularity 人气（商场人气值）/ income 收益（全部店铺每秒总收入）/ friends 好友（只排好友，按人气值）。
+  // 榜（2026-12-03 用户定：5 榜，能力榜/魅力榜新建，好友榜去掉；从第 2 轮起生效，第 1 轮快照旧表不受影响）：
+  // mall 商场（商场等级，同级按总资产）/ popularity 人气（商场人气值）/ income 收益（全部店铺每秒总收入）/
+  // ability 能力（人才总能力涨幅 = 当前人才总能力 − 开轮时人才总能力）/ charm 魅力（艺人魅力涨幅 = 当前艺人魅力总值 − 开轮时总值）。
+  // 好友榜已去掉（新轮次不开）；friends 名仍留 leaderboardBoardNames，供第 1 轮结算邮件文案用，见下。
   // 总资产口径（策划未定义，后端定）：钞票 + 各店累计升级投入（game_shops.total_upgrade_spent 之和）。
-  // 奖励档按 1224 排法共享名次 + 共享奖励；公共榜 100 名外钞票 10,000；好友榜 50 名外无奖励。
+  // 奖励档按 1224 排法共享名次 + 共享奖励；5 榜 100 名外钞票 10,000。
   // 商战币材料键 war_coin（新键；背包/前端同步时用同一键）。称号「商场之星」自发奖起 7 天有效（LB-06）。
-  // VB 数额按 VB 统一方案 V6（主聊 2026-12-02 02:41 代用户批，用户已放权）：VB 只到 50 名（公共榜/好友榜 100/60/30/10/2）；
-  // 51–1000 名其他奖励：公共榜 51–100 钻石 50+券 1+商战币 50、101–200 钻石 30+券 1+商战币 30、201–500 钻石 20+商战币 20、501–1000 钻石 10+商战币 10、1000 名外钞票 10,000；
-  // 好友榜 51–100 钻石 10、101–1000 钞票 5,000、1000 名外钞票 1,000。每轮发行量 2,619–2,979 VB（4 榜全开）。
-  leaderboardBoards: ['mall', 'popularity', 'income', 'friends'],
-  leaderboardBoardNames: {mall: '商场榜', popularity: '人气榜', income: '收益榜', friends: '好友榜'},
+  // VB 数额按 VB 统一方案 V6（主聊 2026-12-02 02:41 代用户批，用户已放权）：VB 只到 50 名（5 榜同档 100/60/30/10/2，每榜 590）；
+  // 51–1000 名其他奖励：5 榜同档 51–100 钻石 50+券 1+商战币 50、101–200 钻石 30+券 1+商战币 30、201–500 钻石 20+商战币 20、501–1000 钻石 10+商战币 10、1000 名外钞票 10,000。
+  // 每轮发行量 3,209–3,569 VB（5 榜全开：5×590=2,950 + 会馆 225–585 + 商战 34；旧 4 榜口径 2,619–2,979 作废，契约 §E3 待同步）。
+  leaderboardBoards: ['mall', 'popularity', 'income', 'ability', 'charm'],
+  leaderboardBoardNames: {mall: '商场榜', popularity: '人气榜', income: '收益榜', ability: '能力榜', charm: '魅力榜',
+    friends: '好友榜'}, // friends 遗留：第 1 轮结算邮件文案用（第 1 轮 boards 含 friends）；新轮次不开好友榜。
   leaderboardRoundDays: 3, // 时光 V3 §1：冲榜周期 3 天一期（4 天作废；用户 2026-12-03 13:10 定）。改配置只影响之后开的轮次——ends_at 开轮时已存行；第 1 轮 2026-12-02 15:15–12-06 15:15 按 4 天跑完，不动。
   leaderboardTopN: 100,
   leaderboardTitleDays: 7,
-  // 排行榜奖励 V6（VB 只到 50 名；公共榜 9 档 + 好友榜 7 档，见 §A17/§E3）。
-  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：4 个榜各一套，不再共用一个）：
-  // 商场/人气/收益三榜各一套（默认值都是 V6 公共表 9 档的复制），好友榜一套不变；
-  // beyond 三榜各钞票 10,000、好友榜 1,000。三榜共用同一份字面表会互相牵连，
-  // 所以先定义一份再深拷贝三份（每榜独立数组 + 独立档位对象，改一榜不影响另两榜）。
+  // 排行榜奖励 V6（VB 只到 50 名；5 榜各 9 档，见 §A17/§E3）。
+  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：各榜各一套，不再共用一个）：
+  // 5 榜默认值都是 V6 公共表 9 档的复制；beyond 五榜各钞票 10,000。
+  // 录用通知只发能力榜（2026-12-03 用户定，从第 2 轮起）：能力榜前 3 档 hire_notice 3/2/1，其余四榜删掉。
+  // 能力榜/魅力榜暂无专属称号（不编名字）：两榜第 1 档不带 title（好友榜先例也是不带称号）；策划定了称号名再加。
+  // 各榜共用同一份字面表会互相牵连，所以先定义一份再深拷贝五份（每榜独立数组 + 独立档位对象，改一榜不影响其他榜）。
   leaderboardRewards: (() => {
     const pub = [
       // 阅历卡（V3 §15）：前 10 名加卡——1 名大卡 ×5/小卡 ×10、2–3 名大卡 ×3/小卡 ×5、4–10 名大卡 ×1/小卡 ×3。
@@ -1361,23 +1366,19 @@ export const GAME_CONFIG = {
       {maxRank: 1000, diamond: 10, war_coin: 10},
     ];
     const copy = () => pub.map(t => ({...t}));
+    const noHire = a => { a.forEach(t => delete t.hire_notice); return a; };
+    const noTitle = a => { a.forEach(t => delete t.title); return a; };
     return {
-      mall: copy(),
-      popularity: copy(),
-      income: copy(),
+      mall: noHire(copy()),
+      popularity: noHire(copy()),
+      income: noHire(copy()),
+      ability: noTitle(copy()), // 只能力榜发录用通知：前 3 档 3/2/1，每轮 14 张
+      charm: noTitle(noHire(copy())),
       mallBeyond: {cash: 10000},
       popularityBeyond: {cash: 10000},
       incomeBeyond: {cash: 10000},
-      friends: [
-        {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100, hire_notice: 3, exp_card_large: 5, exp_card_small: 10},
-        {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60, hire_notice: 2, exp_card_large: 3, exp_card_small: 5},
-        {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30, hire_notice: 1, exp_card_large: 1, exp_card_small: 3},
-        {maxRank: 20, vb: 10},
-        {maxRank: 50, vb: 2},
-        {maxRank: 100, diamond: 10},
-        {maxRank: 1000, cash: 5000},
-      ],
-      friendsBeyond: {cash: 1000},
+      abilityBeyond: {cash: 10000},
+      charmBeyond: {cash: 10000},
     };
   })(),
   // 盲盒开盒（盲盒设计 files/blindbox-opening-design.md；主聊 2026-12-01 04:00 裁决写进契约 V1.3）：
