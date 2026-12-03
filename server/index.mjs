@@ -2018,6 +2018,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/collect'(req, b) { const {user} = gameAuth(req); return game.collect(user, b || {}); },
     'POST /api/game/shop/upgrade'(req, b) { const {user} = gameAuth(req); return game.shopUpgrade(user, b || {}); },
     'POST /api/game/shop/unlock'(req, b) { const {user} = gameAuth(req); return game.shopUnlock(user, b || {}); },
+    'GET /api/game/shop/expand'(req) { const {user} = gameAuth(req); return game.shopExpandRead(user); },
+    'POST /api/game/shop/expand'(req, b) { const {user} = gameAuth(req); return game.shopExpand(user, b || {}); },
     'POST /api/game/staff/assign'(req, b) { const {user} = gameAuth(req); return game.staffAssign(user, b || {}); },
     'POST /api/game/staff/starup'(req, b) { const {user} = gameAuth(req); return game.staffStarup(user, b || {}); },
     'POST /api/game/staff/starup/fragment'(req, b) { const {user} = gameAuth(req); return game.fragmentStarup(user, b || {}); },
