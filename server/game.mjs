@@ -7,7 +7,7 @@ import {randomUUID, randomInt} from 'node:crypto';
 import {ApiError} from './errors.mjs';
 import {GAME_CONFIG as CFG} from './game-config.mjs';
 
-const fail = (status, code, message) => { throw new ApiError(status, code, message); };
+const fail = (status, code, message, extra) => { throw new ApiError(status, code, message, extra || {}); }; // extra 进回包 error 对象（index 按 e.extra 展开），如 INSUFFICIENT_CASH 的 required/cash
 const isInt = v => Number.isInteger(v);
 const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -5022,7 +5022,7 @@ export function createGame(db, {now, audit}) {
       // Lv.100 超市满补 6.6 亿，而只缺 2 小时实际只要约 1.2 亿。
       const needHours = CFG.shelfFullHours - stock.stock_hours;
       const needCost = Math.ceil(perMin * CFG.restockCostMin * CFG.restockCostRate * (needHours / CFG.shelfFullHours));
-      if (p.cash < needCost) fail(400, 'INSUFFICIENT_CASH', '钞票不足，付不起本次进货价');
+      if (p.cash < needCost) fail(400, 'INSUFFICIENT_CASH', '钞票不足，付不起本次进货价', {required: needCost, cash: p.cash}); // 2026-12-04 主聊派单：报错带数，前端直接显示“还差 required−cash 钞票”
       const left = consumeRestock(user.id);
       purgeSessions();
       const sessionId = randomUUID();
