@@ -4295,6 +4295,7 @@ export function createGame(db, {now, audit}) {
         if (t.lottery_ticket) materials.lottery_ticket = t.lottery_ticket;
         if (t.star_shard) materials.star_shard = t.star_shard;
         if (t.war_coin) materials.war_coin = t.war_coin;
+        if (t.hire_notice) materials.hire_notice = t.hire_notice;
         if (Object.keys(materials).length) reward.materials = materials;
         if (t.title) reward.title = t.title;
         return reward;
@@ -4307,7 +4308,7 @@ export function createGame(db, {now, audit}) {
     if (round.rewards_json) { try { return normalizeRewards(JSON.parse(round.rewards_json)); } catch {} }
     return effectiveRewards();
   };
-  const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币'};
+  const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币', hire_notice: '录用通知'};
   function rewardText(reward) {
     const parts = [];
     if (reward.cash) parts.push(`${REWARD_LABELS.cash} ${reward.cash}`);
@@ -5236,7 +5237,7 @@ export function createGame(db, {now, audit}) {
     let prev = 0;
     for (const t of tiers) {
       if (!t || typeof t !== 'object' || !Number.isInteger(t.maxRank) || t.maxRank <= prev) fail(400, 'BAD_TIER', '档位须按 maxRank 升序');
-      for (const k of ['cash', 'diamond', 'lottery_ticket', 'star_shard', 'war_coin', 'vb']) {
+      for (const k of ['cash', 'diamond', 'lottery_ticket', 'star_shard', 'war_coin', 'vb', 'hire_notice']) {
         if (t[k] != null && (!Number.isInteger(t[k]) || t[k] < 0)) fail(400, 'BAD_TIER', `档位 ${k} 须为非负整数`);
       }
       if (t.title != null && typeof t.title !== 'string') fail(400, 'BAD_TIER', '档位 title 须为字符串');
