@@ -2058,6 +2058,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/artist/charm-point'(req, b) { const {user} = gameAuth(req); return game.artistCharmPoint(user, b || {}); },
     'POST /api/game/artist/cheer'(req, b) { const {user} = gameAuth(req); return game.artistCheer(user, b || {}); },
     'POST /api/game/staff/aptitude-exp'(req, b) { const {user} = gameAuth(req); return game.staffAptitudeExp(user, b || {}); },
+    // 阅历卡使用（V3 §15）：背包“使用”直接加阅历（小卡 +10、大卡 +100），无等级限制、无每日使用上限。
+    'POST /api/game/item/use'(req, b) { const {user} = gameAuth(req); return game.itemUse(user, b || {}); },
     // 会馆系统（Guild V1.2，item 4 会馆先；契约 §A22）
     'GET /api/game/guild'(req) { const {user} = gameAuth(req); return game.guild(user); },
     'GET /api/game/guild/leaderboard'(req) { const {user} = gameAuth(req); return game.guildLeaderboard(user); },
