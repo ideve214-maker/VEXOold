@@ -68,24 +68,24 @@ test('阅历不足 EXP_SHORT：不扣费、不升级', async () => {
 
 test('赚速不足 EPS_SHORT：不扣阅历、不升级', async () => {
   const {tok, uid} = await regUser(2);
-  setProfile(uid, {level: 10, exp: 780}); // L11 费用 780；门槛 ≈3.54/秒，新号赚速 0.5178 不够
+  setProfile(uid, {level: 10, exp: 624}); // L11 费用 624；门槛 ≈3.54/秒，新号赚速 0.5178 不够
   const r = await levelUp(tok);
   assert.equal(r.s, 400, JSON.stringify(r.j));
   assert.equal(r.j.error.code, 'EPS_SHORT');
   assert.equal(r.j.error.message, '赚速不足');
   assert.equal(prof(uid).level, 10, '不升级');
-  assert.equal(prof(uid).exp, 780, '不扣阅历');
+  assert.equal(prof(uid).exp, 624, '不扣阅历');
 });
 
 test('L1→2 全过：形状与 mock 一致', async () => {
   const {tok, uid} = await regUser(3);
-  setProfile(uid, {exp: 60}); // L2 费用 60；门槛 0.5/秒，新号赚速 0.5178 刚好够
+  setProfile(uid, {exp: 48}); // L2 费用 48；门槛 0.5/秒，新号赚速 0.5178 刚好够
   const r = await levelUp(tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal(r.j.old_level, 1);
   assert.equal(r.j.level, 2);
-  assert.equal(r.j.exp, 0, '60 全扣，余 0');
-  assert.equal(r.j.cost, 60);
+  assert.equal(r.j.exp, 0, '48 全扣，余 0');
+  assert.equal(r.j.cost, 48);
   assert.equal(r.j.unlocked, null, 'L2 无解锁（解锁表只有 1/5/10…级行，与 mock unlockFor(2)=null 一致）');
   assert.equal(r.j.new_title, null);
   assert.equal(prof(uid).level, 2);
@@ -94,26 +94,26 @@ test('L1→2 全过：形状与 mock 一致', async () => {
 
 test('单次只升 1 级：第二按重验门槛，不双扣', async () => {
   const {tok, uid} = await regUser(4);
-  setProfile(uid, {exp: 200}); // 够 L2 + L3 + L4 三级费用
+  setProfile(uid, {exp: 160}); // 够 L2 + L3 + L4 三级费用
   const first = await levelUp(tok);
   assert.equal(first.s, 200, JSON.stringify(first.j));
   assert.equal(first.j.level, 2);
-  assert.equal(first.j.exp, 140, '只扣一级费用');
+  assert.equal(first.j.exp, 112, '只扣一级费用');
   // 人才项加入后新号赚速 0.5524 已过 L3 门 0.55，第二按也能升（旧期望 EPS_SHORT 作废）
   const second = await levelUp(tok);
   assert.equal(second.s, 200, JSON.stringify(second.j));
   assert.equal(second.j.level, 3);
-  assert.equal(second.j.exp, 80, '只扣一级费用');
+  assert.equal(second.j.exp, 64, '只扣一级费用');
   const third = await levelUp(tok);
   assert.equal(third.s, 400, JSON.stringify(third.j));
   assert.equal(third.j.error.code, 'EPS_SHORT', 'L4 门槛 0.61/秒 > 新号赚速 0.5524');
   assert.equal(prof(uid).level, 3);
-  assert.equal(prof(uid).exp, 80, '第三按不扣');
+  assert.equal(prof(uid).exp, 64, '第三按不扣');
 });
 
 test('30 级：称号「百货传奇」+ 换装第 6 套到账', async () => {
   const {tok, uid} = await regUser(5);
-  setProfile(uid, {level: 29, exp: 7620}); // L30 费用 7620；门槛 ≈43.26/秒
+  setProfile(uid, {level: 29, exp: 6096}); // L30 费用 6096；门槛 ≈43.26/秒
   setShops(uid, 20); // 6 店 20 级，赚速远超门槛
   const pre = await call('GET', '/api/game/profile', null, tok);
   assert.equal(pre.j.identity.level, 29, '(C) 29 级双达标读档不升');
@@ -139,7 +139,7 @@ test('已满级 LEVEL_MAX', async () => {
 
 test('重放不双升', async () => {
   const {tok, uid} = await regUser(7);
-  setProfile(uid, {exp: 60});
+  setProfile(uid, {exp: 48});
   const k = 'idem-lvup-replay-' + uid;
   const first = await levelUp(tok, k);
   assert.equal(first.s, 200, JSON.stringify(first.j));
@@ -153,11 +153,11 @@ test('重放不双升', async () => {
 
 test('(C) 双达标调 profile() 不再升、点了本口才升', async () => {
   const {tok, uid} = await regUser(8);
-  setProfile(uid, {exp: 60}); // L2 双达标（费用 60、门槛 0.5、新号赚速 0.5178）
+  setProfile(uid, {exp: 48}); // L2 双达标（费用 48、门槛 0.5、新号赚速 0.5178）
   const p = await call('GET', '/api/game/profile', null, tok);
   assert.equal(p.s, 200, JSON.stringify(p.j));
   assert.equal(p.j.identity.level, 1, '读档不再自动升');
-  assert.equal(p.j.identity.exp, 60, '阅历不扣');
+  assert.equal(p.j.identity.exp, 48, '阅历不扣');
   assert.equal(prof(uid).level, 1);
   const r = await levelUp(tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
@@ -168,12 +168,12 @@ test('(C) 双达标调 profile() 不再升、点了本口才升', async () => {
 
 test('(C) 连点多级：每次 1 级、读档不插队', async () => {
   const {tok, uid} = await regUser(9);
-  setProfile(uid, {exp: 120}); // 够 L2 + L3 两级费用
+  setProfile(uid, {exp: 96}); // 够 L2 + L3 两级费用
   setShops(uid, 2); // 6 店 2 级，赚速远超 L3 门槛 0.55
   const first = await levelUp(tok);
   assert.equal(first.s, 200, JSON.stringify(first.j));
   assert.equal(first.j.level, 2);
-  assert.equal(first.j.exp, 60, '只扣一级费用');
+  assert.equal(first.j.exp, 48, '只扣一级费用');
   const mid = await call('GET', '/api/game/profile', null, tok);
   assert.equal(mid.j.identity.level, 2, '两次点击之间读档不升');
   const second = await levelUp(tok);
@@ -188,17 +188,17 @@ test('(C) 连点多级：每次 1 级、读档不插队', async () => {
 
 test('(C) 入账阅历不升：第 20 次按压 +10 阅历，双达标仍不升', async () => {
   const {tok, uid} = await regUser(10);
-  setProfile(uid, {exp: 55, cash: 100000}); // 再得 10 阅历即达 L2 费用 60（55 + 10 = 65，余 5）
+  setProfile(uid, {exp: 43, cash: 100000}); // 再得 10 阅历即达 L2 费用 48（43 + 10 = 53，余 5）
   await call('GET', '/api/game/levels', null, tok); // 建工厂行
   setPresses(uid, 19);
   const pr = await press(tok);
   assert.equal(pr.s, 200, JSON.stringify(pr.j));
   assert.equal(pr.j.presses, 20);
   assert.equal(pr.j.exp_gained, 10, '第 20 次按压入账 +10 阅历');
-  assert.equal(prof(uid).exp, 65, '阅历已入账');
+  assert.equal(prof(uid).exp, 53, '阅历已入账');
   assert.equal(prof(uid).level, 1, 'grantExp 入账不升');
   const r = await levelUp(tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal(r.j.level, 2, '点了本口才升');
-  assert.equal(r.j.exp, 5, '65 − 60 = 5 余下');
+  assert.equal(r.j.exp, 5, '53 − 48 = 5 余下');
 });
