@@ -254,7 +254,7 @@ export function createGame(db, {now, audit}) {
     // 商城限购计数（2026-12-02 主聊派单，商城新增 V1，迁移 089）：同一周期内同一商品只记一行，count 累加。
     storePurchaseGet: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=? AND sku=? AND period_key=?'),
     storePurchasesAll: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=?'),
-    storePurchaseBump: db.prepare('INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,sku,period_key) DO UPDATE SET count=count+1, updated_at=excluded.updated_at'),
+    storePurchaseBump: db.prepare('INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,sku,period_key) DO UPDATE SET count=count+excluded.count, updated_at=excluded.updated_at'),
     // 补签周 cap：本周（周一至今天，上海日期）已领的补签次数
     makeupWeekCount: db.prepare("SELECT COUNT(*) AS n FROM game_tasks WHERE user_id=? AND task_key='checkin_makeup' AND status='claimed' AND day_key>=?"),
     // 礼包码玩家兑换（POST /api/game/street/redeem）：game_gift_redemptions 的 UNIQUE(code,user_id)
@@ -4521,13 +4521,17 @@ export function createGame(db, {now, audit}) {
       // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
       const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku);
       if (mallItem) {
+        // 批量购买（2026-12-03，后端二号；前端滑块等这口）：count 默认 1，必须是正整数；
+        // 已买 + count 超当日剩余限购 → LIMIT_REACHED，不扣费；扣 count×单价、到账 count 件。
+        const count = b && b.count != null ? Number(b.count) : 1;
+        if (!Number.isInteger(count) || count < 1) fail(400, 'BAD_COUNT', '购买数量不合法');
         const isDiamond = mallItem.price_diamond != null;
         const isCash = mallItem.price_cash != null;
         const isGuild = mallItem.price_guild_coin != null;
         const isBanquetItem = CFG.banquetShop.some(x => x.sku === sku);
         const key = shopPeriodKey(mallItem.limit.period, now());
         const bought = q.storePurchaseGet.get(user.id, sku, key);
-        if (bought && bought.count >= mallItem.limit.count) {
+        if ((bought ? bought.count : 0) + count > mallItem.limit.count) {
           const msg = mallItem.limit.period === 'weekly' ? '本周已达限购' : mallItem.limit.period === 'monthly' ? '本月已达限购' : '今日已达限购';
           fail(400, 'LIMIT_REACHED', msg);
         }
@@ -4541,42 +4545,46 @@ export function createGame(db, {now, audit}) {
         } else if (!isDiamond && !isCash && q.staffCount.get(user.id).n < 3) fail(400, 'WAR_LOCKED', '拥有 3 名以上人才可解锁商战');
         let wroteLedger = false;
         if (isDiamond) {
-          if (p.diamond < mallItem.price_diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
-          p = applyDelta(p, {diamond: -mallItem.price_diamond, cash: mallItem.contents.cash || 0}, 'store_buy', sku, idemKey, {admin: true});
+          if (p.diamond < mallItem.price_diamond * count) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+          p = applyDelta(p, {diamond: -mallItem.price_diamond * count, cash: (mallItem.contents.cash || 0) * count}, 'store_buy', sku, idemKey, {admin: true});
           wroteLedger = true;
         } else if (isCash) {
-          p = applyDelta(p, {cash: -mallItem.price_cash}, 'store_buy', sku, idemKey); // 钞票不足 → INSUFFICIENT_CASH
+          p = applyDelta(p, {cash: -mallItem.price_cash * count}, 'store_buy', sku, idemKey); // 钞票不足 → INSUFFICIENT_CASH
           wroteLedger = true;
         } else if (isGuild) {
           const have = q.material.get(user.id, 'club_coin');
-          if (!have || have.count < mallItem.price_guild_coin) fail(400, 'INSUFFICIENT_GUILD_COIN', '会馆币不足');
-          addMaterial(user.id, 'club_coin', -mallItem.price_guild_coin);
+          if (!have || have.count < mallItem.price_guild_coin * count) fail(400, 'INSUFFICIENT_GUILD_COIN', '会馆币不足');
+          addMaterial(user.id, 'club_coin', -mallItem.price_guild_coin * count);
           if (mallItem.contents.diamond) {
-            p = applyDelta(p, {diamond: mallItem.contents.diamond}, 'store_buy', sku, idemKey, {admin: true});
+            p = applyDelta(p, {diamond: mallItem.contents.diamond * count}, 'store_buy', sku, idemKey, {admin: true});
             wroteLedger = true;
           }
         } else if (isBanquetItem) {
           const have = q.material.get(user.id, 'banquet_coin');
-          if (!have || have.count < mallItem.price_banquet_coin) fail(400, 'INSUFFICIENT_BANQUET_COIN', '宴会币不足');
-          addMaterial(user.id, 'banquet_coin', -mallItem.price_banquet_coin);
+          if (!have || have.count < mallItem.price_banquet_coin * count) fail(400, 'INSUFFICIENT_BANQUET_COIN', '宴会币不足');
+          addMaterial(user.id, 'banquet_coin', -mallItem.price_banquet_coin * count);
         } else {
           const have = q.material.get(user.id, 'war_coin');
-          if (!have || have.count < mallItem.price_war_coin) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
-          addMaterial(user.id, 'war_coin', -mallItem.price_war_coin);
+          if (!have || have.count < mallItem.price_war_coin * count) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
+          addMaterial(user.id, 'war_coin', -mallItem.price_war_coin * count);
           if (mallItem.contents.diamond) {
-            p = applyDelta(p, {diamond: mallItem.contents.diamond}, 'store_buy', sku, idemKey, {admin: true});
+            p = applyDelta(p, {diamond: mallItem.contents.diamond * count}, 'store_buy', sku, idemKey, {admin: true});
             wroteLedger = true;
           }
         }
-        if (mallItem.contents.materials) grantMaterials(user.id, mallItem.contents.materials);
+        if (mallItem.contents.materials) {
+          const mats = {};
+          for (const [k, c] of Object.entries(mallItem.contents.materials)) mats[k] = c * count;
+          grantMaterials(user.id, mats);
+        }
         if (mallItem.contents.title) {
           const t = mallItem.contents.title;
           if (t.days) grantTitleWithExpiry(user.id, t.name, now() + t.days * 86400 * 1000);
           else grantTitle(user.id, t.name);
         }
         if (!wroteLedger) recordLedger(user.id, 'store_buy', sku, idemKey);
-        q.storePurchaseBump.run(user.id, sku, key, 1, now());
-        return {sku, balances: {...balancesOf(q.profile.get(user.id)), ...shopCoinBalances(user.id)}, purchases: purchaseEcho(user.id, sku)};
+        q.storePurchaseBump.run(user.id, sku, key, count, now());
+        return {sku, count, balances: {...balancesOf(q.profile.get(user.id)), ...shopCoinBalances(user.id)}, purchases: purchaseEcho(user.id, sku)};
       }
       fail(404, 'BAD_SKU', '商品不存在');
     }, () => {
