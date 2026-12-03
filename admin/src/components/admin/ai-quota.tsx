@@ -351,7 +351,7 @@ export function AiProvidersScreen() {
     flash(t.ok ? `连接正常（${t.latencyMs ?? "—"} 毫秒）` : "连接失败：" + (t.error || "未知原因"));
   };
   const activate = async (p: AiProvider) => {
-    if (typeof window !== "undefined" && !window.confirm(`切换到「${p.name}」？AI 助手、广告文案、AI 自动发帖都会改用它${p.searchCapable && p.search ? "" : "（联网搜索仍用智谱）"}。`)) return;
+    if (typeof window !== "undefined" && !window.confirm(`切换到「${p.name}」？广告文案、AI 自动发帖都会改用它${p.searchCapable && p.search ? "" : "（联网搜索仍用智谱）"}。`)) return;
     after(await aiProviderActivate(p.id), "已切换到「" + p.name + "」");
   };
   const remove = async (p: AiProvider) => {
@@ -457,7 +457,7 @@ export function AiProvidersScreen() {
       {prov && (
         <Card>
           <div className="text-[15px] font-semibold">AI 接口（按负责的模块分）</div>
-          <p className="text-[12px] leading-4 text-muted">一个接口只负责一个模块：额度用完只在同一个模块里换接口；负责这个模块的接口额度都用完了就停止调用。没指定用途的是通用备用。组内用上下箭头调整顺序；排第一的仍是「当前使用」，AI 助手、广告文案、AI 自动发帖这些没分到具体模块的调用先用它。联网搜索只有智谱支持，智谱用完时联网搜索会暂停。{prov.fallback ? "选中的那家现在不可用，已临时改用服务器默认的智谱。" : ""}</p>
+          <p className="text-[12px] leading-4 text-muted">一个接口只负责一个模块：额度用完只在同一个模块里换接口；负责这个模块的接口额度都用完了就停止调用。没指定用途的是通用备用。组内用上下箭头调整顺序；排第一的仍是「当前使用」，广告文案、AI 自动发帖这些没分到具体模块的调用先用它。联网搜索只有智谱支持，智谱用完时联网搜索会暂停。{prov.fallback ? "选中的那家现在不可用，已临时改用服务器默认的智谱。" : ""}</p>
           {groups.map((g) => (
             <div key={g.id || "none"}>
               <div className="mt-3 flex items-baseline gap-2">

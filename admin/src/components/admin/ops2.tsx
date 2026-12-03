@@ -96,7 +96,7 @@ export function UserOpsPanel({ userId }: { userId: string }) {
 
       <section className={cn(box, "px-3.5 py-3")}>
         <h3 className="mb-1 text-[13px] font-semibold text-danger">注销账号</h3>
-        <p className="mb-2 text-[12px] leading-5 text-muted">不可撤销。需要输入该用户的用户名或邮箱再确认，AI 助手不能代办。</p>
+        <p className="mb-2 text-[12px] leading-5 text-muted">不可撤销。需要输入该用户的用户名或邮箱再确认。</p>
         <button type="button" className="h-10 w-full rounded-full nova-danger-soft text-[14px] font-semibold" onClick={() => { setDelName(""); setDelOpen(true); }}>注销这个账号</button>
       </section>
 

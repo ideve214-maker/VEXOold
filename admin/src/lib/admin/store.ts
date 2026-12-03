@@ -78,7 +78,6 @@ export type PageName =
   | "personas"
   | "events"
   | "appeals"
-  | "ai"
   | "ads"
   | "tags"
   | "notify"
