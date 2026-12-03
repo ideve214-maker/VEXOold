@@ -2004,6 +2004,11 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/boss/enter'(req, b) { const {user} = gameAuth(req); return game.bossEnter(user, b || {}); },
     'GET /api/game/factory/boss'(req) { const {user} = gameAuth(req); return game.factoryBoss(user); },
     'POST /api/game/factory/duel'(req, b) { const {user} = gameAuth(req); return game.factoryDuel(user, b || {}); },
+    // 工厂招工—培训—奸商对决（Batch 3-1）：招工/培训/鼓舞/工厂状态
+    'GET /api/game/factory'(req) { const {user} = gameAuth(req); return game.factoryState(user); },
+    'POST /api/game/factory/recruit'(req, b) { const {user} = gameAuth(req); return game.factoryRecruit(user, b || {}); },
+    'POST /api/game/factory/train'(req, b) { const {user} = gameAuth(req); return game.factoryTrain(user, b || {}); },
+    'POST /api/game/factory/inspire'(req, b) { const {user} = gameAuth(req); return game.factoryInspire(user, b || {}); },
     'POST /api/game/war/challenge'(req, b) { const {user} = gameAuth(req); return game.warChallenge(user, b || {}); },
     'GET /api/game/war/rank'(req) { const {user} = gameAuth(req); return game.warRank(user); },
     'POST /api/game/war/skill/upgrade'(req, b) { const {user} = gameAuth(req); return game.warSkillUpgrade(user, b || {}); },
