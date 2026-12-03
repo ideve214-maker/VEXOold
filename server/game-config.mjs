@@ -197,7 +197,7 @@ export const GAME_CONFIG = {
   staffDelegateRate: 0.0002,
   staffManageRate: 0.0001,
   // 技能单独升级（伙伴 V2 §二，已批）：每条技能 1–10 级，初始 1 级；升级花资质经验，每升 1 级 = 10 × 当前技能等级
-  skillUpgrade: {material: 'aptitude_exp', costPerLevel: 10, maxLevel: 10},
+  skillUpgrade: {material: 'partner_exp', costPerLevel: 10, maxLevel: 10}, // 技能升级费用材料（用户 2026-12-03 定：资质经验 → 伙伴经验；公式 10×当前级不变）
   // 伙伴升星：星级 1-5；升星消耗 = 档位升星碎片 × 当前星（黑铁升满 5 星共 100、皇冠共 1,000）
   starMax: 5,
   // 工资：工资/天 = 派遣店当日收入 × 1% × 星级 × 工资系数
@@ -220,7 +220,7 @@ export const GAME_CONFIG = {
     {key: 'charm_fragment', name: '魅力碎片', kind: '材料', icon: 'mat_charm_fragment.png', desc: '用于提升艺人魅力。'},
     {key: 'freshness', name: '新鲜度', kind: '材料', icon: 'mat_freshness.png', desc: '生鲜超市进货获得，售卖商品时消耗。'},
     {key: 'microphone', name: '品牌联名话筒', kind: '演出道具', icon: 'mat_mic_brand.png', desc: '演出道具，用于举办演出。'},
-    {key: 'partner_exp', name: '伙伴经验', kind: '经验材料', icon: 'mat_exp_partner.png', desc: '用于提升伙伴等级。'},
+    {key: 'partner_exp', name: '伙伴经验', kind: '经验材料', icon: 'mat_exp_partner.png', desc: '用于提升伙伴技能。'},
     {key: 'aptitude_exp', name: '资质经验', kind: '经验材料', icon: 'mat_exp_aptitude.png', desc: '用于提升伙伴资质。'},
     {key: 'training_insight', name: '特训感悟', kind: '经验材料', icon: 'mat_exp_training.png', desc: '用于伙伴特训。'},
     {key: 'school_exp', name: '培训经验', kind: '经验材料', icon: 'mat_exp_school.png', desc: '用于伙伴培训。'},
