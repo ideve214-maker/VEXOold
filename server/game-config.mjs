@@ -266,6 +266,10 @@ export const GAME_CONFIG = {
     {key: 'train_coin', name: '培训币', kind: '货币', icon: 'mat_coin_train.png', desc: '培训兑换商店货币，用于兑换成长道具。'},
     {key: 'promo_exp', name: '宣传经验', kind: '经验材料', icon: 'mat_exp_promo.png', desc: '用于提升宣传等级。'},
     {key: 'charm_point', name: '魅力点', kind: '进度点数', icon: 'mat_charm.png', desc: '用于提升艺人魅力。'},
+    // 时尚度（活动系统 V1.2 §九第 0 步前置：系列活动任务完成时同步给 ×5，走 game_materials；
+    // 图标 mat_fashion.png 待美术补，同 Batch 3-1 的 insight_exp/train_coin 先例：未获得前不渲染；
+    // 时尚等级消费端不存在，先发只攒不用，等时尚等级系统落地再花）
+    {key: 'fashion', name: '时尚度', kind: '进度点数', icon: 'mat_fashion.png', desc: '系列活动任务完成获得，用于提升时尚等级（时尚等级系统未落地前只攒不用）。'},
     {key: 'magnifier', name: '放大镜', kind: '扩建材料', icon: 'mat_magnifier.png', desc: '扩建材料，用于扩建店铺。'},
     {key: 'cheer_stick', name: '应援荧光棒', kind: '演出道具', icon: 'mat_lightstick.png', desc: '演出道具，用于艺人应援。'},
     {key: 'blueprint', name: '拓展图纸', kind: '扩建材料', icon: 'mat_blueprint.png', desc: '扩建材料，用于扩建店铺。'},
@@ -473,6 +477,50 @@ export const GAME_CONFIG = {
     inspireBoostPct: 10, // 鼓舞 +10% 攻击力，1 次对决有效（工作值）
     inspireDailyLimit: 3, // 鼓舞每天 3 次（工作值）
   },
+  // 活动系统 + 活跃宝箱（设计 files/event-system-activity-chest-design-v1.md；总指挥 2026-12-03 18:04 定）：
+  // 活跃度 7 个来源（每来源给数 + 日上限；主线任务无日上限）；差旅的数与开关仍以 CFG.travel 为准
+  // （activityPerTrip/activityDailyCap，钩子已实现不改），本段 sources.travel 只作 G1 管理端视图的镜像，
+  // 写回时透传到 CFG.travel。宝箱三档 50/100/150（已定）；时尚度 ×5/次与活跃度同速（已定）。
+  activity: {
+    chestTiers: [
+      {tier: 1, threshold: 50, rewards: {cash: 5000, random_material: 1}},
+      {tier: 2, threshold: 100, rewards: {cash: 10000, random_material: 2, lottery_ticket: 1}},
+      {tier: 3, threshold: 150, rewards: {diamond: 20, random_material: 3, lottery_ticket: 1, star_shard: 10}},
+    ],
+    sources: {
+      daily_tasks: {points: 20, cap: 100, enabled: true}, // 每日任务 ×20/个，5 个 = 日 cap 100
+      checkin: {points: 10, cap: 10, enabled: true}, // 签到 ×10/天，日 cap 10
+      travel: {points: 5, cap: 30, enabled: true}, // 差旅 ×5/次，日 cap 30（与 CFG.travel 同值，见上注）
+      event: {points: 5, cap: 30, enabled: true}, // 系列活动任务 ×5/次，events 桶日 cap 30
+      film: {points: 5, cap: 15, enabled: true}, // 拍戏 ×5/部，日 cap 15
+      war: {points: 5, cap: 10, enabled: true}, // 商战 ×5/次，日 cap 10
+      main: {points: 10, cap: null, enabled: true}, // 主线任务 ×10/条，无日上限（有意：单日可冲档）
+    },
+    fashionPerEvent: 5, // 系列活动任务完成同步给时尚度 ×5（不占活跃度桶，不设日上限）
+  },
+  // 系列活动任务目录（设计 files/series-event-task-catalog-design-v1.md V1.3；总指挥 2026-12-03 17:59 定）：
+  // 10 项每日系列任务 + 8 项系列任务；任务键全局唯一，14 个系列共用；检查源在 game.mjs 里按 key 落，
+  // 管理端只能改每项的 target 数值与 enabled 开关（走 G1 新段 series_event_tasks），改键/改检查源要发版。
+  seriesEventTasks: [
+    {key: 'se_daily_tasks_3', title: '每日任务达人', kind: 'daily', target: 3},
+    {key: 'se_daily_minigame_2', title: '小游戏热身', kind: 'daily', target: 2},
+    {key: 'se_daily_restock_1', title: '进货上架', kind: 'daily', target: 1},
+    {key: 'se_daily_film_1', title: '开机拍戏', kind: 'daily', target: 1},
+    {key: 'se_daily_press_30', title: '工厂开工', kind: 'daily', target: 30},
+    {key: 'se_daily_train_1', title: '培训一次', kind: 'daily', target: 1},
+    {key: 'se_daily_gacha_1', title: '幸运一抽', kind: 'daily', target: 1},
+    {key: 'se_daily_travel_1', title: '出差一次', kind: 'daily', target: 1},
+    {key: 'se_daily_war_1', title: '商战一场', kind: 'daily', target: 1},
+    {key: 'se_daily_online_30', title: '在线半小时', kind: 'daily', target: 30},
+    {key: 'se_series_shops_3', title: '三店掌柜', kind: 'series', target: 3},
+    {key: 'se_series_income_100w', title: '百万身家', kind: 'series', target: 1000000},
+    {key: 'se_series_film_10', title: '十部作品', kind: 'series', target: 10},
+    {key: 'se_series_levels_10', title: '工厂十级', kind: 'series', target: 10},
+    {key: 'se_series_exam_ch3', title: '通过第三章考试', kind: 'series', target: 1},
+    {key: 'se_series_staff_6', title: '六名人才', kind: 'series', target: 6},
+    {key: 'se_series_minigame_3star_5', title: '五次三星', kind: 'series', target: 5},
+    {key: 'se_series_gacha_10', title: '十连抽奖', kind: 'series', target: 10},
+  ],
   // 伙伴经验重算 V1（partner-exp-recalc-v1.md，用户 2026-12-02 23:18 原话：越给越多、随关卡涨）：
   // 按压一次给多少随工厂关卡走：[关卡上限, 经验]；L1–10 +10、L11–20 +100、L21–30 +1,000、
   // L31–40 +2,000、L41–50 +5,000、L51–60 +10,000、L61–70 +20,000、L71–80 +50,000、
@@ -1016,7 +1064,7 @@ export const GAME_CONFIG = {
     unlockExam: 'ch3', unlockLevel: 10,
     poolCaps: {base: 10, level20: 30, monthly: 60, yearly: 90, both: 120},
     recoverMin: {base: 30, level40: 25, monthly: 20, yearly: 15},
-    activityPerTrip: 5, activityDailyCap: 30,
+    activityPerTrip: 5, activityDailyCap: 30, activityEnabled: true, // 差旅活跃度开关（活动系统 V1.2 §八：7 来源各有 enabled 开关；默认开，关了差旅不再给活跃度）
     unmetMeetWeight: 4, // 未结识艺人城权重倍数（用户 2026-12-03 定）；其余城 ×1
     obtainCharmByTier: {1: 0, 2: 100, 3: 300, 4: 800, 5: 1800},
     postObtainExpByTier: {1: 6, 2: 16, 3: 26, 4: 36, 5: 56},
