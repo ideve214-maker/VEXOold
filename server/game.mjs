@@ -147,6 +147,7 @@ export function createGame(db, {now, audit}) {
     updSkillSpecial: db.prepare('UPDATE game_staff SET skill_special=? WHERE user_id=? AND staff_key=?'),
     updStaffTalentLevel: db.prepare('UPDATE game_staff SET talent_level=? WHERE user_id=? AND staff_key=?'), // 人才升级（V1 §二）
     updStaffPromotions: db.prepare('UPDATE game_staff SET promotions=? WHERE user_id=? AND staff_key=?'), // 人才晋升（V3 §14）
+    updCharacter: db.prepare('UPDATE game_profiles SET gender=?, display_name=? WHERE user_id=?'), // 创建角色 #89（迁移 114）
     // §E3 排行榜 + 邮件（契约 V1.4 §A2/§A3）
     mailAll: db.prepare('SELECT * FROM game_mail WHERE user_id=? ORDER BY created_at DESC, id DESC'),
     mailOne: db.prepare('SELECT * FROM game_mail WHERE id=? AND user_id=?'),
@@ -1903,6 +1904,7 @@ export function createGame(db, {now, audit}) {
   const pubProfile = p => ({
     user_id: p.user_id, level: p.level, exp: p.exp, cash: p.cash, diamond: p.diamond, vb: p.vb,
     total_earned: p.total_earned || 0,
+    gender: p.gender || null, display_name: p.display_name || null,
     reputation_total: p.reputation_total, reputation_avail: p.reputation_avail,
     outfit_id: p.outfit_id, avatar_id: p.avatar_id || 'protagonist', cards: cardsOf(p),
     music_on: !!p.music_on, sfx_on: !!p.sfx_on, auto_restock_on: !!p.auto_restock_on, last_seen_at: p.last_seen_at,
@@ -2539,7 +2541,8 @@ export function createGame(db, {now, audit}) {
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
       const onlineSeconds = onlineToday(user.id, now());
-      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, activity: activityView(user.id), online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: 0, total_eps_per_sec: totalEps, auto_rd: autoRdStatus(user.id, tick)};
+      const profRow = q.profile.get(user.id);
+      return {total_assets, total_ability: totalAbility, gender: profRow.gender || null, display_name: profRow.display_name || null, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, activity: activityView(user.id), online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: 0, total_eps_per_sec: totalEps, auto_rd: autoRdStatus(user.id, tick)};
     });
   }
 
@@ -6515,6 +6518,29 @@ export function createGame(db, {now, audit}) {
     return {avatar_id: avatarId};
   }
 
+  // ---- 创建角色 #89（两步流程，用户 2026-12-01 23:30 定 + 2026-12-04 定“加上创建页”）：先选性别
+  //（男/女店长），再起名（不填默认“店长”）；性别一旦写上就锁死，创建后不可改。mock 同口径（mock.js createCharacter）：
+  // 名字只去首尾空白、空按默认；2–6 个字是文案建议值，前端输入框控长度，后端不另拦。
+  // 返回 {gender, name}（与 mock 同形）；state()/profile() 透 gender（null = 未创建，路由门按它拦）+ display_name。
+  function createCharacter(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      const p = ensureProfile(user.id);
+      if (p.gender === 'male' || p.gender === 'female') fail(400, 'CHARACTER_ALREADY_CREATED', '角色已创建，性别不可更改');
+      const gender = b.gender;
+      if (gender !== 'male' && gender !== 'female') fail(400, 'BAD_GENDER', '请选择性别');
+      let n = String(b.name == null ? '' : b.name).trim();
+      if (!n) n = '店长';
+      q.updCharacter.run(gender, n, user.id);
+      // 流水行是 writeOp 认重放的唯一凭据（无流水则重试会重跑 body、误报已创建）——创建本身不花钱，记 0 额标记行。
+      recordLedger(user.id, 'character_create', gender, idemKey, `创建角色 ${gender} ${n}`);
+      return {gender, name: n};
+    }, () => {
+      const p = q.profile.get(user.id);
+      return {gender: p.gender || null, name: p.display_name || null};
+    });
+  }
+
   // ---- 管理端接口 #34–#59 + 礼包码 #37–#40（2026-12-02，主聊派单）----
   // 通用约定（§A14）：管理端 token（adminAuth；玩家 token 调管理端接口 → 403）；写接口必填 idem_key；
   // 全部写操作记 audit；列表 ?limit（默认 50，上限 200）+ ?offset（默认 0），响应 {items, total, limit, offset}。
@@ -7320,7 +7346,7 @@ export function createGame(db, {now, audit}) {
   return {
     profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, factoryState, factoryRecruit, factoryTrain, factoryInspire, warChallenge, warChallengeCard, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw, talentLevelUp, fragmentSynthesize,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
-    openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume, shopExpandRead, shopExpand,
+    openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, createCharacter, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume, shopExpandRead, shopExpand,
     touchOnline,
     settleIncome,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
