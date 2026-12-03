@@ -259,7 +259,14 @@ export const GAME_CONFIG = {
     {key: 'gift_pack_medium', name: '中档随礼礼包', kind: '材料', icon: 'mat_gift_pack_medium.png', desc: '随礼用礼包（中档）。'},
     {key: 'gift_pack_high', name: '高档随礼礼包', kind: '材料', icon: 'mat_gift_pack_high.png', desc: '随礼用礼包（高档）。'},
     {key: 'gift_pack_luxury', name: '特级随礼礼包', kind: '材料', icon: 'mat_gift_pack_luxury.png', desc: '随礼用礼包（特级）。'},
+    // 阅历卡（V3 §15，2026-12-03 主聊派单；ID 101070/101071 按现有材料 ID 规则编，现有最大 101069 神级鞋子碎片）：
+    // 背包“使用”直接加阅历（小卡 +10、大卡 +100），无等级限制、无每日使用上限，不占每日 280 阅历额度。
+    // 图标 mat_exp_card_small/large.png 待美术补（同 banquet_coin 先例：未获得前不渲染）。
+    {key: 'exp_card_small', name: '小阅历卡', kind: '经验材料', icon: 'mat_exp_card_small.png', desc: '使用 1 张 +10 阅历，不占每日阅历额度。'},
+    {key: 'exp_card_large', name: '大阅历卡', kind: '经验材料', icon: 'mat_exp_card_large.png', desc: '使用 1 张 +100 阅历，不占每日阅历额度。'},
   ],
+  // 阅历卡使用效果（V3 §15）：小卡 +10、大卡 +100（game.mjs itemUse 读这张表）。
+  expCardExp: {exp_card_small: 10, exp_card_large: 100},
   // 工厂/关卡（mock FACTORY + 工厂 V5.1 公式，契约 V1.4）：单厂生鲜食品厂；收入 = incomePerSec × 等级/秒；
   // 气泡上限 bubbleCapSec（2 小时产出，客户端 levels 视图同口径按 2 小时封顶）；按压 120 次/级
   factory: {key: 'factory_1', name: '生鲜食品厂', pressesPerLevel: 120, incomePerSec: 2, bubbleCapSec: 7200},
@@ -870,6 +877,13 @@ export const GAME_CONFIG = {
     {sku: 'mall_hire_notice_1', name: '录用通知 ×1', price_diamond: 100,
       contents: {materials: {hire_notice: 1}},
       limit: {period: 'weekly', count: 1}},
+    // 阅历卡（V3 §15，用户定的主商城钻石价）：小卡 50 钻石/张、日限 20；大卡 200 钻石/张、日限 5。
+    {sku: 'mall_exp_card_small_1', name: '小阅历卡 ×1', price_diamond: 50,
+      contents: {materials: {exp_card_small: 1}},
+      limit: {period: 'daily', count: 20}},
+    {sku: 'mall_exp_card_large_1', name: '大阅历卡 ×1', price_diamond: 200,
+      contents: {materials: {exp_card_large: 1}},
+      limit: {period: 'daily', count: 5}},
   ],
   // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
   perfumeShop: [
@@ -883,6 +897,9 @@ export const GAME_CONFIG = {
   // 日限 20 张是用户 06:32 的纠正（原派单写 5 张，用户改 20 张）。
   filmCityShop: [
     {sku: 'film_city_film_roll', name: '胶卷', price_cash: 500, contents: {materials: {film_roll: 1}}, limit: {period: 'daily', count: 20}},
+    // 阅历卡（V3 §15）：小卡 10,000 钞票/张、日限 10；大卡 50,000 钞票/张、日限 2（影视城没有自己的货币，花钞票）。
+    {sku: 'film_city_exp_card_small', name: '小阅历卡 ×1', price_cash: 10000, contents: {materials: {exp_card_small: 1}}, limit: {period: 'daily', count: 10}},
+    {sku: 'film_city_exp_card_large', name: '大阅历卡 ×1', price_cash: 50000, contents: {materials: {exp_card_large: 1}}, limit: {period: 'daily', count: 2}},
   ],
   // 主商城钻石买胶卷（用户 2026-12-03 06:30 定⑥）：花钻石买胶卷，20 钻石/张，每日限 20 张，无身份门（与香水商城同口径）。
   // 日限 20 张是用户 06:32 的纠正（原派单写 5 张，用户改 20 张）。
@@ -982,9 +999,12 @@ export const GAME_CONFIG = {
     {sku: 'war_blueprint_1', name: '改造图纸 ×1', price_war_coin: 1000, contents: {materials: {renovation_blueprint: 1}}, limit: {period: 'daily', count: 1}},
     {sku: 'war_expand_blueprint_1', name: '拓展图纸 ×1', price_war_coin: 1000, contents: {materials: {blueprint: 1}}, limit: {period: 'daily', count: 1}},
     {sku: 'war_hire_notice_1', name: '录用通知 ×1', price_war_coin: 3000, contents: {materials: {hire_notice: 1}}, limit: {period: 'weekly', count: 1}},
+    // 阅历卡（V3 §15）：小卡 1,000 商战币/张、日限 10；大卡 5,000 商战币/张、日限 2（同商战商店 3 人才门）。
+    {sku: 'war_exp_card_small_1', name: '小阅历卡 ×1', price_war_coin: 1000, contents: {materials: {exp_card_small: 1}}, limit: {period: 'daily', count: 10}},
+    {sku: 'war_exp_card_large_1', name: '大阅历卡 ×1', price_war_coin: 5000, contents: {materials: {exp_card_large: 1}}, limit: {period: 'daily', count: 2}},
     {sku: 'war_title_king', name: '商战限定称号「商战王者」', price_war_coin: 10000, contents: {title: {name: '商战王者', days: 30}}, limit: {period: 'monthly', count: 1}},
   ],
-  // 会馆商城（Guild V1.2 §六，21 件）：花会馆币，unlock_level = 会馆等级要求。
+  // 会馆商城（Guild V1.2 §六，23 件：21 件 + 阅历卡 2 件）：花会馆币，unlock_level = 会馆等级要求。
   // 本批只放配置进 store() 供展示；购买口随会馆系统（item 4）一起落——买之前要验会馆成员 + 会馆等级，现在没会馆系统验不了。
   guildShop: [
     {sku: 'guild_star_shard_10', name: '星光碎片 ×10', price_guild_coin: 50, contents: {materials: {star_shard: 10}}, limit: {period: 'daily', count: 3}, unlock_level: 1},
@@ -1001,6 +1021,9 @@ export const GAME_CONFIG = {
     {sku: 'guild_pants_low_1', name: '低级裤子 ×1', price_guild_coin: 1000, contents: {materials: {pants_low: 1}}, limit: {period: 'daily', count: 5}, unlock_level: 1},
     {sku: 'guild_shoes_low_1', name: '低级鞋子 ×1', price_guild_coin: 1000, contents: {materials: {shoes_low: 1}}, limit: {period: 'daily', count: 5}, unlock_level: 1},
     {sku: 'guild_hire_notice_1', name: '录用通知 ×1', price_guild_coin: 5000, contents: {materials: {hire_notice: 1}}, limit: {period: 'weekly', count: 1}, unlock_level: 5},
+    // 阅历卡（V3 §15）：小卡 1,000 会馆币/张、日限 10；大卡 5,000 会馆币/张、日限 2（会馆 1 级开，与多数会馆商品同门）。
+    {sku: 'guild_exp_card_small_1', name: '小阅历卡 ×1', price_guild_coin: 1000, contents: {materials: {exp_card_small: 1}}, limit: {period: 'daily', count: 10}, unlock_level: 1},
+    {sku: 'guild_exp_card_large_1', name: '大阅历卡 ×1', price_guild_coin: 5000, contents: {materials: {exp_card_large: 1}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
     {sku: 'guild_renovation_blueprint_1', name: '改造图纸 ×1', price_guild_coin: 2000, contents: {materials: {renovation_blueprint: 1}}, limit: {period: 'daily', count: 1}, unlock_level: 5},
     {sku: 'guild_diamond_50', name: '钻石 ×50', price_guild_coin: 500, contents: {diamond: 50}, limit: {period: 'weekly', count: 1}, unlock_level: 5},
     {sku: 'guild_diamond_500', name: '钻石 ×500', price_guild_coin: 10000, contents: {diamond: 500}, limit: {period: 'monthly', count: 1}, unlock_level: 7},
@@ -1009,7 +1032,7 @@ export const GAME_CONFIG = {
     {sku: 'guild_bubble_gold', name: '会馆限定聊天气泡「会馆金泡」', price_guild_coin: 10000, contents: {title: {name: '会馆金泡', days: 30, kind: 'bubble'}}, limit: {period: 'monthly', count: 1}, unlock_level: 7},
     {sku: 'guild_random_material_3', name: '随机材料 ×3', price_guild_coin: 100, contents: {materials: {random_material: 3}}, limit: {period: 'daily', count: 2}, unlock_level: 1},
   ],
-  // 宴会商城（Banquet V3 §四，18 件：原 15 件 + P1 ② 香水三档）：花宴会币，钻石区 3 件花钻石。
+  // 宴会商城（Banquet V3 §四，20 件：原 15 件 + P1 ② 香水三档 + 阅历卡 2 件）：花宴会币，钻石区 3 件花钻石。
   // 本批只放配置进 store() 供展示；购买口随宴会系统（item 4）一起落——宴会币要靠办宴/随礼得，现在没宴会系统发不了。
   banquetShop: [
     {sku: 'banquet_outfit_low', name: '低级衣服', price_banquet_coin: 100, contents: {materials: {outfit_low: 1}}, limit: {period: 'daily', count: 20}},
@@ -1024,6 +1047,9 @@ export const GAME_CONFIG = {
     {sku: 'banquet_film_roll', name: '胶卷', price_banquet_coin: 5, contents: {materials: {film_roll: 1}}, limit: {period: 'daily', count: 20}},
     {sku: 'banquet_charm_point_10', name: '魅力点 ×10', price_banquet_coin: 100, contents: {materials: {charm_point: 10}}, limit: {period: 'daily', count: 5}},
     {sku: 'banquet_cheer_stick_1', name: '应援荧光棒 ×1', price_banquet_coin: 200, contents: {materials: {cheer_stick: 1}}, limit: {period: 'daily', count: 2}},
+    // 阅历卡（V3 §15）：小卡 1,000 宴会币/张、日限 10；大卡 5,000 宴会币/张、日限 2（同宴会商城 30 级门）。
+    {sku: 'banquet_exp_card_small_1', name: '小阅历卡 ×1', price_banquet_coin: 1000, contents: {materials: {exp_card_small: 1}}, limit: {period: 'daily', count: 10}},
+    {sku: 'banquet_exp_card_large_1', name: '大阅历卡 ×1', price_banquet_coin: 5000, contents: {materials: {exp_card_large: 1}}, limit: {period: 'daily', count: 2}},
     {sku: 'banquet_perfume_common', name: '香水·普通', price_banquet_coin: 50, contents: {materials: {perfume_common: 1}}, limit: {period: 'daily', count: 10}},
     {sku: 'banquet_perfume_collection', name: '香水·典藏', price_banquet_coin: 200, contents: {materials: {perfume_collection: 1}}, limit: {period: 'daily', count: 5}},
     {sku: 'banquet_perfume_supreme', name: '香水·至臻', price_banquet_coin: 500, contents: {materials: {perfume_supreme: 1}}, limit: {period: 'daily', count: 3}},
@@ -1228,9 +1254,11 @@ export const GAME_CONFIG = {
   // 所以先定义一份再深拷贝三份（每榜独立数组 + 独立档位对象，改一榜不影响另两榜）。
   leaderboardRewards: (() => {
     const pub = [
-      {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, hire_notice: 3, title: '商场之星'},
-      {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60, hire_notice: 2},
-      {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30, hire_notice: 1},
+      // 阅历卡（V3 §15）：前 10 名加卡——1 名大卡 ×5/小卡 ×10、2–3 名大卡 ×3/小卡 ×5、4–10 名大卡 ×1/小卡 ×3。
+      // 只对下一轮生效：第 1 轮快照无此字段，结算按快照发奖，不回填（与录用通知同口径）。
+      {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, hire_notice: 3, exp_card_large: 5, exp_card_small: 10, title: '商场之星'},
+      {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60, hire_notice: 2, exp_card_large: 3, exp_card_small: 5},
+      {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30, hire_notice: 1, exp_card_large: 1, exp_card_small: 3},
       {maxRank: 20, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 10},
       {maxRank: 50, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 2},
       {maxRank: 100, diamond: 50, lottery_ticket: 1, war_coin: 50},
@@ -1247,9 +1275,9 @@ export const GAME_CONFIG = {
       popularityBeyond: {cash: 10000},
       incomeBeyond: {cash: 10000},
       friends: [
-        {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100, hire_notice: 3},
-        {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60, hire_notice: 2},
-        {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30, hire_notice: 1},
+        {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100, hire_notice: 3, exp_card_large: 5, exp_card_small: 10},
+        {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60, hire_notice: 2, exp_card_large: 3, exp_card_small: 5},
+        {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30, hire_notice: 1, exp_card_large: 1, exp_card_small: 3},
         {maxRank: 20, vb: 10},
         {maxRank: 50, vb: 2},
         {maxRank: 100, diamond: 10},
