@@ -200,6 +200,13 @@ export function createGame(db, {now, audit}) {
     bossIns: db.prepare('INSERT INTO game_boss_fights(user_id,factory_key,level,boss_key,boss_hp,boss_hp_max,player_hp,status,last_boss_tick_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)'),
     bossUpd: db.prepare('UPDATE game_boss_fights SET boss_hp=?, player_hp=?, status=?, last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?'),
     bossEnter: db.prepare("UPDATE game_boss_fights SET player_hp=?, status='fighting', last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?"),
+    // 工厂招工—培训—奸商对决（Batch 3-1，迁移 107）：员工/进度/鼓舞列 + 每日培训/鼓舞计数
+    updFactoryWorkers: db.prepare('UPDATE game_levels SET workers=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    updFactoryProgress: db.prepare('UPDATE game_levels SET progress=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    updFactoryBoost: db.prepare('UPDATE game_levels SET inspire_boost=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    updFactoryLevelReset: db.prepare('UPDATE game_levels SET level=?, presses=?, progress=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    factoryDailyGet: db.prepare('SELECT * FROM game_factory_daily WHERE user_id=? AND day_key=?'),
+    factoryDailyBump: db.prepare('INSERT INTO game_factory_daily(user_id,day_key,train_used,inspire_used) VALUES(?,?,?,?) ON CONFLICT(user_id,day_key) DO UPDATE SET train_used=train_used+excluded.train_used, inspire_used=inspire_used+excluded.inspire_used'),
     warGet: db.prepare('SELECT * FROM game_war WHERE user_id=?'),
     warIns: db.prepare('INSERT INTO game_war(user_id,tier,stars,score,challenges,next_recover_at,last_daily_win,last_settle_week) VALUES(?,0,0,0,1,NULL,NULL,NULL)'),
     warUpd: db.prepare('UPDATE game_war SET tier=?, stars=?, score=?, challenges=?, next_recover_at=?, last_daily_win=?, last_settle_week=? WHERE user_id=?'),
@@ -2514,12 +2521,21 @@ export function createGame(db, {now, audit}) {
       // 特训今日计数（用户 23:44 决定⑦；levels.js 读 training_today/training_insight 画按钮）
       const trainUsed = trainingUsedToday(user.id);
       const trainInsight = q.material.get(user.id, 'training_insight');
+      // 招工—培训—奸商对决（Batch 3-1）：员工/进度/培训/鼓舞（与现行特训 training_today 是不同计数器）
+      const frt = CFG.factoryRecruitTrain;
+      const frTrainUsed = factoryTrainUsedToday(user.id);
+      const frInspireUsed = factoryInspireUsedToday(user.id);
       return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
         presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
         next_press_cost: factoryNextPressCost(f.level, f.presses),
         level_total_cost: factoryLevelTotal(f.level), state: 'open', boss,
         training_today: trainUsed, training_left: CFG.training.dailyLimit - trainUsed,
-        training_max: CFG.training.dailyLimit, training_insight: trainInsight ? trainInsight.count : 0}], research: [],
+        training_max: CFG.training.dailyLimit, training_insight: trainInsight ? trainInsight.count : 0,
+        workers: f.workers || 0, workers_cap: f.level * frt.workersPerLevel,
+        progress: f.progress || 0, progress_per_level: frt.progressPerLevel,
+        train_used_today: frTrainUsed, train_left: frt.trainDailyLimit - frTrainUsed, train_max: frt.trainDailyLimit,
+        inspire_used_today: frInspireUsed, inspire_left: frt.inspireDailyLimit - frInspireUsed, inspire_max: frt.inspireDailyLimit,
+        inspire_boost: f.inspire_boost || 0}], research: [],
         auto_rd: autoRdStatus(user.id, tick)};
     });
   }
@@ -2576,6 +2592,12 @@ export function createGame(db, {now, audit}) {
   function bossPlayerAttack(userId) {
     return maxStaffAbility(userId) / CFG.boss.attackDivisor;
   }
+  // 鼓舞（Batch 3-1）：inspire_boost>0 时攻击力 × (1+boost%)，只看下一次对决
+  function bossPlayerAttackBoosted(userId, f) {
+    const base = bossPlayerAttack(userId);
+    const boost = (f && f.inspire_boost) || 0;
+    return base * (1 + boost / 100);
+  }
   function bossPlayerHpMax(factoryLevel) {
     return CFG.boss.playerHpBase + factoryLevel * CFG.boss.playerHpPerLevel;
   }
@@ -2606,7 +2628,7 @@ export function createGame(db, {now, audit}) {
     if (!row) return null;
     const band = bossBandFor(f.level);
     const maxAbility = maxStaffAbility(userId);
-    const attack = maxAbility / CFG.boss.attackDivisor;
+    const attack = bossPlayerAttackBoosted(userId, f);
     const threshold = bossAttackThreshold(f.level);
     return {
       factory_level: f.level, boss_key: band.key, boss_name: band.name, skill: band.skill,
@@ -2614,7 +2636,8 @@ export function createGame(db, {now, audit}) {
       boss_hp: round1(row.boss_hp), boss_hp_max: row.boss_hp_max,
       player_hp: row.player_hp, player_hp_max: bossPlayerHpMax(f.level),
       player_attack: round1(attack), status: row.status,
-      // 奸商对决 V2：门槛（攻击力）+ 玩家最高单人才能力 + 是否达标
+      // 奸商对决 V2：门槛（攻击力）+ 玩家最高单人才能力 + 是否达标；鼓舞（Batch 3-1）加在攻击力里
+      base_attack: round1(maxAbility / CFG.boss.attackDivisor), inspire_boost: (f && f.inspire_boost) || 0,
       attack_threshold: round1(threshold), max_ability: Math.round(maxAbility),
       threshold_met: attack + 1e-9 >= threshold,
     };
@@ -3069,9 +3092,11 @@ export function createGame(db, {now, audit}) {
       ensureProfile(user.id);
       const f = ensureFactory(user.id);
       let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      if (!row && f.presses >= CFG.factory.pressesPerLevel) row = ensureBossRow(user.id, f);
+      // 开门（Batch 3-1 并行）：按压满 120 次 或 培训进度满 100 点，任一到门即建 Boss 行
+      if (!row && (f.presses >= CFG.factory.pressesPerLevel || (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel)) row = ensureBossRow(user.id, f);
       if (row) row = settleBoss(user.id, f, row);
-      return {boss: row ? bossView(user.id, f, row) : null, factory_level: f.level, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel};
+      return {boss: row ? bossView(user.id, f, row) : null, factory_level: f.level, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel,
+        progress: f.progress || 0, progress_per_level: CFG.factoryRecruitTrain.progressPerLevel};
     });
   }
   function bossAttack(user, b = {}) {
@@ -3086,22 +3111,32 @@ export function createGame(db, {now, audit}) {
       if (row.status === 'stuck') fail(400, 'BOSS_STUCK', '打不过 Boss，卡住了，先回去升级再回来打');
       if (row.status === 'won') fail(400, 'BOSS_WON', 'Boss 已打败');
       // 奸商对决 V2 门槛：最高单人才能力不够，打不动（不扣血、不耗次数，回去提升能力再来）
-      if (bossPlayerAttack(user.id) + 1e-9 < bossAttackThreshold(f.level)) fail(400, 'DUEL_THRESHOLD', '人才能力不足，未达到奸商对决门槛');
-      const damage = bossPlayerAttack(user.id);
+      // 鼓舞（Batch 3-1）：门槛与伤害都按鼓舞后攻击力算；门槛过了才消耗鼓舞（没过门槛不扣）。
+      const attack = bossPlayerAttackBoosted(user.id, f);
+      if (attack + 1e-9 < bossAttackThreshold(f.level)) fail(400, 'DUEL_THRESHOLD', '人才能力不足，未达到奸商对决门槛');
+      const damage = attack;
       const bossHp = Math.max(0, row.boss_hp - damage);
       const t = now();
+      // 对决奖励（Batch 3-1，总指挥 2026-12-03 17:40 定 (a)）：每下给 Boss 血量上限/100 伙伴经验（L2 是 1，L100 是 34），10 下合计血量/10
+      const partnerExpGain = Math.max(1, Math.floor(row.boss_hp_max / 100));
+      if (f.inspire_boost) q.updFactoryBoost.run(0, t, user.id, f.factory_key);
+      addMaterial(user.id, 'partner_exp', partnerExpGain);
       if (bossHp <= 0) {
-        // 打赢：Boss +20 阅历，升 1 关，按压清零（Boss 行留 won 备查）。
+        // 打赢：Boss +20 阅历，升 1 关，按压与进度清零（Boss 行留 won 备查）；通关奖 1 小时全店总收入（与考试同口径）。
         p = grantExp(p, CFG.boss.expOnWin);
+        const cashReward = Math.floor(loadEconomy(user.id).epsTotal * 3600);
+        if (cashReward > 0) p = applyDelta(p, {cash: cashReward}, 'factory_duel_win', f.factory_key, idemKey);
         const level = f.level + 1;
-        q.updFactoryPress.run(level, 0, t, user.id, f.factory_key);
+        q.updFactoryLevelReset.run(level, 0, 0, t, user.id, f.factory_key);
         q.bossUpd.run(0, row.player_hp, 'won', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
         return {boss_hp: 0, boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'won',
-          damage: round1(damage), leveled_up: true, level, presses: 0, exp_gained: CFG.boss.expOnWin};
+          damage: round1(damage), leveled_up: true, level, presses: 0, progress: 0, exp_gained: CFG.boss.expOnWin,
+          partner_exp_gained: partnerExpGain, cash_reward: cashReward};
       }
       q.bossUpd.run(bossHp, row.player_hp, 'fighting', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
       return {boss_hp: round1(bossHp), boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'fighting',
-        damage: round1(damage), leveled_up: false, level: f.level, presses: f.presses, exp_gained: 0};
+        damage: round1(damage), leveled_up: false, level: f.level, presses: f.presses, progress: f.progress || 0, exp_gained: 0,
+        partner_exp_gained: partnerExpGain, cash_reward: 0};
     }, () => {
       const f = ensureFactory(user.id);
       const row = q.bossGet.get(user.id, CFG.factory.key, f.level);
@@ -3136,6 +3171,133 @@ export function createGame(db, {now, audit}) {
   // 与旧 Boss 端点同一套 handler（老端点保留，前端现行调用不断）；duel = attack 一次（含门槛检查）。
   function factoryBoss(user) { return bossGet(user); }
   function factoryDuel(user, b = {}) { return bossAttack(user, b); }
+
+  // ---- 工厂招工—培训—奸商对决（Batch 3-1，设计 files/batch3-factory-recruit-train-duel-design-v1.md；
+  // 总指挥 2026-12-03 17:40 定：按压先不动、新系统并行；招工扁平 N×100；对决每下给 Boss 血量上限/100；
+  // 培训经验用现成 school_exp 键；新培训与现行特训各走各的 5 次/天计数器）----
+  // 每日计数（上海日，与 game_training_daily 同口径，不同表、不同计数器）
+  function factoryDailyRow(userId) {
+    const row = q.factoryDailyGet.get(userId, dayKey(now()));
+    return row || {train_used: 0, inspire_used: 0};
+  }
+  function factoryTrainUsedToday(userId) { return factoryDailyRow(userId).train_used; }
+  function factoryInspireUsedToday(userId) { return factoryDailyRow(userId).inspire_used; }
+  function factoryStateView(user) {
+    const f = ensureFactory(user.id);
+    const frt = CFG.factoryRecruitTrain;
+    const trainUsed = factoryTrainUsedToday(user.id);
+    const inspireUsed = factoryInspireUsedToday(user.id);
+    let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
+    if (brow) brow = settleBoss(user.id, f, brow);
+    return {
+      factory_key: f.factory_key, name: CFG.factory.name, level: f.level,
+      workers: f.workers || 0, workers_cap: f.level * frt.workersPerLevel,
+      train_level: f.level, progress: f.progress || 0, progress_per_level: frt.progressPerLevel,
+      duel_threshold: round1(bossAttackThreshold(f.level)),
+      inspire_boost: f.inspire_boost || 0,
+      train_used_today: trainUsed, train_left: frt.trainDailyLimit - trainUsed, train_max: frt.trainDailyLimit,
+      inspire_used_today: inspireUsed, inspire_left: frt.inspireDailyLimit - inspireUsed, inspire_max: frt.inspireDailyLimit,
+      boss: brow ? bossView(user.id, f, brow) : null,
+    };
+  }
+  function factoryState(user) {
+    return withTx(() => { ensureProfile(user.id); return factoryStateView(user); });
+  }
+  // 招工：1 次招 count 人（默认 1），100 钞票/人（扁平）；员工数不超过 工厂等级 × 10
+  function factoryRecruit(user, b = {}) {
+    const idemKey = reqIdem(b);
+    let count = 1;
+    if (b && b.count !== undefined) {
+      if (!Number.isInteger(b.count) || b.count <= 0) fail(400, 'BAD_PARAM', '参数 count 不正确');
+      count = Math.min(b.count, 10000);
+    }
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const frt = CFG.factoryRecruitTrain;
+      const cap = f.level * frt.workersPerLevel;
+      const workers = f.workers || 0;
+      if (workers + count > cap) fail(400, 'WORKERS_CAP', `员工已满（${workers}/${cap}），先升级工厂`);
+      const cost = count * frt.recruitCostPerWorker;
+      let p = q.profile.get(user.id);
+      if (p.cash < cost) fail(400, 'CASH_SHORT', '钞票不足');
+      const t = now();
+      p = applyDelta(p, {cash: -cost}, 'factory_recruit', f.factory_key, idemKey);
+      q.updFactoryWorkers.run(workers + count, t, user.id, f.factory_key);
+      return {ok: true, factory_key: f.factory_key, workers: workers + count, workers_cap: cap, recruited: count, cost, cash: p.cash};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      return {factory_key: f.factory_key, workers: f.workers || 0, workers_cap: f.level * CFG.factoryRecruitTrain.workersPerLevel, recruited: 0, cost: 0, cash: p.cash};
+    });
+  }
+  // 培训：1 次推进 员工数 × 1 点进度（封顶 100 点），产出伙伴经验（培训等级 × 10）+ 培训经验 ×1
+  // + 心得经验 ×1 + 培训币 ×1；每天最多 5 次（独立计数器，不占现行特训 5 次）。
+  // 进度满 100 点即开 Boss 战（与按压满 120 次同门，Boss 赢了升关、进度清零）。
+  function factoryTrain(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const frt = CFG.factoryRecruitTrain;
+      const used = factoryTrainUsedToday(user.id);
+      if (used >= frt.trainDailyLimit) fail(400, 'DAILY_LIMIT', '今日培训次数已用完（每天 5 次）');
+      const cost = f.level * frt.trainCostPerLevel;
+      let p = q.profile.get(user.id);
+      if (p.cash < cost) fail(400, 'CASH_SHORT', '钞票不足');
+      const t = now();
+      p = applyDelta(p, {cash: -cost}, 'factory_train', f.factory_key, idemKey);
+      q.factoryDailyBump.run(user.id, dayKey(now()), 1, 0);
+      const partnerExp = f.level * frt.trainPartnerExpPerLevel;
+      addMaterial(user.id, 'partner_exp', partnerExp);
+      addMaterial(user.id, 'school_exp', 1);
+      addMaterial(user.id, 'insight_exp', 1);
+      addMaterial(user.id, 'train_coin', 1);
+      const progress = Math.min(frt.progressPerLevel, (f.progress || 0) + (f.workers || 0));
+      q.updFactoryProgress.run(progress, t, user.id, f.factory_key);
+      let bossGate = false;
+      if (progress >= frt.progressPerLevel) {
+        const brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
+        if (!brow) ensureBossRow(user.id, f);
+        bossGate = true;
+      }
+      return {ok: true, factory_key: f.factory_key, level: f.level, progress, progress_per_level: frt.progressPerLevel,
+        workers: f.workers || 0, partner_exp_gained: partnerExp, school_exp_gained: 1, insight_exp_gained: 1, train_coin_gained: 1,
+        train_used_today: used + 1, train_left: frt.trainDailyLimit - used - 1, boss_gate: bossGate, cash: p.cash};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      const used = factoryTrainUsedToday(user.id);
+      return {factory_key: f.factory_key, level: f.level, progress: f.progress || 0, progress_per_level: CFG.factoryRecruitTrain.progressPerLevel,
+        workers: f.workers || 0, partner_exp_gained: 0, school_exp_gained: 0, insight_exp_gained: 0, train_coin_gained: 0,
+        train_used_today: used, train_left: CFG.factoryRecruitTrain.trainDailyLimit - used, boss_gate: (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel, cash: p.cash};
+    });
+  }
+  // 鼓舞：1,000 钞票/次，临时 +10% 攻击力，下一次对决（手动或年卡自动）用掉清零；每天最多 3 次。
+  function factoryInspire(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const frt = CFG.factoryRecruitTrain;
+      const used = factoryInspireUsedToday(user.id);
+      if (used >= frt.inspireDailyLimit) fail(400, 'DAILY_LIMIT', '今日鼓舞次数已用完（每天 3 次）');
+      let p = q.profile.get(user.id);
+      if (p.cash < frt.inspireCost) fail(400, 'CASH_SHORT', '钞票不足');
+      const t = now();
+      p = applyDelta(p, {cash: -frt.inspireCost}, 'factory_inspire', f.factory_key, idemKey);
+      q.factoryDailyBump.run(user.id, dayKey(now()), 0, 1);
+      q.updFactoryBoost.run(frt.inspireBoostPct, t, user.id, f.factory_key);
+      return {ok: true, factory_key: f.factory_key, attack_boost: frt.inspireBoostPct, expires_at: null,
+        inspire_used_today: used + 1, inspire_left: frt.inspireDailyLimit - used - 1, cash: p.cash};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      const used = factoryInspireUsedToday(user.id);
+      return {factory_key: f.factory_key, attack_boost: f.inspire_boost || 0, expires_at: null,
+        inspire_used_today: used, inspire_left: CFG.factoryRecruitTrain.inspireDailyLimit - used, cash: p.cash};
+    });
+  }
 
   // 商战六人阵容 + 绝活（时光 V3 §2.2，第二批 2.2；用户 2026-12-03 13:10 定）。
   // 对手 PvE 段位 ladder；出战 6 名人才比总能力 + 绝活；挑战机会上限 1 次，6 小时恢复 1 次，挑战卡可顶 1 次。
@@ -3427,13 +3589,15 @@ export function createGame(db, {now, audit}) {
     //（boss_gate 月卡/无年卡卡在门、boss_stuck 玩家血归零、boss_threshold 攻击力未达门槛、cash_short 钞票不够）。
     let boss = null;
     const f = q.factoryGet.get(userId, CFG.factory.key);
-    if (f && f.presses >= CFG.factory.pressesPerLevel) {
+    // 开门（Batch 3-1 并行）：按压满 120 次 或 培训进度满 100 点，任一到门即显示 Boss 态
+    const atBossGate = f && (f.presses >= CFG.factory.pressesPerLevel || (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel);
+    if (f && atBossGate) {
       let brow = q.bossGet.get(userId, CFG.factory.key, f.level);
       if (brow) { brow = settleBoss(userId, f, brow); boss = bossView(userId, f, brow); }
     }
     let pausedReason = null;
     if (interval > 0 && enabled && f) {
-      if (f.presses >= CFG.factory.pressesPerLevel && boss && boss.status !== 'won') {
+      if (atBossGate && boss && boss.status !== 'won') {
         if (boss.status === 'stuck') pausedReason = 'boss_stuck';
         else if (!cards.yearly) pausedReason = 'boss_gate';
         else if (!boss.threshold_met) pausedReason = 'boss_threshold';
@@ -6451,7 +6615,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, warChallenge, warChallengeCard, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, factoryState, factoryRecruit, factoryTrain, factoryInspire, warChallenge, warChallengeCard, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume, shopExpandRead, shopExpand,
     touchOnline,
