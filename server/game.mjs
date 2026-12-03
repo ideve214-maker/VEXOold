@@ -941,7 +941,7 @@ export function createGame(db, {now, audit}) {
         guild_coin: coinRow ? coinRow.count : 0, free: false, idempotent: true};
     });
   }
-  // ---- 会馆商店购买（POST /api/game/guild/shop/buy；只卖会馆商城的 21 件，走 storeBuy 同一套限购/扣费）----
+  // ---- 会馆商店购买（POST /api/game/guild/shop/buy；只卖会馆商城的 23 件，走 storeBuy 同一套限购/扣费）----
   function guildShopBuy(user, b = {}) {
     const sku = reqStr(b, 'sku');
     if (!CFG.guildShop.find(x => x.sku === sku)) fail(404, 'BAD_SKU', '商品不存在');
@@ -1390,7 +1390,7 @@ export function createGame(db, {now, audit}) {
         guest_gained: g ? g.gain : gain, banquet_coin: coinRow ? coinRow.count : 0};
     });
   }
-  // ---- 宴会商店购买（POST /api/game/banquet/shop/buy；只卖宴会商城的 18 件，走 storeBuy 同一套限购/扣费）----
+  // ---- 宴会商店购买（POST /api/game/banquet/shop/buy；只卖宴会商城的 20 件，走 storeBuy 同一套限购/扣费）----
   function banquetShopBuy(user, b = {}) {
     const sku = reqStr(b, 'sku');
     if (!CFG.banquetShop.find(x => x.sku === sku)) fail(404, 'BAD_SKU', '商品不存在');
@@ -1466,7 +1466,8 @@ export function createGame(db, {now, audit}) {
       const p = q.profile.get(userId);
       if (!p) return {};
       const count = CFG.chestBaseMaterials * (activeCards(p).yearly ? 2 : 1);
-      return {key: 'daily_chest', title: '每日宝箱', reward: {materials: {random_material: count}}};
+      // 阅历卡（V3 §15）：每日宝箱另给小阅历卡 ×1——5 个每日任务全完成才有宝箱，正好每天 1 张。
+      return {key: 'daily_chest', title: '每日宝箱', reward: {materials: {random_material: count, exp_card_small: 1}}};
     }
     if (key === 'card_daily' && userId) {
       const p = q.profile.get(userId);
@@ -2792,15 +2793,16 @@ export function createGame(db, {now, audit}) {
         if (progress.artistTier && !progress.artistTier.met) miss.push(`艺人档位 ${progress.artistTier.have}/${progress.artistTier.need} 档`);
         fail(400, 'EXAM_LOCK_NOT_MET', '未达标：' + miss.join('、'));
       }
-      // 奖励（相对值）：钞票 = 1 小时全店总收入；阅历 = 下一级费用 ×10%（满级无下一级，阅历 0）；抽奖券 ×2。
+      // 奖励（相对值）：钞票 = 1 小时全店总收入；阅历 = 下一级费用 ×10%（满级无下一级，阅历 0）；抽奖券 ×2；
+      // 阅历卡：小卡 ×2、大卡 ×1（V3 §15，按场给件数，不用舍入）。
       const p0 = q.profile.get(user.id);
       const cash = Math.floor(loadEconomy(user.id).epsTotal * 3600);
       const nextLevel = p0.level >= CFG.maxLevel ? null : p0.level + 1;
       const exp = nextLevel ? Math.round(levelCost(nextLevel) * 0.1) : 0; // 考试奖励阅历 = 下一级费用 ×10%，四舍五入取整（用户 2026-12-03 定；每场单独取整）
       let p = applyDelta(p0, {cash}, 'exam_pass', examId, idemKey);
       if (exp > 0) p = grantExp(p, exp);
-      grantMaterials(user.id, {lottery_ticket: 2});
-      const rewards = {cash, exp, lottery_ticket: 2, team: team.map(t => t.staff_key)};
+      grantMaterials(user.id, {lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1});
+      const rewards = {cash, exp, lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1, team: team.map(t => t.staff_key)};
       if (exam.title) { grantTitle(user.id, exam.title); rewards.title = exam.title; }
       if (exam.outfit) { addMaterial(user.id, `outfit:${exam.outfit}`, 1); rewards.outfit = exam.outfit; }
       q.examPassIns.run(user.id, examId, now(), JSON.stringify(rewards));
@@ -4184,7 +4186,7 @@ export function createGame(db, {now, audit}) {
         series: CFG.blindbox.series.map(s => ({series_key: s.key, name: s.name, price_cash: s.priceCash, prizes: s.prizes})),
         mythic: CFG.blindbox.mythic,
       },
-      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 18 件 + 香水商城 3 件 + 5 页签。
+      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 阅历卡 2 件 + 商战商城 14 件 + 会馆商城 23 件 + 宴会商城 20 件 + 香水商城 3 件 + 5 页签。
       // 影视城胶卷 1 件（500 钞票/张，日限 20）+ 主商城钻石胶卷 1 件（20 钻石/张，日限 20）是用户 2026-12-03 06:30 定⑥补的两路（日限 20 是用户 06:32 纠正）。
       // 与前端 mock.js 的 DIAMOND_PACKS / WAR_SHOP / GUILD_SHOP / BANQUET_SHOP 同源，后端是唯一真源。
       // 会馆/宴会两店本批只供展示（买口随 item 4 会馆/宴会系统落）；未落之前对应页签按 locked_text 显示锁定态。
@@ -4291,7 +4293,7 @@ export function createGame(db, {now, audit}) {
         }
         return {sku, balances: balancesOf(q.profile.get(user.id)), boosts: activeBoosts(user.id)};
       }
-      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件。
+      // 商城新增 V1（2026-12-02，主聊派单）：钻石礼包 6 档 + 阅历卡 2 件 + 商战商城 14 件 + 会馆商城 23 件。
       // 钻石礼包：扣 profile.diamond（花钻石买钞票 + 材料，不返钻石）；商战商城：扣 war_coin 材料，
       // 商战解锁 V1（business-war-unlock-v1.md，用户 2026-12-02 23:18 定死）：拥有 3 名以上人才开（不是 60 级）；
       // 会馆商城：扣会馆币材料（club_coin），要加入会馆 + 会馆等级达到 unlock_level（item 4 会馆系统落）。
@@ -4301,7 +4303,7 @@ export function createGame(db, {now, audit}) {
       // 钻石/钞票进同一笔流水（reason 'store_buy'，ref = sku）；钻石礼包的钞票、商战/会馆商城的钻石 ×50/×200 都是具名定额，
       // {admin: true}——钻石数是服务端按商品档定额的，不是玩家自选（与 VB 礼包、mailClaim 的具名奖励同口径）。
       // 纯材料交易（不走 applyDelta）也要 recordLedger 写一行零流水锚定 idem_key，否则重放会双扣双发。
-      // 宴会商城：18 件随 item 4 宴会系统落（Banquet V3 §四）+ P1 ② 香水三档（perfume-three-tiers-v1.md）：宴会币商品扣 banquet_coin 材料，
+      // 宴会商城：20 件随 item 4 宴会系统落（Banquet V3 §四）+ P1 ② 香水三档（perfume-three-tiers-v1.md）+ 阅历卡 2 件：宴会币商品扣 banquet_coin 材料，
       // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
       // 胶卷两路（用户 2026-12-03 06:30 定⑥）：影视城商店 film_city_film_roll 扣钞票 500/张、日限 20；主商城 film_mall_film_roll 扣钻石 20/张、日限 20；
       // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
@@ -4689,6 +4691,8 @@ export function createGame(db, {now, audit}) {
         if (t.star_shard) materials.star_shard = t.star_shard;
         if (t.war_coin) materials.war_coin = t.war_coin;
         if (t.hire_notice) materials.hire_notice = t.hire_notice;
+        if (t.exp_card_large) materials.exp_card_large = t.exp_card_large; // 阅历卡（V3 §15）
+        if (t.exp_card_small) materials.exp_card_small = t.exp_card_small;
         if (Object.keys(materials).length) reward.materials = materials;
         if (t.title) reward.title = t.title;
         return reward;
@@ -4701,7 +4705,7 @@ export function createGame(db, {now, audit}) {
     if (round.rewards_json) { try { return normalizeRewards(JSON.parse(round.rewards_json)); } catch {} }
     return effectiveRewards();
   };
-  const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币', hire_notice: '录用通知'};
+  const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币', hire_notice: '录用通知', exp_card_small: '小阅历卡', exp_card_large: '大阅历卡'};
   function rewardText(reward) {
     const parts = [];
     if (reward.cash) parts.push(`${REWARD_LABELS.cash} ${reward.cash}`);
@@ -5041,10 +5045,21 @@ export function createGame(db, {now, audit}) {
       if (used >= cap) fail(400, 'SERIES_EVENT_DAILY_CAP', '今日该系列碎片已领满');
       q.claimUpsert.run(user.id, seriesId, today, taskKey);
       addMaterial(user.id, seriesFragKey(seriesId), 1);
-      recordLedger(user.id, 'series_event_claim', `${seriesId}:${taskKey || 'daily'}`, idemKey);
-      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true};
+      // 阅历卡（V3 §15）：活动期内每天首次领取另给小卡 ×5、大卡 ×1（当日已领过只给碎片——
+      // 按次给会乘以 daily_cap（10 次 = 1500 阅历/天），冲垮每日 280 校准；“每期”按天首次领折算，
+      // 主聊如定按次给/按期一次给再改）。发卡记进流水 note，供重放回显。
+      let expSmall = 0, expLarge = 0, note = null;
+      if (used === 0) {
+        grantMaterials(user.id, {exp_card_small: 5, exp_card_large: 1});
+        expSmall = 5; expLarge = 1;
+        note = JSON.stringify({exp_card_small: 5, exp_card_large: 1});
+      }
+      recordLedger(user.id, 'series_event_claim', `${seriesId}:${taskKey || 'daily'}`, idemKey, note);
+      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, exp_card_small_gained: expSmall, exp_card_large_gained: expLarge};
     }, () => {
-      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, idempotent: true};
+      let expSmall = 0, expLarge = 0;
+      try { const n = JSON.parse(q.ledgerByIdem.get(idemKey, user.id)?.note || 'null'); if (n) { expSmall = n.exp_card_small || 0; expLarge = n.exp_card_large || 0; } } catch {}
+      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, exp_card_small_gained: expSmall, exp_card_large_gained: expLarge, idempotent: true};
     });
   }
 
@@ -5496,6 +5511,33 @@ export function createGame(db, {now, audit}) {
     }, () => {
       const apt = q.material.get(user.id, 'aptitude_exp');
       return {staff_key: staffKey, granted: 10, consumed: 1, aptitude_exp: apt ? apt.count : 0};
+    });
+  }
+
+  // ---- 阅历卡使用（V3 §15，2026-12-03 主聊派单）：背包“使用”直接加阅历 ----
+  // POST /api/game/item/use {material_key, count?}：只认 CFG.expCardExp 里的两张卡，
+  // 其他材料 → 400 MATERIAL_NOT_USABLE（以后有可使用材料再按这张表扩）。
+  // 消耗 count 张（默认 1），加阅历 = 单张 × count；无等级限制、无每日使用上限；
+  // 阅历卡的阅历走 grantExp 直加——grantExp 没有每日封顶（每日 280 是建议值不是硬封顶），不占每日额度。
+  function itemUse(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const materialKey = reqStr(b, 'material_key');
+    const perCard = CFG.expCardExp[materialKey];
+    if (perCard == null) fail(400, 'MATERIAL_NOT_USABLE', '该材料不可直接使用');
+    const count = b.count == null ? 1 : Number(b.count);
+    if (!Number.isInteger(count) || count < 1) fail(400, 'BAD_PARAM', 'count 须为 ≥1 的整数');
+    return writeOp(user.id, idemKey, () => {
+      const p0 = ensureProfile(user.id);
+      addMaterial(user.id, materialKey, -count); // 不足 → 400 INSUFFICIENT_MATERIAL
+      const gained = perCard * count;
+      const p = grantExp(p0, gained);
+      recordLedger(user.id, 'exp_card_use', materialKey, idemKey);
+      const left = q.material.get(user.id, materialKey);
+      return {material_key: materialKey, used: count, exp_gained: gained, exp: p.exp, remaining: left ? left.count : 0};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const left = q.material.get(user.id, materialKey);
+      return {material_key: materialKey, used: count, exp_gained: perCard * count, exp: p ? p.exp : 0, remaining: left ? left.count : 0, idempotent: true};
     });
   }
 
@@ -6362,7 +6404,7 @@ export function createGame(db, {now, audit}) {
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
-    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp,
+    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
