@@ -57,7 +57,7 @@ const toGate = async (tok, uid) => {
   return l;
 };
 
-test('年卡到门自动打：5 秒打 5 次（Boss 49.8，正在自动打）；不拨时间再读不动；再 5 秒打赢升关，自动续按', async () => {
+test('年卡到门自动打：5 秒打 5 次（Boss 47.3，正在自动打）；不拨时间再读不动；再 5 秒打赢升关，自动续按', async () => {
   const {tok, uid} = await regUser(1);
   giveCash(uid, 100000);
   giveYearly(uid);
@@ -65,13 +65,13 @@ test('年卡到门自动打：5 秒打 5 次（Boss 49.8，正在自动打）；
   advance(5 * 1000);
   const l = await levels(tok);
   assert.equal(l.j.factories[0].presses, 120, '打 Boss 不耗按压');
-  assert.equal(l.j.factories[0].boss.boss_hp, 49.8, '5 次 × 攻击 10.05，100 → 49.75');
+  assert.equal(l.j.factories[0].boss.boss_hp, 47.3, '5 次 × 攻击 10.55，100 → 47.25（2.3 羁绊）');
   assert.equal(l.j.factories[0].boss.player_hp, 101, '5 秒未满 10 秒技能刻，不掉血');
   assert.equal(l.j.auto_rd.auto_fighting_boss, true, '本次读口打了 Boss');
   assert.equal(l.j.auto_rd.paused_reason, null, '能打就不停');
-  assert.equal(l.j.auto_rd.boss.boss_hp, 49.8, 'auto_rd 也带 Boss 态');
+  assert.equal(l.j.auto_rd.boss.boss_hp, 47.3, 'auto_rd 也带 Boss 态');
   const l2 = await levels(tok); // 不拨时间：无应到 tick，不重复打
-  assert.equal(l2.j.factories[0].boss.boss_hp, 49.8);
+  assert.equal(l2.j.factories[0].boss.boss_hp, 47.3);
   assert.equal(l2.j.auto_rd.auto_fighting_boss, false, '本轮没打就不标正在打');
   advance(5 * 1000);
   const l3 = await levels(tok);
@@ -149,8 +149,8 @@ test('state() 主界面读也带自动打 Boss 态（年卡任意界面都按）
   const st = await state(tok);
   assert.equal(st.s, 200, JSON.stringify(st.j));
   assert.equal(st.j.auto_rd.auto_fighting_boss, true, '主界面读也自动打了 3 次');
-  assert.equal(st.j.auto_rd.boss.boss_hp, 69.9, '3 次 × 10.05，100 → 69.85');
+  assert.equal(st.j.auto_rd.boss.boss_hp, 68.4, '3 次 × 10.55，100 → 68.35（2.3 羁绊）');
   assert.equal(st.j.auto_rd.paused_reason, null);
   const l = await levels(tok);
-  assert.equal(l.j.factories[0].boss.boss_hp, 69.9, 'state() 的自动打已落库');
+  assert.equal(l.j.factories[0].boss.boss_hp, 68.4, 'state() 的自动打已落库');
 });
