@@ -6513,15 +6513,31 @@ export function createGame(db, {now, audit}) {
       apply: (key, value) => { Object.assign(CFG.shops[key], value); },
     },
     rewards: {
-      defaults: () => ({seriesEventDefaultDailyCap: CFG.seriesEventDefaultDailyCap, seriesFragmentsPerCard: CFG.seriesFragmentsPerCard, seriesBonusRate: CFG.seriesBonusRate, doubleRewardPerDay: CFG.doubleRewardPerDay}),
+      defaults: () => ({seriesEventDefaultDailyCap: CFG.seriesEventDefaultDailyCap, seriesFragmentsPerCard: CFG.seriesFragmentsPerCard, seriesBonusRate: CFG.seriesBonusRate, doubleRewardPerDay: CFG.doubleRewardPerDay,
+        leaderboardBoardNames: Object.fromEntries(CFG.leaderboardBoards.map(b => [b, CFG.leaderboardBoardNames[b]]))}),
       validate: (key, value) => {
         if (key === 'seriesEventDefaultDailyCap') intRange(key, value, 1, 10);
         else if (key === 'seriesFragmentsPerCard') intRange(key, value, 1, 100);
         else if (key === 'seriesBonusRate') numRange(key, value, 0, 1);
         else if (key === 'doubleRewardPerDay') intRange(key, value, 0, 100);
+        else if (key === 'leaderboardBoardNames') {
+          // 榜单名（2026-12-03 用户定，管理端自定义榜单名）：只认 leaderboardBoards 里的 5 个键（friends 遗留名不开放改，
+          // 第 1 轮结算邮件仍用默认“好友榜”）；每个名非空、最多 10 个字；允许只改其中几榜（读口按浅合并出全表）。
+          if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'BAD_CONFIG', 'leaderboardBoardNames 须为对象');
+          const keys = Object.keys(value);
+          if (!keys.length) fail(400, 'BAD_CONFIG', 'leaderboardBoardNames 至少改一个榜');
+          for (const [k, v] of Object.entries(value)) {
+            if (!CFG.leaderboardBoards.includes(k)) fail(400, 'BAD_CONFIG', `未知榜 ${k}`);
+            if (typeof v !== 'string' || !v.trim()) fail(400, 'BAD_CONFIG', `榜单名 ${k} 不能为空`);
+            if (v.trim().length > 10) fail(400, 'BAD_CONFIG', `榜单名 ${k} 最多 10 个字`);
+          }
+        }
         else fail(400, 'BAD_CONFIG', `rewards 段未知键 ${key}`);
       },
-      apply: (key, value) => { CFG[key] = value; },
+      apply: (key, value) => {
+        if (key === 'leaderboardBoardNames') CFG.leaderboardBoardNames = {...CFG.leaderboardBoardNames, ...value};
+        else CFG[key] = value;
+      },
     },
     tiers: {
       defaults: () => ({talentTiers: CFG.talentTiers, artistTiers: CFG.artistTiers, artistStars: CFG.artistStars}),
