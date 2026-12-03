@@ -647,7 +647,7 @@ export const GAME_CONFIG = {
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
       starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
     stock: {name: '进货上架', durationSec: 10, shops: ['supermarket', 'beauty', 'pet', 'book', 'home', 'appliance', 'arcade'], // 十秒点多少进多少（restock-10s-tap-spec-v1.md，2026-12-03 主聊定 B）：75→10
-      scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
+      scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 100, // live 验抓到：10 秒局 3★ 要 ≥40 点、封顶 100 点，旧 60 会把 61–100 点的合法局 400 掉（2026-12-03）
       starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
     outfit: {name: '搭配评分', durationSec: 90, shops: ['clothing', 'toy', 'flower', 'jewel', 'stationery', 'bag', 'cinema'],
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
