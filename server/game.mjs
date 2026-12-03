@@ -2166,11 +2166,14 @@ export function createGame(db, {now, audit}) {
     if (title) addMaterial(userId, `title:${title}`, 1);
   }
   // ---- §E8 身份 100 级（契约 V1.4 §E8，已批；用户 2026-12-01 23:24 定扣费规则与赚速门）----
-  // 升级费用：升到 level 级那一级的单级费用（第一种 ×0.8，用户 2026-12-03 定；
-  // 第一种原表作废）。level 是目标等级：L2 48、L3 48、L4 64、L11 624、L100 76,096。
+  // 升级费用：升到 level 级那一级的单级费用（expSegments 段价，旧表 ×0.75，用户 2026-12-03 定，就留 ×0.75；
+  // 第一种 ×0.8 曾上服、用户 18:1x 定作废回滚）。level 是目标等级：L2 90、L11 180、L31 900、L100 8100。
   function levelCost(level) {
     if (level <= 1) return 0;
-    return 48 + 8 * (level - 2) * (level - 3);
+    for (const seg of CFG.identityThresholds.expSegments) {
+      if (level <= seg.until) return seg.cost;
+    }
+    return CFG.identityThresholds.expSegments[CFG.identityThresholds.expSegments.length - 1].cost;
   }
   // 下一级解锁（按梯子取最近的解锁行；例：Lv.3→Lv.4 的下一级解锁是 5 级行“生鲜超市 + 自动经营”）
   function nextUnlock(level) {
@@ -2824,7 +2827,7 @@ export function createGame(db, {now, audit}) {
       const p0 = q.profile.get(user.id);
       const cash = Math.floor(loadEconomy(user.id).epsTotal * 3600);
       const nextLevel = p0.level >= CFG.maxLevel ? null : p0.level + 1;
-      const exp = nextLevel ? Math.round(levelCost(nextLevel) * 0.1) : 0; // 考试奖励阅历 = 下一级费用 ×10%，四舍五入取整（用户 2026-12-03 定；每场单独取整）
+      const exp = nextLevel ? Math.floor(levelCost(nextLevel) * 0.1) : 0;
       let p = applyDelta(p0, {cash}, 'exam_pass', examId, idemKey);
       if (exp > 0) p = grantExp(p, exp);
       grantMaterials(user.id, {lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1});
@@ -5997,13 +6000,20 @@ export function createGame(db, {now, audit}) {
       apply: (key, value) => { CFG[key] = value; },
     },
     identity: {
-      defaults: () => ({slotUnlockLevels: CFG.slotUnlockLevels, identityShopUnlockLevels: CFG.identityShopUnlockLevels}),
+      defaults: () => ({expSegments: CFG.identityThresholds.expSegments, slotUnlockLevels: CFG.slotUnlockLevels, identityShopUnlockLevels: CFG.identityShopUnlockLevels}),
       validate: (key, value) => {
-        if (key === 'slotUnlockLevels' || key === 'identityShopUnlockLevels') {
+        if (key === 'expSegments') {
+          if (!Array.isArray(value) || !value.length) fail(400, 'BAD_CONFIG', 'expSegments 须为非空数组');
+          let prev = 0;
+          for (const s of value) {
+            if (!s || typeof s !== 'object' || !Number.isInteger(s.until) || s.until <= prev || !Number.isInteger(s.cost) || s.cost < 0) fail(400, 'BAD_CONFIG', 'expSegments 须为 {until, cost} 升序数组');
+            prev = s.until;
+          }
+        } else if (key === 'slotUnlockLevels' || key === 'identityShopUnlockLevels') {
           if (!Array.isArray(value) || !value.every(x => Number.isInteger(x) && x >= 1)) fail(400, 'BAD_CONFIG', `${key} 须为正整数数组`);
         } else fail(400, 'BAD_CONFIG', `identity 段未知键 ${key}`);
       },
-      apply: (key, value) => { CFG[key] = value; },
+      apply: (key, value) => { if (key === 'expSegments') CFG.identityThresholds.expSegments = value; else CFG[key] = value; },
     },
     shops: {
       defaults: () => Object.fromEntries(Object.entries(CFG.shops).map(([k, s]) => [k, {unlockCash: s.unlockCash, baseCashPerMin: s.baseCashPerMin, unlockLevel: s.unlockLevel}])),
