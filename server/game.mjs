@@ -4107,21 +4107,34 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 7. 伙伴升星（用户 2026-12-04 定：升星改吃卡，不吃碎片）：只有人才升星，艺人不升星（艺人无星级，后端无艺人升星口）。
-  // 升 1 星 = 1 张卡，flat，不按星级加价；卡种按人身份定（= 买这个人才时用的卡）：固定人（fixedCard，5 名）吃人资卡、
-  // 系列人（def.series）吃该系系列卡 1 张、其余吃星光卡。旧碎片升星（星光碎片 × 档 × 星、人才碎片 ×50/×100、升星碎片 ×15）全部作废。
+  // 升 1 星 = 1 张卡，flat，不按星级加价；卡种按人来源定（= 买这个人才时用的卡，用户 2026-12-04 Q3 定）：
+  // 固定人（fixedCard，5 名）吃人资卡；obtained_via='series' 的系列人才吃该系系列卡 1 张；
+  // 其余全部吃星光卡——星光卡买的（obtained_via='card'，含星光卡买的系列人）、开店送（shop_unlock）、抽奖（draw）、
+  // 年卡赠礼（card_gift）、以前人才碎片换的（talent）。旧碎片升星（星光碎片 × 档 × 星、人才碎片 ×50/×100、升星碎片 ×15）全部作废。
+  // 注：“人资卡买的”按身份认（fixedCard），因代码里不存在 obtained_via='hr' 的来源（人资卡目前只发不花）；固定人即使是抽奖/赠礼得来的也吃人资卡。
+  function starupCardKey(def, obtainedVia) {
+    if (def.fixedCard) return 'hr_card';
+    if (obtainedVia === 'series' && def.series) return `series_card:${def.series}`;
+    return 'starlight_card';
+  }
+  function starupCardName(def, obtainedVia) {
+    if (def.fixedCard) return '人资卡';
+    if (obtainedVia === 'series' && def.series) return '系列卡';
+    return '星光卡';
+  }
   function staffStarup(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
     const def = staffDef(staffKey);
     if (!def) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
     const t = tierDef(def.tier);
-    const cardKey = def.fixedCard ? 'hr_card' : (def.series ? `series_card:${def.series}` : 'starlight_card');
-    const cardName = def.fixedCard ? '人资卡' : (def.series ? '系列卡' : '星光卡');
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const row = q.staffOne.get(user.id, staffKey);
       if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
       if (row.star >= CFG.starMax) fail(400, 'STAR_MAX', '伙伴已满星');
+      const cardKey = starupCardKey(def, row.obtained_via);
+      const cardName = starupCardName(def, row.obtained_via);
       if (matCount(user.id, cardKey) < 1) fail(400, 'CARD_SHORT', cardName + '不足');
       addMaterial(user.id, cardKey, -1);
       q.updStaff.run(row.star + 1, row.assigned_shop_key, user.id, staffKey);
@@ -4130,6 +4143,7 @@ export function createGame(db, {now, audit}) {
       return {staff_key: staffKey, star: row.star + 1, tier: def.tier, tier_name: t.name, material: cardKey, cost: 1, cards_left: matCount(user.id, cardKey), sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
+      const cardKey = row ? starupCardKey(def, row.obtained_via) : 'starlight_card';
       return {staff_key: staffKey, star: row ? row.star : 0, tier: def.tier, tier_name: t.name, material: cardKey, cost: 1, cards_left: matCount(user.id, cardKey), sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
