@@ -2134,11 +2134,11 @@ export function createGame(db, {now, audit}) {
     if (title) addMaterial(userId, `title:${title}`, 1);
   }
   // ---- §E8 身份 100 级（契约 V1.4 §E8，已批；用户 2026-12-01 23:24 定扣费规则与赚速门）----
-  // 升级费用：升到 level 级那一级的单级费用（第一种公式，用户 2026-12-03 定；
-  // 分段表 expSegments 作废、×0.75 作废）。level 是目标等级：L2 60、L3 60、L4 80、L11 780、L100 95,120。
+  // 升级费用：升到 level 级那一级的单级费用（第一种 ×0.8，用户 2026-12-03 定；
+  // 第一种原表作废）。level 是目标等级：L2 48、L3 48、L4 64、L11 624、L100 76,096。
   function levelCost(level) {
     if (level <= 1) return 0;
-    return 60 + 10 * (level - 2) * (level - 3);
+    return 48 + 8 * (level - 2) * (level - 3);
   }
   // 下一级解锁（按梯子取最近的解锁行；例：Lv.3→Lv.4 的下一级解锁是 5 级行“生鲜超市 + 自动经营”）
   function nextUnlock(level) {
@@ -2796,7 +2796,7 @@ export function createGame(db, {now, audit}) {
       const p0 = q.profile.get(user.id);
       const cash = Math.floor(loadEconomy(user.id).epsTotal * 3600);
       const nextLevel = p0.level >= CFG.maxLevel ? null : p0.level + 1;
-      const exp = nextLevel ? Math.floor(levelCost(nextLevel) * 0.1) : 0;
+      const exp = nextLevel ? Math.round(levelCost(nextLevel) * 0.1) : 0; // 考试奖励阅历 = 下一级费用 ×10%，四舍五入取整（用户 2026-12-03 定；每场单独取整）
       let p = applyDelta(p0, {cash}, 'exam_pass', examId, idemKey);
       if (exp > 0) p = grantExp(p, exp);
       grantMaterials(user.id, {lottery_ticket: 2});
