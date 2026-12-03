@@ -201,6 +201,9 @@ export function createGame(db, {now, audit}) {
     warGet: db.prepare('SELECT * FROM game_war WHERE user_id=?'),
     warIns: db.prepare('INSERT INTO game_war(user_id,tier,stars,score,challenges,next_recover_at,last_daily_win,last_settle_week) VALUES(?,0,0,0,1,NULL,NULL,NULL)'),
     warUpd: db.prepare('UPDATE game_war SET tier=?, stars=?, score=?, challenges=?, next_recover_at=?, last_daily_win=?, last_settle_week=? WHERE user_id=?'),
+    deptAll: db.prepare('SELECT dept_key, level FROM game_film_departments WHERE user_id=?'), // 影视推广部门 2.4
+    deptOne: db.prepare('SELECT level FROM game_film_departments WHERE user_id=? AND dept_key=?'),
+    deptIns: db.prepare('INSERT INTO game_film_departments(user_id,dept_key,level) VALUES(?,?,?) ON CONFLICT(user_id,dept_key) DO UPDATE SET level=excluded.level'),
     warSkillUpd: db.prepare('UPDATE game_staff SET war_skill_level=? WHERE user_id=? AND staff_key=?'),
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
     gachaFreeGet: db.prepare('SELECT * FROM game_gacha_free WHERE user_id=? AND day_key=?'),
@@ -5170,13 +5173,28 @@ export function createGame(db, {now, audit}) {
   // 主聊 2026-12-02 04:40 定：去掉 (1+filmBonus%)——V1.2 公式里档位效果已是档位序号（殿堂 ×8），
   // 再乘 +150%（×2.5）就是档位效果算两遍（殿堂合计 ×20）；V1.2 算例 5（10,000 魅力/殿堂/8 星/大制作/2 配角/才艺 10）
   // = 23,040,000 是批过的准数，不动。artistTiers.filmBonusPct 字段保留在配置里、不乘进拍戏收入。
-  function filmIncome(artist, scriptMult, supportingCount, talentLevel = 0) {
+  function filmIncome(artist, scriptMult, supportingCount, talentLevel = 0, deptBonusPct = 0) {
     const stars = starsOf(artist.charm);
     const income = Math.round(artist.charm * artist.tier * stars * scriptMult
       * (1 + CFG.film.supportingRate * supportingCount)
       * (1 + CFG.film.talentRate * talentLevel)
+      * (1 + deptBonusPct / 100)
       * CFG.film.boxOfficeMult);
     return {income, stars};
+  }
+  // 影视推广部门 2.4（V3 §9/§2.2）：部门等级默认 1 级（未建行也按 1 级算）；某剧本的加成 = 对应部门 5%×级 + 剪辑 2%×级。
+  function filmDeptLevels(userId) {
+    const m = new Map();
+    for (const r of q.deptAll.all(userId)) m.set(r.dept_key, r.level);
+    return m;
+  }
+  function filmDeptBonusPct(levels, scriptKey) {
+    let pct = 0;
+    for (const [key, def] of Object.entries(CFG.filmDepartments.departments)) {
+      const lv = levels.get(key) || 1;
+      if (def.script === scriptKey || def.script === null) pct += Math.round(def.rate * 100) * lv;
+    }
+    return pct;
   }
   // 艺人店铺加成（§C2/§J）：全部已拥有艺人的 shopBonusPct 相加，进 epsOf 的 +300% 池（与派工/设备加成相加、不连乘）。
   function artistShopBonusFrac(userId) {
@@ -5221,7 +5239,8 @@ export function createGame(db, {now, audit}) {
       while (supporting.length < 2 && others.length) {
         supporting.push(others.splice(randomInt(others.length), 1)[0].artist_key);
       }
-      const {income, stars} = filmIncome(row, script.mult, supporting.length);
+      const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), scriptKey);
+      const {income, stars} = filmIncome(row, script.mult, supporting.length, 0, deptPct);
       // 魅力得数（建议值，主聊 2026-12-02 04:40 批为准数）：基础 +10、每星 +10；0 星艺人也 +10，不会卡死在 0 魅力。
       const charmGained = CFG.film.charmGainBase + CFG.film.charmGainPerStar * stars;
       const t = now();
@@ -5237,12 +5256,13 @@ export function createGame(db, {now, audit}) {
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm};
+        supporting}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
+      const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), w.script_key);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]')}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm};
+        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]')}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
     });
   }
   function filmPromote(user, b = {}) {
@@ -5272,6 +5292,57 @@ export function createGame(db, {now, audit}) {
       const row = q.artistOne.get(user.id, artistKey);
       const t = CFG.artistTiers[row.tier] || CFG.artistTiers[1];
       return {artist_key: artistKey, tier: row.tier, tier_name: t.name};
+    });
+  }
+
+  // ---- 影视推广部门 2.4（V3 §9/§2.2）：4 部门各 1–10 级；宣传→小成本、公关→中成本、美工→大制作各 +5%/级，
+  // 剪辑→全部类型 +2%/级。升 1 级费用 = 当前等级 × 10,000 钞票 + 当前等级 × 10 钻石（升满 9 次累计 450,000 + 450）。
+  // 升级只升 1 级；费用按升前等级算（Lv.1→2：10,000 + 10）。拍戏收入 × (1 + 对应部门加成 + 剪辑加成)。
+  function filmDeptRead(user) {
+    requireFeature('film');
+    ensureProfile(user.id);
+    const levels = filmDeptLevels(user.id);
+    const cfg = CFG.filmDepartments;
+    const departments = Object.entries(cfg.departments).map(([key, def]) => {
+      const level = levels.get(key) || 1;
+      return {dept_key: key, name: def.name, script_key: def.script,
+        script_name: def.script ? CFG.film.scripts[def.script].name : '全部类型',
+        level, bonus_pct: Math.round(def.rate * 100) * level,
+        upgrade_cost_next: level >= cfg.maxLevel ? null : {cash: level * cfg.costCashPerLevel, diamond: level * cfg.costDiamondPerLevel}};
+    });
+    const scriptBonus = {};
+    for (const sk of Object.keys(CFG.film.scripts)) scriptBonus[sk] = filmDeptBonusPct(levels, sk);
+    return {departments, script_bonus: scriptBonus};
+  }
+  function filmDeptPromote(user, b = {}) {
+    requireFeature('film');
+    const idemKey = reqIdem(b);
+    const deptKey = reqStr(b, 'dept_key');
+    const def = CFG.filmDepartments.departments[deptKey];
+    if (!def) fail(400, 'BAD_DEPT', '推广部门不存在');
+    return writeOp(user.id, idemKey, () => {
+      let p = ensureProfile(user.id);
+      const cfg = CFG.filmDepartments;
+      const row = q.deptOne.get(user.id, deptKey);
+      const level = row ? row.level : 1;
+      if (level >= cfg.maxLevel) fail(400, 'DEPT_MAX', '部门已满级');
+      const costCash = level * cfg.costCashPerLevel, costDiamond = level * cfg.costDiamondPerLevel;
+      if (p.cash < costCash) fail(400, 'CASH_SHORT', '钞票不足');
+      if (p.diamond < costDiamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+      p = applyDelta(p, {cash: -costCash, diamond: -costDiamond}, 'film_dept_promote', deptKey, idemKey);
+      q.deptIns.run(user.id, deptKey, level + 1);
+      const next = level + 1;
+      return {dept_key: deptKey, name: def.name, level: next, bonus_pct: Math.round(def.rate * 100) * next,
+        cash: p.cash, diamond: p.diamond,
+        upgrade_cost_next: next >= cfg.maxLevel ? null : {cash: next * cfg.costCashPerLevel, diamond: next * cfg.costDiamondPerLevel}};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const row = q.deptOne.get(user.id, deptKey);
+      const level = row ? row.level : 1;
+      const cfg = CFG.filmDepartments;
+      return {dept_key: deptKey, name: def.name, level, bonus_pct: Math.round(def.rate * 100) * level,
+        cash: p.cash, diamond: p.diamond,
+        upgrade_cost_next: level >= cfg.maxLevel ? null : {cash: level * cfg.costCashPerLevel, diamond: level * cfg.costDiamondPerLevel}};
     });
   }
 
@@ -6229,7 +6300,7 @@ export function createGame(db, {now, audit}) {
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
-    film, filmShoot, filmPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp,
+    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
