@@ -11,6 +11,14 @@ const fail = (status, code, message) => { throw new ApiError(status, code, messa
 const isInt = v => Number.isInteger(v);
 const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// 差旅单城抽取权重（纯函数，供测试/蒙特卡洛模拟用）：基础权重 × 未结识艺人城加成。
+// obtained = 该城艺人已结识（拥有艺人或结识进度已满）；其余城与已结识城只取基础权重。
+// 用户 2026-12-03 定：未结识艺人城 ×4（CFG.travel.unmetMeetWeight），其余 ×1。
+export function travelCityWeightValue(city, obtained) {
+  const base = CFG.travel.weights[city.key] ?? 1;
+  return city.kind === 'meet' && !obtained ? base * CFG.travel.unmetMeetWeight : base;
+}
+
 // 每日重置按亚洲/上海日期（day_key = YYYY-MM-DD）
 const dayFmt = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'});
 const dayKey = ts => dayFmt.format(new Date(ts));
@@ -2714,7 +2722,17 @@ export function createGame(db, {now, audit}) {
     });
   }
   // ---- 差旅系统 V4（2026-12-03 主聊派单，迁移 099；V4/V4.1 + V3 §三）----
-  // 单按钮随机：一次点按 = 从 40 城中按 CFG.travel.weights 加权抽一座（默认全 1 = 等概率）。
+  // 单按钮随机：一次点按 = 从 40 城中按玩家当前权重加权抽一座（未结识艺人城 ×4，其余 ×1，见 travelCityWeight）。
+  function travelCity(key) { return CFG.travel.cities.find(c => c.key === key) || null; }
+  // 该城艺人已结识 = 拥有艺人 或 结识进度已满（与 travelCityView 的 obtained 同口径；经他路已得艺人的城也不加权）。
+  function travelMeetObtained(userId, city) {
+    const progress = q.travelProgressGet.get(userId, city.key)?.progress || 0;
+    return !!q.artistOne.get(userId, city.artistKey) || progress >= city.visits;
+  }
+  function travelCityWeight(userId, city) {
+    if (city.kind !== 'meet') return CFG.travel.weights[city.key] ?? 1;
+    return travelCityWeightValue(city, travelMeetObtained(userId, city));
+  }
   // 门：第 3 章考试（ch3）考后开（V2 §一；ch3 本身锁身份 ≥10）。次数是恢复池（满池不溢出，每天 00:00 不重置）。
   // 魅力/人才能力城两段式：go 抽城扣次数（行程进 game_travel_pending），confirm 指定艺人/人才后结算——
   // V4 明确不要“进页前选好默认艺人/人才”（多一步、选错给错），抽中时弹选择，玩家点 1 名点“确认”。
@@ -2757,22 +2775,21 @@ export function createGame(db, {now, audit}) {
     const row = q.activityGet.get(userId, dayKey(now()));
     return row ? {points: row.points, travel_points: row.travel_points} : {points: 0, travel_points: 0};
   }
-  function travelDrawCity() {
+  function travelDrawCity(userId) {
     const cities = CFG.travel.cities;
     let total = 0;
-    for (const c of cities) total += CFG.travel.weights[c.key] ?? 1;
+    for (const c of cities) total += travelCityWeight(userId, c);
     let r = Math.random() * total;
-    for (const c of cities) { r -= CFG.travel.weights[c.key] ?? 1; if (r < 0) return c; }
+    for (const c of cities) { r -= travelCityWeight(userId, c); if (r < 0) return c; }
     return cities[cities.length - 1];
   }
   function travelCityView(userId, city) {
-    const v = {key: city.key, name: city.name, kind: city.kind};
+    const v = {key: city.key, name: city.name, kind: city.kind, weight: travelCityWeight(userId, city)};
     if (city.kind === 'meet') {
       const def = artistDef(city.artistKey);
       const progress = q.travelProgressGet.get(userId, city.key)?.progress || 0;
-      const owned = !!q.artistOne.get(userId, city.artistKey);
       v.artist_key = city.artistKey; v.artist_name = def ? def.name : city.artistKey; v.tier = city.tier;
-      v.visits_required = city.visits; v.progress = Math.min(progress, city.visits); v.obtained = owned || progress >= city.visits;
+      v.visits_required = city.visits; v.progress = Math.min(progress, city.visits); v.obtained = travelMeetObtained(userId, city);
       v.effect = {exp_after_obtain: CFG.travel.postObtainExpByTier[city.tier]};
     } else if (city.kind === 'exp') v.effect = {exp: city.exp};
     else if (city.kind === 'charm') v.effect = {charm: city.charm};
@@ -2814,7 +2831,7 @@ export function createGame(db, {now, audit}) {
         addMaterial(user.id, 'travel_ticket', -1);
         source = 'ticket';
       }
-      const city = travelDrawCity();
+      const city = travelDrawCity(user.id);
       // 活跃度：每次 +5，每天差旅贡献最多 +30（宝箱另批，只记数）。
       const today = dayKey(now());
       const act = travelActivityToday(user.id);
