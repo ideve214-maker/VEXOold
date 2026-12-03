@@ -371,6 +371,8 @@ export const GAME_CONFIG = {
   war: {
     teamSize: 6,
     challengesMax: 1, challengeRecoverHours: 6,
+    // 商战 V1.2：周一–周六全天开放，周日关闭（危机日）；周日挑战报 WAR_CLOSED_SUNDAY。
+    closedWeekday: 0, // 0 = 周日（Intl weekday: Sun=0）
     tiers: [
       {key: 'bronze', name: '青铜'}, {key: 'silver', name: '白银'}, {key: 'gold', name: '黄金'},
       {key: 'platinum', name: '铂金'}, {key: 'diamond', name: '钻石'}, {key: 'master', name: '大师'},
