@@ -267,6 +267,42 @@ export const GAME_CONFIG = {
       {maxLevel: 300, key: 'boss_07', name: '时尚大亨', skill: '时尚降价', image: 'boss_07_时尚大亨.png', skillDamage: 10},
     ],
   },
+  // 商战六人阵容 + 绝活（时光 V3 §2.2，第二批 2.2；用户 2026-12-03 13:10 定六人阵容 + 绝活 + 挑战卡 + 6 小时恢复）。
+  // 对手是 PvE 段位 ladder（不是真人 PvP）：AI 生成 6 名对手，名字从人才池里取，单人能力按段位定。
+  // 段位 7 档每档 3 星：赢 +1 星，输 −1 星（青铜不掉星）；3 星满升档，0 星输了掉回上一档（掉档后 2 星）。
+  // 绝活每名人才 1 个，分 3 类，各 +10%/级，1–5 级：①积分加成（商战积分多得）、②对手减分（对手战力打折）、
+  // ③能力加成（己方出战能力加成）。类型按人才 domain 定（商贸→积分、时尚→减分、潮玩→能力、餐饮→积分）。
+  // 战斗：比双方 6 名人才总能力 + 绝活：己方战力 = 能力之和 × (1 + 10% × ③绝活总级数）；
+  // 对手战力 = 能力之和 × max(0.5, 1 − 10% × ②绝活总级数）（减分最多打五折，不归零）；战力高者赢，平局算玩家赢。
+  // 积分：赢 +30、输 +10，再 × (1 + 10% × ①绝活总级数）取整。商战币：赢 +100、输 +30，每日首胜另 +200。
+  // 每周结算：周一（上海）按段位发商战币（懒结算，读战况/出战时发，一周一次）。
+  // 挑战机会：上限 1 次，6 小时恢复 1 次；挑战卡（材料 challenge_card）可在无机会时立即顶 1 次。
+  war: {
+    teamSize: 6,
+    challengesMax: 1, challengeRecoverHours: 6,
+    tiers: [
+      {key: 'bronze', name: '青铜'}, {key: 'silver', name: '白银'}, {key: 'gold', name: '黄金'},
+      {key: 'platinum', name: '铂金'}, {key: 'diamond', name: '钻石'}, {key: 'master', name: '大师'},
+      {key: 'king', name: '王者'},
+    ],
+    starsMax: 3,
+    // 对手单人能力（后端定）：6 人队总能力约青铜 7.2k → 王者 330k；新号队（林小满 2010 + 5 名 1k 档）约 7k 可打青铜；
+    // 满级队（6 名 68.5k）约 411k 可打王者。每人 ±10% 随机浮动。
+    opponentAbilityPerStaff: [1200, 2500, 5000, 10000, 20000, 35000, 55000],
+    opponentAbilityJitter: 0.10,
+    opponentReduceCap: 0.5,
+    winPoints: 30, losePoints: 10,
+    winWarCoin: 100, loseWarCoin: 30, dailyFirstWinWarCoin: 200,
+    weeklyRewardWarCoin: [50, 100, 200, 300, 500, 800, 1200],
+    skills: {
+      score: {key: 'war_skill_score', name: '聚财有道', type: 'score', desc: '商战积分 +10%/级'},
+      reduce: {key: 'war_skill_reduce', name: '釜底抽薪', type: 'reduce', desc: '对手战力 −10%/级'},
+      power: {key: 'war_skill_power', name: '势如破竹', type: 'power', desc: '出战人才能力 +10%/级'},
+    },
+    skillDomainMap: {商贸: 'score', 时尚: 'reduce', 潮玩: 'power', 餐饮: 'score'},
+    skillMaxLevel: 5,
+    skillUpgradeCostPerLevel: 100, // 升到 L 级花费 100×L 商战币（1→2 花 200，4→5 花 500）
+  },
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 的 5 分钟/3 分钟作废）：
   // 月卡/年卡都是一秒按一次；年卡只要在线就按（任意界面），月卡必须待在工厂界面才按（离开停）。
   // 按压次数无每日上限——用户 2026-12-02 23:44 定：120 次是每关的按压数（满 120 升关），
