@@ -36,21 +36,22 @@ const mall = (tok) => call('GET', '/api/game/mall', null, tok);
 const setMall = (uid, lvl) => db().prepare('INSERT INTO game_mall(user_id,mall_level,popularity,popularity_cap,shop_limit) VALUES(?,?,0,100000,6) ON CONFLICT(user_id) DO UPDATE SET mall_level=excluded.mall_level').run(uid, lvl);
 
 // 23:44 决定① + mock.js SHOPS/SHOP_EQUIPMENT 原样（开店费是 mock/布局稿建议值，F11 阶段 4 校准，见 game-config 注释）
+// 每分钟收益：用户 2026-12-03 06:30 定按策划重标表（pet-shop-gap-analysis-v1.md §二，×1.6 从美妆 480 起）
 const EXPECT = {
-  pet: {name: '宠物店', floor: 3, domain: '商贸', unlockLevel: 35, unlockCash: 250000, baseCashPerMin: 150, items: ['宠物笼', '洗澡台', '美容台', '收银台', '寄养区'], game: 'stock'},
-  flower: {name: '花店', floor: 3, domain: '时尚', unlockLevel: 40, unlockCash: 800000, baseCashPerMin: 240, items: ['花架', '冷藏柜', '包装台', '收银台', '插花区'], game: 'outfit'},
-  book: {name: '书店', floor: 3, domain: '商贸', unlockLevel: 45, unlockCash: 2500000, baseCashPerMin: 390, items: ['书架', '阅读区', '收银台', '展示柜', '借阅台'], game: 'stock'},
-  jewel: {name: '珠宝店', floor: 4, domain: '时尚', unlockLevel: 50, unlockCash: 8000000, baseCashPerMin: 600, items: ['珠宝柜', '展示台', '鉴定台', '收银台', '保险柜'], game: 'outfit'},
-  sport: {name: '运动用品店', floor: 4, domain: '潮玩', unlockLevel: 55, unlockCash: 25000000, baseCashPerMin: 960, items: ['货架', '展示区', '试穿区', '收银台', '器材区'], game: 'cook'},
-  home: {name: '家居生活馆', floor: 4, domain: '商贸', unlockLevel: 60, unlockCash: 80000000, baseCashPerMin: 1500, items: ['样板间', '货架', '收银台', '展示柜', '定制台'], game: 'stock'},
-  baby: {name: '母婴店', floor: 5, domain: '商贸', unlockLevel: 65, unlockCash: 250000000, baseCashPerMin: 2400, items: ['货架', '试用区', '收银台', '展示柜', '课堂区'], game: 'cook'},
-  appliance: {name: '电器店', floor: 5, domain: '商贸', unlockLevel: 70, unlockCash: 800000000, baseCashPerMin: 3900, items: ['货架', '展示区', '维修台', '收银台', '体验区'], game: 'stock'},
-  stationery: {name: '文具店', floor: 6, domain: '商贸', unlockLevel: 75, unlockCash: 2400000000, baseCashPerMin: 6300, items: ['货架', '展示柜', '收银台', '定制台', '书写区'], game: 'outfit'},
-  bag: {name: '箱包店', floor: 6, domain: '时尚', unlockLevel: 80, unlockCash: 7200000000, baseCashPerMin: 10200, items: ['展示柜', '货架', '收银台', '修复台', '橱窗'], game: 'outfit'},
-  gym: {name: '健身房', floor: 6, domain: '潮玩', unlockLevel: 85, unlockCash: 21600000000, baseCashPerMin: 16200, items: ['器械区', '瑜伽室', '更衣室', '前台', '淋浴区'], game: 'cook'},
-  cinema: {name: '电影院', floor: 7, domain: '潮玩', unlockLevel: 90, unlockCash: 64800000000, baseCashPerMin: 25800, items: ['放映厅', '售票处', '零食柜', '座椅区', '海报墙'], game: 'outfit'},
-  salon: {name: '美发沙龙', floor: 7, domain: '时尚', unlockLevel: 95, unlockCash: 194400000000, baseCashPerMin: 41400, items: ['洗发区', '剪发椅', '染发区', '美甲台', '前台'], game: 'cook'},
-  arcade: {name: '游戏厅', floor: 7, domain: '潮玩', unlockLevel: 100, unlockCash: 583200000000, baseCashPerMin: 66000, items: ['娃娃机区', '赛车区', '跳舞机', 'VR 区', '兑币机'], game: 'stock'},
+  pet: {name: '宠物店', floor: 3, domain: '商贸', unlockLevel: 35, unlockCash: 250000, baseCashPerMin: 768, items: ['宠物笼', '洗澡台', '美容台', '收银台', '寄养区'], game: 'stock'},
+  flower: {name: '花店', floor: 3, domain: '时尚', unlockLevel: 40, unlockCash: 800000, baseCashPerMin: 1229, items: ['花架', '冷藏柜', '包装台', '收银台', '插花区'], game: 'outfit'},
+  book: {name: '书店', floor: 3, domain: '商贸', unlockLevel: 45, unlockCash: 2500000, baseCashPerMin: 1966, items: ['书架', '阅读区', '收银台', '展示柜', '借阅台'], game: 'stock'},
+  jewel: {name: '珠宝店', floor: 4, domain: '时尚', unlockLevel: 50, unlockCash: 8000000, baseCashPerMin: 3146, items: ['珠宝柜', '展示台', '鉴定台', '收银台', '保险柜'], game: 'outfit'},
+  sport: {name: '运动用品店', floor: 4, domain: '潮玩', unlockLevel: 55, unlockCash: 25000000, baseCashPerMin: 5033, items: ['货架', '展示区', '试穿区', '收银台', '器材区'], game: 'cook'},
+  home: {name: '家居生活馆', floor: 4, domain: '商贸', unlockLevel: 60, unlockCash: 80000000, baseCashPerMin: 8053, items: ['样板间', '货架', '收银台', '展示柜', '定制台'], game: 'stock'},
+  baby: {name: '母婴店', floor: 5, domain: '商贸', unlockLevel: 65, unlockCash: 250000000, baseCashPerMin: 12885, items: ['货架', '试用区', '收银台', '展示柜', '课堂区'], game: 'cook'},
+  appliance: {name: '电器店', floor: 5, domain: '商贸', unlockLevel: 70, unlockCash: 800000000, baseCashPerMin: 20616, items: ['货架', '展示区', '维修台', '收银台', '体验区'], game: 'stock'},
+  stationery: {name: '文具店', floor: 6, domain: '商贸', unlockLevel: 75, unlockCash: 2400000000, baseCashPerMin: 32985, items: ['货架', '展示柜', '收银台', '定制台', '书写区'], game: 'outfit'},
+  bag: {name: '箱包店', floor: 6, domain: '时尚', unlockLevel: 80, unlockCash: 7200000000, baseCashPerMin: 52777, items: ['展示柜', '货架', '收银台', '修复台', '橱窗'], game: 'outfit'},
+  gym: {name: '健身房', floor: 6, domain: '潮玩', unlockLevel: 85, unlockCash: 21600000000, baseCashPerMin: 84442, items: ['器械区', '瑜伽室', '更衣室', '前台', '淋浴区'], game: 'cook'},
+  cinema: {name: '电影院', floor: 7, domain: '潮玩', unlockLevel: 90, unlockCash: 64800000000, baseCashPerMin: 135108, items: ['放映厅', '售票处', '零食柜', '座椅区', '海报墙'], game: 'outfit'},
+  salon: {name: '美发沙龙', floor: 7, domain: '时尚', unlockLevel: 95, unlockCash: 194400000000, baseCashPerMin: 216173, items: ['洗发区', '剪发椅', '染发区', '美甲台', '前台'], game: 'cook'},
+  arcade: {name: '游戏厅', floor: 7, domain: '潮玩', unlockLevel: 100, unlockCash: 583200000000, baseCashPerMin: 345876, items: ['娃娃机区', '赛车区', '跳舞机', 'VR 区', '兑币机'], game: 'stock'},
 };
 
 test('配置表：14 家新店全量 + 小游戏框架挂接 + 20 级解锁梯子', () => {
@@ -111,22 +112,23 @@ test('新店经济：eps、升级费、设备费、收钱', async () => {
   const pet = st.j.shops.find(s => s.shop_key === 'pet');
   assert.ok(pet, 'state 里有宠物店');
   assert.equal(pet.level, 1);
-  // eps = 150/60 × (1 + 派工代表加成 + 商场 Lv.1 1%)：只断言在合理区间，不硬编派工数
-  assert.ok(pet.eps_per_sec > 150 / 60 && pet.eps_per_sec < 150 / 60 * 1.05, `宠物店 eps ${pet.eps_per_sec} 应在基础 2.5 附近`);
+  // eps = 768/60 × (1 + 派工代表加成 + 商场 Lv.1 1%)：只断言在合理区间，不硬编派工数（重标后 768，旧 150 作废）
+  assert.ok(pet.eps_per_sec > 768 / 60 && pet.eps_per_sec < 768 / 60 * 1.05, `宠物店 eps ${pet.eps_per_sec} 应在基础 12.8 附近`);
   assert.equal(st.j.shop_items.filter(i => i.shop_key === 'pet').length, 5, '宠物店 5 件设备全量返回 Lv.0');
-  // 升级费 = 当前每分钟收益 × (10 + 0.1×1) 分钟（平衡 V1 公式，布局稿 5 + 0.05 作废）
-  const perMin = pet.eps_per_sec * 60;
+  // 升级费 = 线性费 Lv.1：ceil(1 × 10,000 × (768/30)^0.45) = 43024（旧式按每分钟收益 × 10.1 分钟作废）
+  const petFee = Math.ceil(1 * 10000 * Math.pow(768 / 30, 0.45));
   const up = await call('POST', '/api/game/shop/upgrade', {shop_key: 'pet', target: 'shop', idem_key: idem()}, tok);
   assert.equal(up.s, 200, JSON.stringify(up.j));
   assert.equal(up.j.level, 2);
-  assert.equal(prof(uid).cash, 100000000 - 250000 - Math.ceil(perMin * 10.1), '升级费按实时 eps 精确扣');
-  // 设备升级：item_1 Lv.0→1 = ceil(150 × 20 × 1) = 3000
+  assert.equal(up.j.cost, petFee, '升级响应含 cost 字段 = 线性费');
+  assert.equal(prof(uid).cash, 100000000 - 250000 - petFee, '升级费按线性费精确扣');
+  // 设备升级：item_1 Lv.0→1 = ceil(768 × 20 × 1) = 15360（重标后 768，旧 150→3000 作废）
   const eq = await call('POST', '/api/game/shop/upgrade', {shop_key: 'pet', target: 'item', item_key: 'item_1', idem_key: idem()}, tok);
   assert.equal(eq.s, 200, JSON.stringify(eq.j));
   assert.equal(eq.j.level, 1);
-  assert.equal(prof(uid).cash, 100000000 - 250000 - Math.ceil(perMin * 10.1) - 3000, '设备费 3000');
-  // 收钱：把更新时间拨回 1 小时前再收
-  db().prepare('UPDATE game_shops SET accrued_updated_at=? WHERE user_id=? AND shop_key=?').run(Date.now() - 3600 * 1000, uid, 'pet');
+  assert.equal(prof(uid).cash, 100000000 - 250000 - petFee - 15360, '设备费 15360');
+  // 收钱（自动入账）：把 last_seen_at 拨回 1 小时前，collect 调用的 gameAuth 先结 1h 再回显
+  db().prepare('UPDATE game_profiles SET last_seen_at=? WHERE user_id=?').run(Date.now() - 3600 * 1000, uid);
   const cashBefore = prof(uid).cash;
   const col = await call('POST', '/api/game/collect', {shop_key: 'pet', idem_key: idem()}, tok);
   assert.equal(col.s, 200, JSON.stringify(col.j));
