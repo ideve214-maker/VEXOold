@@ -56,7 +56,7 @@ test('升级门：人气不够 POPULARITY_LOW；人气够了钞票不够 CASH_SH
   const {tok, uid} = await regUser(2);
   const no1 = await upgrade(tok);
   assert.equal(no1.j.error.code, 'POPULARITY_LOW', JSON.stringify(no1.j));
-  assert.equal(profile(uid).cash, 0, '被拒不扣费');
+  assert.equal(profile(uid).cash, 10, '被拒不扣费（建档送 10 钞）');
   // 快餐拉到 25 级：人气 25×2000 + 林小满 5000 = 55000 ≥ 50000
   sql("UPDATE game_shops SET level=25 WHERE user_id=? AND shop_key='fastfood'", uid);
   const m = await mall(tok);
@@ -64,7 +64,7 @@ test('升级门：人气不够 POPULARITY_LOW；人气够了钞票不够 CASH_SH
   assert.equal(m.j.upgrade.can_upgrade, false, '人气够了，钞票 0 还是不能升');
   const no2 = await upgrade(tok);
   assert.equal(no2.j.error.code, 'CASH_SHORT', JSON.stringify(no2.j));
-  assert.equal(profile(uid).cash, 0, '被拒不扣费');
+  assert.equal(profile(uid).cash, 10, '被拒不扣费（建档送 10 钞）');
 });
 
 test('成功 Lv.1→2：扣费精确、等级 +1、上限 20 万、income_bonus_pct 2、eps 跟涨、幂等重放不双扣', async () => {
