@@ -149,6 +149,7 @@ export function createGame(db, {now, audit}) {
     insRound: db.prepare("INSERT INTO game_leaderboard_rounds(boards,starts_at,ends_at,status,created_by,created_at,rewards_json) VALUES(?,?,?,'active',?,?,?)"),
     updRoundSettled: db.prepare("UPDATE game_leaderboard_rounds SET status='settled', settled_at=? WHERE id=? AND status='active'"),
     updRoundSettlement: db.prepare('UPDATE game_leaderboard_rounds SET settlement_json=? WHERE id=?'),
+    updRoundSnapshot: db.prepare('UPDATE game_leaderboard_rounds SET start_snapshot=? WHERE id=?'),
     roundOne: db.prepare('SELECT * FROM game_leaderboard_rounds WHERE id=?'),
     roundsAll: db.prepare('SELECT * FROM game_leaderboard_rounds ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'),
     roundsAllByStatus: db.prepare('SELECT * FROM game_leaderboard_rounds WHERE status=? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'),
@@ -1845,13 +1846,19 @@ export function createGame(db, {now, audit}) {
     return mult;
   }
   // 收益 = 基础（分段等级成长）× (1 + 全部百分比加成)。加成相加、不连乘，总额封顶 +300%（CFG.bonusCap，建议值）：
-  // 设备加成（每级 +20%/3）+ 派工两技能（伙伴 V2 §二）：委派 = 资质 × 星级 × 0.02% × 委派等级（已派驻的人才，全店都吃）；
+  // 设备加成（每级 +20%/3）+ 派工两技能（伙伴 V2 §二；时光 V3 §7：委派改名“委任”，键名 delegate 不变）：委任 = 资质 × 星级 × 0.02% × 委任等级（已派驻的人才，全店都吃）；
   // 打理 = 资质 × 星级 × 0.01% × 打理等级（只加派驻的那家店）；休假伙伴两项都不加。旧“对口全额/不对口一半”口径随两技能作废。
-  // 每日收益加成上限（资质 × 星级 × 店等级 × 1,000 钞票/天）按费率折算进 eps：上限 ÷ 86400 秒，逐人每店封顶（委派+打理合计封顶）。
+  // 每日收益加成上限（资质 × 星级 × 店等级 × 1,000 钞票/天）按费率折算进 eps：上限 ÷ 86400 秒，逐人每店封顶（委任+打理合计封顶）。
   // 年卡离线 +20% 与收益 ×2 都不进这个池：离线结算时单独乘系数，见 settleOffline；进货成本按本函数的基础收益算（OQ-16）。
-  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0, banquetBonusFrac = 0, mallBonusFrac = 0) {
+  // 时光 V3 §5：店铺收入 = (基础每级收入 × 店铺等级 + 人才总能力/1000) × (1 + 其他加成)；人才总能力 = 所有已获得人才的能力值之和
+  // （abilityOf，含差旅 24h 临时加成——能力值以 abilityOf 为准，V3 引的公式是摘要，未列临时项）。
+  // “基础每级收入 × 店铺等级”在我们实现里就是现行分段成长底数 baseCashPerMin × growthMultiplier(level)（§D 分段倍率，
+  // 10%/5%/2% 三段——V3 公式是原文游戏的线性口径，本批只按 §2.1“epsOf 里加人才总能力加成”做加法，不把成长曲线改线性；
+  // 改曲线会动全部收入与 770 天锚点，另批定）。
+  // 人才项单位是每分钟（与 baseCashPerMin 同单位），进 (1+bonus) 乘数里：base = (底数 + totalAbility/1000) / 60（每秒）。
+  function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0, banquetBonusFrac = 0, mallBonusFrac = 0, totalAbility = 0) {
     const cfg = CFG.shops[shopRow.shop_key];
-    const base = cfg.baseCashPerMin * growthMultiplier(shopRow.level) / 60;
+    const base = (cfg.baseCashPerMin * growthMultiplier(shopRow.level) + totalAbility / 1000) / 60;
     const itemLv = (itemsByShop[shopRow.shop_key] || []).reduce((s, r) => s + r.level, 0);
     let bonus = itemLv * CFG.itemBonusPerLevel;
     const assignedKeys = new Set(((staffByShop[shopRow.shop_key] || []).filter(s => !s.on_leave)).map(s => s.staff_key));
@@ -1893,7 +1900,11 @@ export function createGame(db, {now, audit}) {
     for (const r of q.items.all(userId)) (itemsByShop[r.shop_key] = itemsByShop[r.shop_key] || []).push(r);
     const staffByShop = {};
     const dispatchedStaff = [];
-    for (const r of q.staff.all(userId)) {
+    // 人才总能力（时光 V3 §5）= 所有已获得人才的能力值之和——含未派驻与休假中的（“已获得”只看拥有，不看派驻/休假状态）；
+    // 每家店的基础里都加 totalAbility/1000（每分钟），见 epsOf。
+    const allStaff = q.staff.all(userId);
+    const totalAbility = allStaff.reduce((s, r) => s + abilityOf(r).value, 0);
+    for (const r of allStaff) {
       if (r.assigned_shop_key) { (staffByShop[r.assigned_shop_key] = staffByShop[r.assigned_shop_key] || []).push(r); dispatchedStaff.push(r); }
     }
     const completedSeries = new Set(q.seriesCompleted.all(userId).map(r => r.series_id));
@@ -1908,7 +1919,7 @@ export function createGame(db, {now, audit}) {
     // settleOneDay 的新人保护看 mallLevel（≤3 级免清算），测试用 INSERT OR IGNORE 置 5 级的前提就是行还不存在；用 mallLevelOf/getMall 在此建行会把新人保护误触发（2026-12-02 清算测试实测：行被提前建出 → mall 1 级 → 免清算 → warn_red）。
     const mallRow = q.mallOne.get(userId);
     const mallBonusFrac = ((mallRow && mallRow.mall_level) || 1) / 100;
-    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus, guildBonusFrac, banquetBonusFrac, mallBonusFrac)}));
+    const epsByShop = shops.map(s => ({shop_key: s.shop_key, eps: epsOf(s, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistBonus, guildBonusFrac, banquetBonusFrac, mallBonusFrac, totalAbility)}));
     const epsTotal = epsByShop.reduce((a, b) => a + b.eps, 0);
     // 工厂收入进总收入（2026-12-02 用户定）：工厂产量 2/秒 × 级别加进玩家每秒总收入，
     // 和店铺收入一起算总 eps，只走主界面一个一键收取。epsTotal 仍是纯店铺口径——
@@ -1916,7 +1927,7 @@ export function createGame(db, {now, audit}) {
     // 工厂收入进这些口径会冲垮校准（0.17/秒 → 2.17/秒直接越过多级赚速门），所以不动；
     // 只有玩家实际总收入（totalEps）与主界面收取含工厂。工厂行不存在时建一行（1 级起产）。
     const factoryEps = factoryIncomePerSec(ensureFactory(userId).level);
-    return {shops, epsByShop, epsTotal, factoryEps, totalEps: epsTotal + factoryEps};
+    return {shops, epsByShop, epsTotal, factoryEps, totalEps: epsTotal + factoryEps, totalAbility, talentBonusPerMin: totalAbility / 1000};
   }
   // 卡特权读取：双卡并行，各取生效卡里最大的（离线上限 / 双倍次数 / 气泡上限均取两卡中高的）。
   // 未配置或无卡时回落到基础值。离线 +20% 不走这里（它是离线结算时单独乘的系数，见 settleOffline）。
@@ -2273,7 +2284,7 @@ export function createGame(db, {now, audit}) {
       ensureProfile(user.id);
       tickAutoRd(user.id, 'state');
       accrueShops(user.id);
-      const {epsByShop, factoryEps, totalEps} = loadEconomy(user.id);
+      const {epsByShop, factoryEps, totalEps, totalAbility, talentBonusPerMin} = loadEconomy(user.id);
       const epsMap = Object.fromEntries(epsByShop.map(e => [e.shop_key, e.eps]));
       const shopRows = q.shops.all(user.id);
       // 工厂收入进总收入（2026-12-02 用户定）：工厂待收按 last_collect_at 现算（2 小时气泡上限），
@@ -2284,6 +2295,8 @@ export function createGame(db, {now, audit}) {
       const shops = shopRows.map(s => ({
         shop_key: s.shop_key, name: CFG.shops[s.shop_key].name, floor: CFG.shops[s.shop_key].floor,
         level: s.level, unlocked_at: s.unlocked_at, accrued_cash: s.accrued_cash, eps_per_sec: epsMap[s.shop_key],
+        // 时光 V3 §5/§13：talent_bonus = 人才总能力/1000（每分钟，每家店都加）；upgrade_cost = 升下一级的线性费
+        talent_bonus: talentBonusPerMin, upgrade_cost: shopUpgradeFee(s.shop_key, s.level),
         // 进货框架店才有货架：余量是还能卖几小时（0–12），其余店常满为 null
         stock_hours: isStockShop(s.shop_key) ? getStock(user.id, s.shop_key).stock_hours : null,
         stock_pct: isStockShop(s.shop_key) ? Math.round(getStock(user.id, s.shop_key).stock_hours / CFG.shelfFullHours * 100) : null,
@@ -2350,7 +2363,7 @@ export function createGame(db, {now, audit}) {
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
       const onlineSeconds = onlineToday(user.id, now());
-      return {total_assets, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: factoryAccruedCash, total_eps_per_sec: totalEps};
+      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: factoryAccruedCash, total_eps_per_sec: totalEps};
     });
   }
 
@@ -3178,6 +3191,16 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 4. 升级店铺 / 设备 ----
+  // ---- 4. 店铺升级（时光 V3 §13，双轨制线性公式；用户 2026-12-03 13:10 定，指数 0.45）----
+  // 升级费 = ceil(当前等级 × 10,000 × 系数)，系数 = (店铺 Lv.1 基础收入 / 30)^0.45；系数按店不同（快餐 1.00、
+  // 游戏厅 67.27），20 家店 × Lv.1/50/100/500/1000 五档与 V3 全表逐值对过。旧式（加成后每分钟收入 × (10 + 0.1×等级)）
+  // 作废：线性费与加成无关（回本时间不再是 10 + 0.1×级）。上限突破（每 50 级用致富经/拓展图纸）是第二批，
+  // 本批店铺升级仍无上限——线性费生效后升级会比旧式便宜很多（快餐 Lv.100：100 万 vs 旧式约 850 万，视加成而定），
+  // 直到第二批的拓展门落地（见契约 §A #9 注）。
+  function shopUpgradeFee(shopKey, level) {
+    const cfg = shopCfg(shopKey);
+    return Math.ceil(level * 10000 * Math.pow(cfg.baseCashPerMin / 30, 0.45));
+  }
   function shopUpgrade(user, b = {}) {
     const idemKey = reqIdem(b);
     const shopKey = reqStr(b, 'shop_key');
@@ -3189,16 +3212,14 @@ export function createGame(db, {now, audit}) {
       const cfg = shopCfg(shopKey);
       let p = p0;
       if (target === 'shop') {
-        // 无上限：费用 = 当前每分钟收益（含设备/派工加成）× (10 + 0.1×当前等级) 分钟（平衡 V1，主聊 2026-12-03 00:01 定此式为准；布局稿的 5 + 0.05 是旧式，作废）；
-      // 费用按加成后实际收益定价，回本时间不受加成影响（用户 2026-12-01 03:36 已确认）
-        const perMin = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === shopKey)?.eps || 0) * 60;
-        const cost = Math.ceil(perMin * (CFG.shopUpgradeCostBaseMin + CFG.shopUpgradeCostPerLevelMin * shop.level));
+        // 线性公式（时光 V3 §13）：费用 = ceil(当前等级 × 10,000 × (Lv.1 基础收入 / 30)^0.45)，与加成无关。
+        const cost = shopUpgradeFee(shopKey, shop.level);
         p = applyDelta(p, {cash: -cost}, 'upgrade', shopKey, idemKey);
         q.updShop.run(shop.level + 1, shop.accrued_cash, shop.accrued_updated_at, user.id, shopKey);
         q.addShopSpent.run(cost, user.id, shopKey); // 累计升级投入（OQ-14 清算/卖店变现基数）
         bumpDaily(user.id, 'upgrade_1');
         refreshMainTasks(user.id);
-        return {shop_key: shopKey, target: 'shop', level: shop.level + 1, cash: p.cash};
+        return {shop_key: shopKey, target: 'shop', level: shop.level + 1, cash: p.cash, cost};
       }
       const itemKey = reqStr(b, 'item_key');
       const idx = cfg.items.findIndex((_, i) => CFG.itemKey(i) === itemKey);
@@ -3214,7 +3235,7 @@ export function createGame(db, {now, audit}) {
       return {shop_key: shopKey, target: 'item', item_key: itemKey, level: lv + 1, cash: p.cash};
     }, () => {
       const s = q.shop.get(user.id, shopKey);
-      return {shop_key: shopKey, target, level: s ? s.level : 0, cash: q.profile.get(user.id).cash};
+      return {shop_key: shopKey, target, level: s ? s.level : 0, cash: q.profile.get(user.id).cash, cost: s && target === 'shop' ? shopUpgradeFee(shopKey, s.level - 1) : 0};
     });
   }
 
@@ -3316,13 +3337,13 @@ export function createGame(db, {now, audit}) {
   }
 
   // ---- 7b. 伙伴技能升级（伙伴 V2 §二，已批）：每条技能 1–10 级，初始 1 级；升级花资质经验，每升 1 级 = 10 × 当前技能等级；
-  // 技能等级与派驻等级脱钩；效果 = 基础 × 技能等级（委派 0.02% / 打理 0.01%，见 epsOf）。资质经验来源（挑战/学校）随各自系统落地，
+  // 技能等级与派驻等级脱钩；效果 = 基础 × 技能等级（委任 0.02% / 打理 0.01%，见 epsOf）。资质经验来源（挑战/学校）随各自系统落地，
   // 未落地前管理端 #47 可发（任意材料键）；升星碎片/星光碎片不参与技能升级。
   function staffSkillUpgrade(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
     const skill = reqStr(b, 'skill');
-    if (skill !== 'delegate' && skill !== 'manage') fail(400, 'BAD_PARAM', 'skill 须为 delegate（委派）或 manage（打理）');
+    if (skill !== 'delegate' && skill !== 'manage') fail(400, 'BAD_PARAM', 'skill 须为 delegate（委任）或 manage（打理）');
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const row = q.staffOne.get(user.id, staffKey);
@@ -3414,7 +3435,7 @@ export function createGame(db, {now, audit}) {
 
   // ---- 10. 交结算 ----
   // 小游戏结算 V1（minigame-settlement-design-v1.md，用户 2026-12-03 06:30 定⑦）：
-  // 钞票 = 该店小时收入（eps/秒 ×3600，含委派/打理/商场等全部加成）× 星率（3★ 20% / 2★ 10% / 1★ 5% / 0★ 0），向上取整；
+  // 钞票 = 该店小时收入（eps/秒 ×3600，含委任/打理/商场等全部加成）× 星率（3★ 20% / 2★ 10% / 1★ 5% / 0★ 0），向上取整；
   // 双倍次数内的局钞票 ×2（只翻钞票：三星 = 小时收入 ×40% 的口径，取“基础奖励 ×2”字面算，例 1845.9/小时三星双倍 = 370×2 = 740）；
   // 阅历按星 10/15/20（0★ 0）；口碑 3★ +10 其余 0；随机材料 3★ ×1；新鲜度 3★ ×2 仅生鲜/美妆；失败（0★）0 钞票 0 阅历，不扣不罚。
   // 双倍次数按店算（无卡 5/月卡 7/年卡 10，双卡取高，cardPerk 取 max），每天 0 点（上海）刷新；进货对局不吃双倍、不发钞票
@@ -4185,10 +4206,13 @@ export function createGame(db, {now, audit}) {
   function computeBoard(board, userId, names) {
     names = names || nicknames();
     const nick = id => names.get(id) || ('用户' + id);
+    // 增量口径（时光 V3 §2）：有快照 → 榜单积分 = 当前值 − 快照值；无快照 → 绝对值老口径（基线全 0，与现行值一字不差）。
+    const snap = roundSnapshotMap();
+    const base = uid => (snap && snap[uid]) || {mall_level: 0, assets: 0, popularity: 0, eps: 0};
     if (board === 'income') {
       const rows = [];
       for (const {user_id, level} of q.profileIds.all()) {
-        rows.push({user_id, nickname: nick(user_id), value: round4(loadEconomy(user_id).epsTotal), level});
+        rows.push({user_id, nickname: nick(user_id), value: round4(loadEconomy(user_id).epsTotal - base(user_id).eps), level});
       }
       rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
       return assignRanks(rows, r => r.value);
@@ -4196,6 +4220,7 @@ export function createGame(db, {now, audit}) {
     if (board === 'friends') {
       // 好友榜是每人自己的朋友圈：自己 + 已接受的 VEXO 双向好友（拉黑的排除），只排玩过游戏的（有档案才有人气值）
       // value 口径 = 人气值（契约 §A17：好友排行只排好友、按人气值；与人气榜同一数，取自 boardMallAll 的实时人气公式）
+      // 增量口径：每人的分数 = 自己当前人气 − 自己开轮时人气（快照按人记，不按圈记）。
       const blocked = new Set(q.blockIds.all(userId, userId, userId).map(r => r.bid));
       const ids = new Set([userId]);
       for (const r of q.friendIds.all(userId, userId, userId)) if (!blocked.has(r.fid)) ids.add(r.fid);
@@ -4203,21 +4228,22 @@ export function createGame(db, {now, audit}) {
       const rows = [...ids]
         .map(id => q.profile.get(id))
         .filter(Boolean)
-        .map(p => ({user_id: p.user_id, nickname: nick(p.user_id), value: pop.get(p.user_id) || 0, level: p.level}));
+        .map(p => ({user_id: p.user_id, nickname: nick(p.user_id), value: (pop.get(p.user_id) || 0) - base(p.user_id).popularity, level: p.level}));
       rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
       return assignRanks(rows, r => r.value);
     }
     const rows = q.boardMallAll.all().map(r => ({
       user_id: r.user_id, nickname: nick(r.user_id), level: r.level,
       mall_level: r.mall_level, popularity: r.popularity, assets: r.assets,
-      value: board === 'mall' ? r.mall_level : r.popularity,
+      value: board === 'mall' ? r.mall_level - base(r.user_id).mall_level : r.popularity - base(r.user_id).popularity,
     }));
     if (board === 'mall') {
-      rows.sort((a, b) => b.mall_level - a.mall_level || b.assets - a.assets || a.user_id - b.user_id);
-      return assignRanks(rows, r => `${r.mall_level}:${r.assets}`);
+      // 商场榜：主值 = 商场等级增量，并列时比总资产增量（与绝对值口径的“等级主值 + 资产并列”同结构）。
+      rows.sort((a, b) => b.value - a.value || (b.assets - base(b.user_id).assets) - (a.assets - base(a.user_id).assets) || a.user_id - b.user_id);
+      return assignRanks(rows, r => `${r.value}:${r.assets - base(r.user_id).assets}`);
     }
-    rows.sort((a, b) => b.popularity - a.popularity || a.user_id - b.user_id);
-    return assignRanks(rows, r => r.popularity);
+    rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
+    return assignRanks(rows, r => r.value);
   }
   // 按名次取奖励档（档 = 第一个 maxRank >= 名次的档）；每榜读自己的表（分开 V1），
   // 100 名外读该榜 beyond（公共三榜钞票 10,000，好友榜钞票 1,000）；未知榜名兜底读商场榜。
@@ -4256,6 +4282,25 @@ export function createGame(db, {now, audit}) {
     for (const [k, c] of Object.entries(reward.materials || {})) parts.push(`${REWARD_LABELS[k] || k} ${c}`);
     if (reward.title) parts.push(`限时称号「${reward.title}」（${CFG.leaderboardTitleDays} 天）`);
     return parts.join('、');
+  }
+  // 开轮快照（时光 V3 §2，迁移 101）：记开轮时每人各榜指标的当前值，供纯增量计分用。
+  // 形状 {user_id: {mall_level, assets, popularity, eps}}（eps 存原始精度，读榜时再 round4）。
+  // 只在开轮时算一次（管理端动作，低频）；epsTotal 经 loadEconomy 现算。
+  function buildRoundSnapshot() {
+    const snap = {};
+    const mall = new Map(q.boardMallAll.all().map(r => [r.user_id, r]));
+    for (const {user_id} of q.profileIds.all()) {
+      const m = mall.get(user_id) || {mall_level: 1, assets: 0, popularity: 0};
+      snap[user_id] = {mall_level: m.mall_level, assets: m.assets, popularity: m.popularity, eps: loadEconomy(user_id).epsTotal};
+    }
+    return snap;
+  }
+  // 读榜/结算用的快照口径：进行中轮次有 start_snapshot → 增量；无轮次或快照为 NULL（第 1 轮，开轮时无此列）
+  // → 绝对值老口径（第 1 轮全程不动）。已开的轮次不回填快照。
+  function roundSnapshotMap() {
+    const round = q.roundActive.get();
+    if (!round || !round.start_snapshot) return null;
+    try { const m = JSON.parse(round.start_snapshot); return m && typeof m === 'object' ? m : null; } catch { return null; }
   }
   function settleRound(round) {
     const boards = JSON.parse(round.boards || '[]');
@@ -4419,8 +4464,9 @@ export function createGame(db, {now, audit}) {
     });
   }
   // ---- 管理端：排行榜开轮（本批新设计，契约 V1.5 待策划正式写入口径）----
-  // 入参 boards（可选，默认 4 榜全上）+ 轮次时间（starts_at / ends_at / duration_days，可选，默认现在起 4 天）。
+  // 入参 boards（可选，默认 4 榜全上）+ 轮次时间（starts_at / ends_at / duration_days，可选，默认现在起 3 天，时光 V3 §1）。
   // 同一时间只能有一轮进行中；开新轮前先把到期的旧轮结掉（同一轮只结一次）。
+  // 开轮时写 start_snapshot（时光 V3 §2，迁移 101）：记每人各榜指标当前值，供纯增量计分；第 1 轮开轮时无此列，不回填。
   function leaderboardStartRound(admin, b = {}, ip = '') {
     requireFeature('rounds'); // 开关关 → 开轮拒绝（G1 switches）
     let boards;
@@ -4438,8 +4484,10 @@ export function createGame(db, {now, audit}) {
       maybeSettleRounds();
       if (q.roundActive.get()) fail(409, 'ROUND_ACTIVE', '已有进行中的轮次，先等它结算');
       const id = q.insRound.run(JSON.stringify(boards), startsAt, endsAt, admin.id, now(), JSON.stringify(effectiveRewards())).lastInsertRowid;
-      if (audit) audit(admin.id, 'admin.game.leaderboard.start_round', `round:${id}`, ip, {boards, starts_at: startsAt, ends_at: endsAt});
-      return {round: {id, boards, starts_at: startsAt, ends_at: endsAt, status: 'active'}};
+      const snap = buildRoundSnapshot();
+      q.updRoundSnapshot.run(JSON.stringify(snap), id);
+      if (audit) audit(admin.id, 'admin.game.leaderboard.start_round', `round:${id}`, ip, {boards, starts_at: startsAt, ends_at: endsAt, snapshot_users: Object.keys(snap).length});
+      return {round: {id, boards, starts_at: startsAt, ends_at: endsAt, status: 'active', snapshot_users: Object.keys(snap).length}};
     });
   }
 
