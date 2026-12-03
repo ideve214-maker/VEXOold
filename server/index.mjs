@@ -2067,6 +2067,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/film/departments/promote'(req, b) { const {user} = gameAuth(req); return game.filmDeptPromote(user, b || {}); },
     'GET /api/game/film/slots'(req) { const {user} = gameAuth(req); return game.filmSlotsRead(user); },
     'POST /api/game/film/slots/unlock'(req, b) { const {user} = gameAuth(req); return game.filmSlotsUnlock(user, b || {}); },
+    'POST /api/game/film/cast'(req, b) { const {user} = gameAuth(req); return game.filmCastRead(user, b || {}); },
     'POST /api/game/artist/perfume'(req, b) { const {user} = gameAuth(req); return game.artistPerfume(user, b || {}); },
     'POST /api/game/artist/charm-point'(req, b) { const {user} = gameAuth(req); return game.artistCharmPoint(user, b || {}); },
     'POST /api/game/artist/cheer'(req, b) { const {user} = gameAuth(req); return game.artistCheer(user, b || {}); },
