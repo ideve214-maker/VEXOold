@@ -3765,7 +3765,7 @@ export function createGame(db, {now, audit}) {
         q.updStaffAssign.run(row.star, null, null, user.id, staffKey);
       }
       recordLedger(user.id, 'staff_assign', `${staffKey}:${shopKey || ''}`, idemKey);
-      bumpDaily(user.id, 'assign_1');
+      if (shopKey) bumpDaily(user.id, 'assign_1'); // 只真派到店才涨：撤下（shop_key=null）不是派驻，不涨；撤下再派回同店是真派驻，照涨
       const after = q.staffOne.get(user.id, staffKey);
       return {staff_key: staffKey, assigned_shop_key: shopKey, dispatch_level: after.dispatch_level || 0};
     }, () => {
