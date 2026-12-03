@@ -248,15 +248,23 @@ export const GAME_CONFIG = {
   // Boss 名/技能/立绘与 files/art/boss/boss_01..07 对应。
   boss: {
     attackIntervalSec: 10, expOnWin: 20,
-    attackBase: 1, attackPerLevel: 0.1, playerHpBase: 100, playerHpPerLevel: 1,
+    playerHpBase: 100, playerHpPerLevel: 1,
+    // 奸商对决 V2（时光 V3 §3，用户 2026-12-03 13:10 定）：攻击力 = 玩家最高单人才能力 / 200；
+    // Boss 血量 = 预期最高能力 / 20（打 10 下）；门槛 = 血量 / 10（攻击力），不够打不动。
+    // 预期最高单人才能力锚点（V3 §3 + V4 能力值算例）：Lv.2 林小满 2,010；Lv.10 11,100（派驻 10 + 1 星 + 人才 10 级）；
+    // Lv.20 22,200；Lv.50 55,500；Lv.100 68,500（满级单人：派驻 50 + 5 星 + 人才 700 级 + 晋升 13 次）。
+    // 锚点之间线性插值；Lv.1 按 Lv.2 取（血 100）；Lv.100 以上按 68,500 取（血 3,425）。
+    // 总能力口径不取：5 人满队总能力 342,500 会让 Lv.100 的 Boss 形同虚设，单人满级才是锚点单位。
+    attackDivisor: 200,
+    abilityAnchors: [[2, 2000], [10, 11100], [20, 22200], [50, 55500], [100, 68500]],
     bands: [
-      {maxLevel: 10, key: 'boss_01', name: '生鲜大亨', skill: '生鲜降价', image: 'boss_01_生鲜大亨.png', hp: 100, skillDamage: 2},
-      {maxLevel: 20, key: 'boss_02', name: '服装巨头', skill: '服装打折', image: 'boss_02_服装巨头.png', hp: 200, skillDamage: 2},
-      {maxLevel: 30, key: 'boss_03', name: '玩具霸主', skill: '玩具降价', image: 'boss_03_玩具霸主.png', hp: 500, skillDamage: 3},
-      {maxLevel: 50, key: 'boss_04', name: '甜品女王', skill: '甜品降价', image: 'boss_04_甜品女王.png', hp: 1000, skillDamage: 3},
-      {maxLevel: 100, key: 'boss_05', name: '美妆巨头', skill: '美妆降价', image: 'boss_05_美妆巨头.png', hp: 1400, skillDamage: 5},
-      {maxLevel: 150, key: 'boss_06', name: '商场巨头', skill: '商场降价', image: 'boss_06_商场巨头.png', hp: 3000, skillDamage: 5},
-      {maxLevel: 300, key: 'boss_07', name: '时尚大亨', skill: '时尚降价', image: 'boss_07_时尚大亨.png', hp: 3000, skillDamage: 10},
+      {maxLevel: 10, key: 'boss_01', name: '生鲜大亨', skill: '生鲜降价', image: 'boss_01_生鲜大亨.png', skillDamage: 2},
+      {maxLevel: 20, key: 'boss_02', name: '服装巨头', skill: '服装打折', image: 'boss_02_服装巨头.png', skillDamage: 2},
+      {maxLevel: 30, key: 'boss_03', name: '玩具霸主', skill: '玩具降价', image: 'boss_03_玩具霸主.png', skillDamage: 3},
+      {maxLevel: 50, key: 'boss_04', name: '甜品女王', skill: '甜品降价', image: 'boss_04_甜品女王.png', skillDamage: 3},
+      {maxLevel: 100, key: 'boss_05', name: '美妆巨头', skill: '美妆降价', image: 'boss_05_美妆巨头.png', skillDamage: 5},
+      {maxLevel: 150, key: 'boss_06', name: '商场巨头', skill: '商场降价', image: 'boss_06_商场巨头.png', skillDamage: 5},
+      {maxLevel: 300, key: 'boss_07', name: '时尚大亨', skill: '时尚降价', image: 'boss_07_时尚大亨.png', skillDamage: 10},
     ],
   },
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 的 5 分钟/3 分钟作废）：
