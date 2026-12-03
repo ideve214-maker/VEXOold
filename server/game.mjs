@@ -218,6 +218,9 @@ export function createGame(db, {now, audit}) {
     deptAll: db.prepare('SELECT dept_key, level FROM game_film_departments WHERE user_id=?'), // 影视推广部门 2.4
     deptOne: db.prepare('SELECT level FROM game_film_departments WHERE user_id=? AND dept_key=?'),
     deptIns: db.prepare('INSERT INTO game_film_departments(user_id,dept_key,level) VALUES(?,?,?) ON CONFLICT(user_id,dept_key) DO UPDATE SET level=excluded.level'),
+    filmCastOne: db.prepare('SELECT * FROM game_film_cast WHERE user_id=?'), // 配角接口（拍戏 V1.2 §5.1/§5.2）：当前已定配角
+    filmCastUpsert: db.prepare('INSERT INTO game_film_cast(user_id,script_key,lead_key,supporting_json,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET script_key=excluded.script_key,lead_key=excluded.lead_key,supporting_json=excluded.supporting_json,updated_at=excluded.updated_at'),
+    filmCastDel: db.prepare('DELETE FROM game_film_cast WHERE user_id=?'), // 配角接口：拍完清空定角（总指挥 2026-12-03 定）
     filmingOne: db.prepare('SELECT * FROM game_filming WHERE user_id=?'), // 拍摄槽位 12 个（拍戏 V1.2 §5.3）
     filmingUpsert: db.prepare('INSERT INTO game_filming(user_id,slot_2_paid,slot_3_paid,slot_4_paid,slot_5_paid,slot_6_paid,slot_7_paid,slot_8_paid,slot_9_paid,slot_10_paid,lead_change_total,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET slot_2_paid=excluded.slot_2_paid,slot_3_paid=excluded.slot_3_paid,slot_4_paid=excluded.slot_4_paid,slot_5_paid=excluded.slot_5_paid,slot_6_paid=excluded.slot_6_paid,slot_7_paid=excluded.slot_7_paid,slot_8_paid=excluded.slot_8_paid,slot_9_paid=excluded.slot_9_paid,slot_10_paid=excluded.slot_10_paid,lead_change_total=excluded.lead_change_total,updated_at=excluded.updated_at'),
     updShopExpand: db.prepare('UPDATE game_shops SET expand_level=? WHERE user_id=? AND shop_key=?'), // 拓展等级 2.5
@@ -5672,11 +5675,18 @@ export function createGame(db, {now, audit}) {
       const film = q.material.get(user.id, 'film_roll');
       if (!film || film.count < 1) fail(400, 'FILM_ROLL_SHORT', '胶卷不足');
       addMaterial(user.id, 'film_roll', -1);
-      // 配角：V1.2 §五，从其他已拥有艺人里均匀随机抽最多 2 名（不足 3 名有几名配几名；配角魅力不进公式）
-      const others = q.artistsAll.all(user.id).filter(a => a.artist_key !== artistKey);
-      const supporting = [];
-      while (supporting.length < 2 && others.length) {
-        supporting.push(others.splice(randomInt(others.length), 1)[0].artist_key);
+      // 配角（V1.2 §五 + 配角接口）：优先用定下来的配角（game_film_cast，显示的 = 拍的；主演若在配角里则去掉，不补抽）；
+      // 没有定角时才随机抽（与旧行为一致：从其他已拥有艺人里均匀随机抽最多 2 名，不足 3 名有几名配几名；配角魅力不进公式）。
+      const storedCast = q.filmCastOne.get(user.id);
+      let supporting;
+      if (storedCast && storedCast.script_key === scriptKey) {
+        supporting = JSON.parse(storedCast.supporting_json || '[]').filter(k => k !== artistKey);
+      } else {
+        const others = q.artistsAll.all(user.id).filter(a => a.artist_key !== artistKey);
+        supporting = [];
+        while (supporting.length < 2 && others.length) {
+          supporting.push(others.splice(randomInt(others.length), 1)[0].artist_key);
+        }
       }
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), scriptKey);
       const {income, stars} = filmIncome(row, script.mult, supporting.length, 0, deptPct);
@@ -5685,6 +5695,10 @@ export function createGame(db, {now, audit}) {
       const t = now();
       const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t, slot).lastInsertRowid;
       q.updArtistCharm.run(row.charm + charmGained, user.id, artistKey);
+      // 配角接口（总指挥 2026-12-03 定旗标①）：拍完清空定角——一次 setup 只定一次拍，拍完 setup 结束；
+      // 下次再开同一剧本是新的一次打开，重新随机（定下来固定是指一次 setup 里不换、拍的时候不重随）。
+      // 放在成功路径（写事务内）：拍失败回滚时定角不动，下次打开还是同一套。
+      q.filmCastDel.run(user.id);
       grantMaterials(user.id, {promo_exp: CFG.bond.promoExpPerFilm}); // 羁绊 2.3：每拍 1 部戏 +10 宣传经验
       // 拍戏收入进钞票、计入 total_earned（与店铺收钱同口径）；成本/冷却/胶卷按 V1.2 压点系统另批，本骨架 shoot 暂无成本。
       let p = ensureProfile(user.id);
@@ -5846,6 +5860,74 @@ export function createGame(db, {now, audit}) {
       const p = q.profile.get(user.id);
       return {slot, name: def.name, unlocked: true, cash: p.cash, diamond: p.diamond,
         slots: filmSlotsState(user.id).slots};
+    });
+  }
+
+  // ---- 配角接口（拍戏 V1.2 §5.1/§5.2，2026-12-03 后端一号）----
+  // 规则：打开拍摄现场页/选定剧本时定配角——从除主演外已拥有艺人里均匀随机抽最多 2 名（只有 1 名艺人时 0 名）。
+  // 主演更换不重随（只换主演，配角不动；新主演若在配角里，老主演换进该配角位）；换剧本重随（另抽一套）。
+  // 定下来的配角存在 game_film_cast（单行/人，只记当前剧本）；filmShoot 优先用它（显示的 = 拍的），没有才随机抽。
+  // 注意：拍完清空定角（总指挥 2026-12-03 定旗标①）：一次 setup 只定一次拍，filmShoot 成功后删 game_film_cast 行；
+  // 下次再开同一剧本是新的一次打开，重新随机（定下来固定是指一次 setup 里不换、拍的时候不重随）。
+  const filmCastArtistView = a => {
+    const def = CFG.artistRoster.find(x => x.key === a.artist_key);
+    const t = CFG.artistTiers[a.tier] || CFG.artistTiers[1];
+    return {artist_key: a.artist_key, name: def ? def.name : a.artist_key, tier: a.tier, tier_name: t.name,
+      charm: a.charm, stars: starsOf(a.charm)};
+  };
+  function filmDrawSupporting(userId, leadKey) {
+    const others = q.artistsAll.all(userId).filter(a => a.artist_key !== leadKey);
+    const supporting = [];
+    while (supporting.length < 2 && others.length) {
+      supporting.push(others.splice(randomInt(others.length), 1)[0].artist_key);
+    }
+    return supporting;
+  }
+  function filmCastRead(user, b = {}) {
+    requireFeature('film');
+    const scriptKey = b && typeof b.script_key === 'string' ? b.script_key.trim() : 'small';
+    const script = CFG.film.scripts[scriptKey];
+    if (!script) fail(400, 'BAD_SCRIPT', '剧本不存在');
+    const artistKey = b && typeof b.artist_key === 'string' ? b.artist_key.trim() : '';
+    return writeOp(user.id, reqIdem(b), () => {
+      const owned = q.artistsAll.all(user.id);
+      if (!owned.length) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有艺人');
+      let leadKey = artistKey;
+      if (leadKey && !owned.some(a => a.artist_key === leadKey)) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      const stored = q.filmCastOne.get(user.id);
+      // 同剧本已有定角：直接返回（主演更换不重随）。
+      if (stored && stored.script_key === scriptKey) {
+        let supporting = JSON.parse(stored.supporting_json || '[]');
+        let lead = stored.lead_key;
+        if (leadKey && leadKey !== lead) {
+          // 换主演：新主演若在配角里，老主演换进该配角位（不重随）；否则配角原样不动。
+          const idx = supporting.indexOf(leadKey);
+          if (idx >= 0) supporting = supporting.map((k, i) => (i === idx ? lead : k));
+          lead = leadKey;
+          q.filmCastUpsert.run(user.id, scriptKey, lead, JSON.stringify(supporting), now());
+        }
+        const leadRow = owned.find(a => a.artist_key === lead);
+        return {script_key: scriptKey,
+          lead: leadRow ? filmCastArtistView(leadRow) : null,
+          supporting: supporting.map(k => owned.find(a => a.artist_key === k)).filter(Boolean).map(filmCastArtistView)};
+      }
+      // 无定角或换了剧本：重随一套（换剧本重随）。
+      if (!leadKey) leadKey = owned[randomInt(owned.length)].artist_key;
+      const supporting = filmDrawSupporting(user.id, leadKey);
+      q.filmCastUpsert.run(user.id, scriptKey, leadKey, JSON.stringify(supporting), now());
+      const leadRow = owned.find(a => a.artist_key === leadKey);
+      return {script_key: scriptKey,
+        lead: leadRow ? filmCastArtistView(leadRow) : null,
+        supporting: supporting.map(k => owned.find(a => a.artist_key === k)).filter(Boolean).map(filmCastArtistView)};
+    }, () => {
+      const stored = q.filmCastOne.get(user.id);
+      const owned = q.artistsAll.all(user.id);
+      if (!stored || stored.script_key !== scriptKey) return {script_key: scriptKey, lead: null, supporting: []};
+      const supporting = JSON.parse(stored.supporting_json || '[]');
+      const leadRow = owned.find(a => a.artist_key === stored.lead_key);
+      return {script_key: scriptKey,
+        lead: leadRow ? filmCastArtistView(leadRow) : null,
+        supporting: supporting.map(k => owned.find(a => a.artist_key === k)).filter(Boolean).map(filmCastArtistView)};
     });
   }
 
@@ -6831,7 +6913,7 @@ export function createGame(db, {now, audit}) {
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
-    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
+    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, filmCastRead, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
