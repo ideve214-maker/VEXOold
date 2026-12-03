@@ -2282,7 +2282,7 @@ export function createGame(db, {now, audit}) {
   function state(user) {
     return withTx(() => {
       ensureProfile(user.id);
-      tickAutoRd(user.id, 'state');
+      const tick = tickAutoRd(user.id, 'state');
       accrueShops(user.id);
       const {epsByShop, factoryEps, totalEps, totalAbility, talentBonusPerMin} = loadEconomy(user.id);
       const epsMap = Object.fromEntries(epsByShop.map(e => [e.shop_key, e.eps]));
@@ -2363,7 +2363,7 @@ export function createGame(db, {now, audit}) {
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
       const onlineSeconds = onlineToday(user.id, now());
-      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: factoryAccruedCash, total_eps_per_sec: totalEps};
+      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: factoryAccruedCash, total_eps_per_sec: totalEps, auto_rd: autoRdStatus(user.id, tick)};
     });
   }
 
@@ -2425,7 +2425,7 @@ export function createGame(db, {now, audit}) {
     return withTx(() => {
       ensureProfile(user.id);
       ensureFactory(user.id);
-      tickAutoRd(user.id, 'levels');
+      const tick = tickAutoRd(user.id, 'levels');
       const f = q.factoryGet.get(user.id, CFG.factory.key);
       // Boss 战 V1：门口（120 次未打 Boss）levels() 带 boss 段，前端据此切 Boss 界面；未到门口为 null。
       let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
@@ -2441,7 +2441,7 @@ export function createGame(db, {now, audit}) {
         level_total_cost: factoryLevelTotal(f.level), state: 'open', boss,
         training_today: trainUsed, training_left: CFG.training.dailyLimit - trainUsed,
         training_max: CFG.training.dailyLimit, training_insight: trainInsight ? trainInsight.count : 0}], research: [],
-        auto_rd: autoRdStatus(user.id)};
+        auto_rd: autoRdStatus(user.id, tick)};
     });
   }
 
@@ -3068,16 +3068,50 @@ export function createGame(db, {now, audit}) {
     if (cards.monthly && scope === 'levels') return CFG.autoRd.intervalSec.monthly;
     return 0;
   }
-  function autoRdStatus(userId) {
+  function autoRdStatus(userId, tick) {
     const p = q.profile.get(userId);
     const cards = p ? activeCards(p) : {monthly: false, yearly: false};
     const interval = cards.yearly ? CFG.autoRd.intervalSec.yearly : (cards.monthly ? CFG.autoRd.intervalSec.monthly : 0);
     const row = q.autoRdGet.get(userId);
     const enabled = row ? !!row.enabled : true;
+    // 年卡自动打 Boss（2026-12-03 用户定）：卡在 Boss 门时带 Boss 视图（与 levels() factories[0].boss 同值）；
+    // auto_fighting_boss = 本次读口期间年卡自动打了 Boss 且 Boss 还活着；paused_reason = 自动研发当前停住的原因
+    //（boss_gate 月卡/无年卡卡在门、boss_stuck 玩家血归零、boss_threshold 攻击力未达门槛、cash_short 钞票不够）。
+    let boss = null;
+    const f = q.factoryGet.get(userId, CFG.factory.key);
+    if (f && f.presses >= CFG.factory.pressesPerLevel) {
+      let brow = q.bossGet.get(userId, CFG.factory.key, f.level);
+      if (brow) { brow = settleBoss(userId, f, brow); boss = bossView(userId, f, brow); }
+    }
+    let pausedReason = null;
+    if (interval > 0 && enabled && f) {
+      if (f.presses >= CFG.factory.pressesPerLevel && boss && boss.status !== 'won') {
+        if (boss.status === 'stuck') pausedReason = 'boss_stuck';
+        else if (!cards.yearly) pausedReason = 'boss_gate';
+        else if (!boss.threshold_met) pausedReason = 'boss_threshold';
+      } else if (p && p.cash < factoryNextPressCost(f.level, f.presses)) pausedReason = 'cash_short';
+    }
     return {available: interval > 0, enabled, interval_sec: interval, scope: autoRdScope(cards),
       presses_today: pressesTodayCount(userId),
       next_press_at: (interval > 0 && enabled && row && row.last_press_at) ? row.last_press_at + interval * 1000 : null,
-      last_press_at: row ? row.last_press_at : null};
+      last_press_at: row ? row.last_press_at : null,
+      boss, auto_fighting_boss: !!(tick && tick.boss_fights > 0 && boss && boss.status === 'fighting'),
+      paused_reason: pausedReason};
+  }
+  // 年卡自动打 Boss：复用 bossAttack（奸商对决 V2 口径不变，含门槛检查）；业务失败转暂停，不抛错
+  //（抛错会回滚整个 levels()/state() 读口）；未知错原样抛出。
+  function autoBossFight(userId, t, i) {
+    try {
+      const r = bossAttack({id: userId}, {idem_key: `auto_boss:${userId}:${t}:${i}`});
+      return {ok: true, won: r.status === 'won'};
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.code === 'BOSS_STUCK' || e.code === 'DUEL_THRESHOLD' || e.code === 'BOSS_NONE' || e.code === 'BOSS_WON') {
+          return {ok: false};
+        }
+      }
+      throw e;
+    }
   }
   function tickAutoRd(userId, scope) {
     const p = q.profile.get(userId);
@@ -3096,20 +3130,27 @@ export function createGame(db, {now, audit}) {
     const t = now();
     if (!row || row.last_press_at == null) {
       q.autoRdUpsert.run(userId, row ? row.enabled : 1, t);
-      return {applied: 0, anchored: true};
+      return {applied: 0, anchored: true, boss_fights: 0, boss_won: 0};
     }
     const due = Math.floor((t - row.last_press_at) / (interval * 1000));
     if (due <= 0) return null;
     const n = due; // 无每日上限：应到的全按，钞票不够才停
-    let applied = 0;
+    let applied = 0, bossFights = 0, bossWon = 0;
     for (let i = 0; i < n; i++) {
       const r = applyOnePress(userId, `auto_rd:${userId}:${t}:${i}`, 'factory_press_auto');
-      if (!r.ok) break;
+      if (r.ok) { applied++; continue; }
+      if (r.code !== 'BOSS_GATE') break; // 钞票不够等：照旧停住
+      // Boss 门：月卡照旧停住；年卡自动打一次 Boss（1 秒 1 次，复用 bossAttack 奸商对决 V2 口径）。
+      if (!cards.yearly) break;
+      const b = autoBossFight(userId, t, i);
+      if (!b.ok) break; // 门槛未达 / 玩家血归零：停住，等玩家手动回血或提升能力（不死循环）
+      bossFights++;
+      if (b.won) bossWon++;
       applied++;
     }
     // 锚点按整个应到窗口推进（没按上的——钞票不够——不排队，下次不补）。
     q.autoRdUpsert.run(userId, row.enabled, row.last_press_at + due * interval * 1000);
-    return {applied};
+    return {applied, boss_fights: bossFights, boss_won: bossWon};
   }
   function autoRdSwitch(user, b = {}) {
     const on = b.on == null ? true : !!b.on;
