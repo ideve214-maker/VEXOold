@@ -2850,7 +2850,7 @@ export function createGame(db, {now, audit}) {
       const p0 = q.profile.get(user.id);
       const cash = Math.floor(loadEconomy(user.id).epsTotal * 3600);
       const nextLevel = p0.level >= CFG.maxLevel ? null : p0.level + 1;
-      const exp = nextLevel ? Math.floor(levelCost(nextLevel) * 0.1) : 0;
+      const exp = nextLevel ? Math.round(levelCost(nextLevel) * 0.1) : 0; // 四舍五入（用户 2026-12-03 14:24 定）；×0.75 下费用全是 10 的倍数，×10% 恒为整数，round == floor
       let p = applyDelta(p0, {cash}, 'exam_pass', examId, idemKey);
       if (exp > 0) p = grantExp(p, exp);
       grantMaterials(user.id, {lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1});
