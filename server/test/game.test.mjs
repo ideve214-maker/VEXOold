@@ -445,8 +445,8 @@ test('纪录：cook 最好 2070 分二星；对局数与伙伴数对得上；累
   assert.equal(r.j.totals.cash_earned_total, minigameCash2Star, JSON.stringify(r.j.totals));
 });
 
-test('店铺升级无上限：100 级升 101 级，费用 = 线性费 100 × 10,000 × 系数（快餐 1.00）= 1,000,000', async () => {
-  db().prepare('UPDATE game_shops SET level=100 WHERE user_id=? AND shop_key=?').run(uid, 'fastfood');
+test('店铺升级：100 级升 101 级，费用 = 线性费 100 × 10,000 × 系数（快餐 1.00）= 1,000,000（2.5 拓展：先把拓展等级置 2，上限 150，否则 100 级已超 50 上限、升级会被 SHOP_EXPAND_REQUIRED 拦住）', async () => {
+  db().prepare('UPDATE game_shops SET level=100, expand_level=2 WHERE user_id=? AND shop_key=?').run(uid, 'fastfood');
   db().prepare('UPDATE game_profiles SET cash=50000000 WHERE user_id=?').run(uid);
   const st = await call('GET', '/api/game/state', null, tok);
   const perMin = st.j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec * 60;
@@ -458,6 +458,8 @@ test('店铺升级无上限：100 级升 101 级，费用 = 线性费 100 × 10,
   db().prepare('UPDATE game_profiles SET cash=50000000 WHERE user_id=?').run(uid);
   const r2 = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
   assert.equal(r2.j.level, 102, JSON.stringify(r2.j));
+  // 恢复：拓展等级归 0（后续测试按拓展 0 级算 eps/工资；等级保持 102，与改动前遗留状态一致）
+  db().prepare('UPDATE game_shops SET expand_level=0 WHERE user_id=? AND shop_key=?').run(uid, 'fastfood');
 });
 
 test('年卡离线+20%是结算外乘系数：不进eps、不进升级定价、不占+300%池', async () => {
