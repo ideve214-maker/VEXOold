@@ -132,6 +132,7 @@ export function createGame(db, {now, audit}) {
     unassignShopStaff: db.prepare('UPDATE game_staff SET assigned_shop_key=NULL, assigned_at=NULL WHERE user_id=? AND assigned_shop_key=?'),
     addShopSpent: db.prepare('UPDATE game_shops SET total_upgrade_spent=total_upgrade_spent+? WHERE user_id=? AND shop_key=?'),
     updStaffAssign: db.prepare('UPDATE game_staff SET star=?,assigned_shop_key=?,assigned_at=? WHERE user_id=? AND staff_key=?'),
+    updStaffLastShop: db.prepare('UPDATE game_staff SET last_shop_key=?,last_assigned_at=? WHERE user_id=? AND staff_key=?'), // 迁移 102：取消派驻时记原店
     updStaffLeave: db.prepare('UPDATE game_staff SET on_leave=?,leave_wage=? WHERE user_id=? AND staff_key=?'),
     updStaffDispatch: db.prepare('UPDATE game_staff SET dispatch_level=? WHERE user_id=? AND staff_key=?'),
     updSkill: db.prepare('UPDATE game_staff SET skill_delegate=?, skill_manage=? WHERE user_id=? AND staff_key=?'),
@@ -343,6 +344,9 @@ export function createGame(db, {now, audit}) {
     eventUpsert: db.prepare('INSERT INTO game_series_events(series_id,status,starts_at,ends_at,daily_cap,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET status=excluded.status, starts_at=excluded.starts_at, ends_at=excluded.ends_at, daily_cap=excluded.daily_cap, updated_at=excluded.updated_at'),
     artistOne: db.prepare('SELECT * FROM game_artists WHERE user_id=? AND artist_key=?'),
     artistsAll: db.prepare('SELECT * FROM game_artists WHERE user_id=? ORDER BY obtained_at'),
+    artistBondLevels: db.prepare('SELECT artist_key, bond_level FROM game_artists WHERE user_id=?'),
+    updArtistBond: db.prepare('UPDATE game_artists SET bond_level=? WHERE user_id=? AND artist_key=?'),
+    cheerFirstToday: db.prepare("SELECT idem_key FROM game_ledger WHERE user_id=? AND reason='artist_cheer' AND ref_id=? AND created_at>=? ORDER BY created_at ASC, id ASC LIMIT 1"),
     insArtist: db.prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
     updArtistCharm: db.prepare('UPDATE game_artists SET charm=? WHERE user_id=? AND artist_key=?'),
     updArtistTier: db.prepare('UPDATE game_artists SET tier=? WHERE user_id=? AND artist_key=?'),
@@ -1196,7 +1200,7 @@ export function createGame(db, {now, audit}) {
     for (const m of managers) {
       const staff = q.staffOne.get(m.user_id, m.staff_key);
       if (!staff) continue;
-      total += abilityOf(staff).value / GUILD.dispatchAbilityDivisor;
+      total += abilityOf(staff, bondBonusMap(m.user_id)).value / GUILD.dispatchAbilityDivisor;
     }
     return total;
   }
@@ -1888,15 +1892,32 @@ export function createGame(db, {now, audit}) {
   }
   // 能力值（人才升级 V1 §五 + 伙伴 V2 §六）：(派驻等级 + 星级) × 1,000 + 人才等级 × 10 + 晋升次数 × 500 + 服装 + 缘分；
   // 服装/缘分系统未落地（伙伴 V2 §三/§四），两项暂 0，系统落地后接真值。人才等级/晋升的升级口随人才升级 V1 另批，本批只落公式。
-  function abilityOf(r) {
+  function abilityOf(r, bonds) {
     const base = ((r.dispatch_level || 0) + (r.star || 1)) * 1000;
     const talentBonus = (r.talent_level || 1) * 10;
     const promoBonus = (r.promotions || 0) * 500;
-    const outfitBonus = 0, affinityBonus = 0;
+    const outfitBonus = 0;
+    // 羁绊加成（时光第二批 2.3）：bonds 是 staff_key → {level, type}（bondBonusMap 每口预取一次）；
+    // 固定 +100×级，百分比 +1%×级×基础能力（向下取整）；未传 bonds 或该人才无羁绊艺人时为 0。
+    const _b = bonds && bonds.get(r.staff_key);
+    const affinityBonus = _b ? bondBonusValue(base, _b.level, _b.type) : 0;
     // 差旅人才能力城临时加成（V3 §3.2）：24 小时内有效，过期即 0（不进永久能力值；考试组队用纯公式，不走这里）。
     const tempBonus = (r.temp_ability && r.temp_ability_expires_at && r.temp_ability_expires_at > now()) ? r.temp_ability : 0;
     return {value: base + talentBonus + promoBonus + outfitBonus + affinityBonus + tempBonus,
       breakdown: {base, talent_level: talentBonus, promotions: promoBonus, outfit: outfitBonus, affinity: affinityBonus, temp: tempBonus}};
+  }
+  // 羁绊加成值：固定 +100×级；百分比 +1%×级×基础能力（向下取整）。
+  function bondBonusValue(base, level, type) {
+    return type === 'percent' ? Math.floor(base * level / 100) : CFG.bond.fixedBonusPerLevel * level;
+  }
+  // 羁绊加成表：一次查出该玩家全部艺人的 bond_level，算成 staff_key → {artist_key, level, type}。
+  function bondBonusMap(userId) {
+    const m = new Map();
+    for (const r of q.artistBondLevels.all(userId)) {
+      const b = CFG.bonds[r.artist_key]; if (!b) continue;
+      m.set(b.staff_key, {artist_key: r.artist_key, level: r.bond_level || 1, type: b.skill_type});
+    }
+    return m;
   }
   function loadEconomy(userId) {
     const shops = q.shops.all(userId);
@@ -1907,7 +1928,8 @@ export function createGame(db, {now, audit}) {
     // 人才总能力（时光 V3 §5）= 所有已获得人才的能力值之和——含未派驻与休假中的（“已获得”只看拥有，不看派驻/休假状态）；
     // 每家店的基础里都加 totalAbility/1000（每分钟），见 epsOf。
     const allStaff = q.staff.all(userId);
-    const totalAbility = allStaff.reduce((s, r) => s + abilityOf(r).value, 0);
+    const bonds = bondBonusMap(userId);
+    const totalAbility = allStaff.reduce((s, r) => s + abilityOf(r, bonds).value, 0);
     for (const r of allStaff) {
       if (r.assigned_shop_key) { (staffByShop[r.assigned_shop_key] = staffByShop[r.assigned_shop_key] || []).push(r); dispatchedStaff.push(r); }
     }
@@ -2339,6 +2361,7 @@ export function createGame(db, {now, audit}) {
           pity_threshold: CFG.gacha.pityThreshold,
         };
       })();
+      const bonds = bondBonusMap(user.id);
       const staff = q.staff.all(user.id).map(r => {
         const def = staffDef(r.staff_key) || {};
         const t = def.tier ? CFG.talentTiers[def.tier] : null;
@@ -2352,8 +2375,8 @@ export function createGame(db, {now, audit}) {
           promotions: r.promotions || 0,
           skill_delegate: r.skill_delegate || 1,
           skill_manage: r.skill_manage || 1,
-          sales_ability: abilityOf(r).value,
-          ability_breakdown: abilityOf(r).breakdown,
+          sales_ability: abilityOf(r, bonds).value,
+          ability_breakdown: abilityOf(r, bonds).breakdown,
           on_leave: !!r.on_leave, leave_wage: r.leave_wage || 0,
         };
       });
@@ -2494,7 +2517,8 @@ export function createGame(db, {now, audit}) {
   function bossAttackThreshold(level) { return bossHpFor(level) / 10; }
   function maxStaffAbility(userId) {
     let m = 0;
-    for (const r of q.staffAll.all(userId)) m = Math.max(m, abilityOf(r).value);
+    const bonds = bondBonusMap(userId);
+    for (const r of q.staffAll.all(userId)) m = Math.max(m, abilityOf(r, bonds).value);
     return m;
   }
   function bossPlayerAttack(userId) {
@@ -3155,10 +3179,11 @@ export function createGame(db, {now, audit}) {
         fail(400, 'WAR_NO_CHANCE', '暂无挑战机会，6 小时恢复 1 次或用挑战卡');
       }
       // 双方战力：己方 = 能力之和 × (1 + 10% × ③绝活总级数）；对手 = 能力之和 × max(0.5, 1 − 10% × ②绝活总级数）。
+      const bonds = bondBonusMap(user.id);
       let mySum = 0, lvScore = 0, lvReduce = 0, lvPower = 0;
       const myTeam = keys.map(k => {
         const r = owned.get(k);
-        const ability = abilityOf(r).value;
+        const ability = abilityOf(r, bonds).value;
         const sk = warSkillOf(k);
         const lvl = r.war_skill_level || 1;
         if (sk.type === 'score') lvScore += lvl;
@@ -3229,6 +3254,71 @@ export function createGame(db, {now, audit}) {
         war_coin: (q.material.get(user.id, 'war_coin') || {count: 0}).count};
     });
   }
+
+  // ---- 2.3 艺人羁绊（时光机制第二批 2.3，V3 §2.2）：45 名艺人各配 1 名羁绊人才，配对表见 CFG.bonds；
+  // 羁绊技能给羁绊人才加能力（abilityOf 的 affinity 项）：固定 +100×级，百分比 +1%×级×基础能力。
+  // 等级 1–10（默认 1），升到 L 级花 100×L 宣传经验；promo_exp 来源：拍戏 +10/部、每天每名艺人首次点赞 +5、活动奖励。
+  function bondView(userId) {
+    const artists = q.artistsAll.all(userId);
+    const ownedArtists = new Map(artists.map(a => [a.artist_key, a]));
+    const ownedStaff = new Map(q.staffAll.all(userId).map(r => [r.staff_key, r]));
+    const promoExp = (q.material.get(userId, 'promo_exp') || {count: 0}).count;
+    const bonds = CFG.artistRoster.map(a => {
+      const b = CFG.bonds[a.key];
+      const def = staffDef(b.staff_key) || {};
+      const row = ownedArtists.get(a.key);
+      const level = row ? (row.bond_level || 1) : 1;
+      const staffRow = ownedStaff.get(b.staff_key);
+      const base = staffRow ? ((staffRow.dispatch_level || 0) + (staffRow.star || 1)) * 1000 : null;
+      return {artist_key: a.key, name: a.name, tier: a.tier, obtained: !!row,
+        staff_key: b.staff_key, staff_name: def.name || b.staff_key, staff_tier: def.tier || null,
+        staff_obtained: !!staffRow,
+        skill_type: b.skill_type, skill_name: CFG.bond.skillNames[b.skill_type],
+        skill_level: level,
+        bonus: base == null ? null : bondBonusValue(base, level, b.skill_type),
+        upgrade_cost_next: level >= CFG.bond.maxLevel ? null : CFG.bond.upgradeCostPerLevel * (level + 1)};
+    });
+    return {bonds, promo_exp: promoExp};
+  }
+  function bondRead(user) {
+    ensureProfile(user.id);
+    return bondView(user.id);
+  }
+  function bondUpgrade(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const artistKey = reqStr(b, 'artist_key');
+    const bond = CFG.bonds[artistKey];
+    if (!bond) fail(400, 'BAD_ARTIST', '羁绊艺人不存在');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const row = q.artistOne.get(user.id, artistKey);
+      if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      const level = row.bond_level || 1;
+      if (level >= CFG.bond.maxLevel) fail(400, 'BOND_SKILL_MAX', '羁绊技能已满级');
+      const cost = CFG.bond.upgradeCostPerLevel * (level + 1);
+      const have = (q.material.get(user.id, 'promo_exp') || {count: 0}).count;
+      if (have < cost) fail(400, 'BOND_PROMO_SHORT', '宣传经验不足');
+      addMaterial(user.id, 'promo_exp', -cost);
+      q.updArtistBond.run(level + 1, user.id, artistKey);
+      recordLedger(user.id, 'bond_upgrade', artistKey, idemKey);
+      const staffRow = q.staffOne.get(user.id, bond.staff_key);
+      const base = staffRow ? ((staffRow.dispatch_level || 0) + (staffRow.star || 1)) * 1000 : null;
+      return {artist_key: artistKey, staff_key: bond.staff_key, skill_type: bond.skill_type,
+        skill_name: CFG.bond.skillNames[bond.skill_type], skill_level: level + 1,
+        bonus: base == null ? null : bondBonusValue(base, level + 1, bond.skill_type),
+        promo_exp: have - cost};
+    }, () => {
+      const row = q.artistOne.get(user.id, artistKey);
+      const level = row ? (row.bond_level || 1) : 1;
+      const staffRow = q.staffOne.get(user.id, bond.staff_key);
+      const base = staffRow ? ((staffRow.dispatch_level || 0) + (staffRow.star || 1)) * 1000 : null;
+      return {artist_key: artistKey, staff_key: bond.staff_key, skill_type: bond.skill_type,
+        skill_name: CFG.bond.skillNames[bond.skill_type], skill_level: level,
+        bonus: base == null ? null : bondBonusValue(base, level, bond.skill_type),
+        promo_exp: (q.material.get(user.id, 'promo_exp') || {count: 0}).count};
+    });
+  }
+
 
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 重写版）：月卡/年卡都是一秒按一次；
   // 年卡只要在线就按（任意界面都按），月卡必须待在工厂界面才按（离开停）——懒结算：
@@ -3523,7 +3613,8 @@ export function createGame(db, {now, audit}) {
 
   // ---- 6. 派工（契约 V1.4 §C/§H④）：专精领域只能派同领域店；每店最多 3 人，
   // 第 2 个工位要身份 10 级、第 3 个要身份 20 级；换店派驻等级清零并重计 assigned_at，
-  // 派回同一家店保留派驻等级与 assigned_at；休假中的伙伴须先复工。
+  // 派回同一家店保留派驻等级与 assigned_at（迁移 102：取消派驻时记 last_shop_key/last_assigned_at，
+  // 派驻时目标店 = last_shop_key 即按同店处理；改派他店仍清零并清掉 last_*）。休假中的伙伴须先复工。
   function staffAssign(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
@@ -3543,10 +3634,14 @@ export function createGame(db, {now, audit}) {
         if (others.length >= CFG.staffSlots) fail(400, 'SHOP_SLOTS_FULL', '该店派工位已满');
         const needLevel = CFG.slotUnlockLevels[others.length];
         if (p.level < needLevel) fail(400, 'SLOT_LOCKED', `第 ${others.length + 1} 个派工位在身份 ${needLevel} 级开放`);
-        const sameShop = row.assigned_shop_key === shopKey;
-        q.updStaffAssign.run(row.star, shopKey, sameShop ? row.assigned_at : now(), user.id, staffKey);
+        // 同店 = 正在该店，或取消派驻前就在该店（last_shop_key）；派回恢复原 assigned_at（当日 +1 也不重计）。
+        const sameShop = row.assigned_shop_key === shopKey || row.last_shop_key === shopKey;
+        const keepAt = row.assigned_shop_key === shopKey ? row.assigned_at : (row.last_assigned_at || now());
+        q.updStaffAssign.run(row.star, shopKey, sameShop ? keepAt : now(), user.id, staffKey);
         if (!sameShop && row.dispatch_level) q.updStaffDispatch.run(0, user.id, staffKey);
+        if (row.last_shop_key) q.updStaffLastShop.run(null, null, user.id, staffKey); // 已回店/已换店，旧记录失效
       } else {
+        if (row.assigned_shop_key) q.updStaffLastShop.run(row.assigned_shop_key, row.assigned_at, user.id, staffKey);
         q.updStaffAssign.run(row.star, null, null, user.id, staffKey);
       }
       recordLedger(user.id, 'staff_assign', `${staffKey}:${shopKey || ''}`, idemKey);
@@ -3576,12 +3671,12 @@ export function createGame(db, {now, audit}) {
       q.updStaff.run(row.star + 1, row.assigned_shop_key, user.id, staffKey);
       recordLedger(user.id, 'staff_starup', staffKey, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
-      return {staff_key: staffKey, star: row.star + 1, tier: def.tier, tier_name: t.name, sales_ability: abilityOf(after).value};
+      return {staff_key: staffKey, star: row.star + 1, tier: def.tier, tier_name: t.name, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
       const def = staffDef(staffKey);
       const t = def && tierDef(def.tier);
-      return {staff_key: staffKey, star: row ? row.star : 0, tier: def ? def.tier : null, tier_name: t ? t.name : null, sales_ability: row ? abilityOf(row).value : 0};
+      return {staff_key: staffKey, star: row ? row.star : 0, tier: def ? def.tier : null, tier_name: t ? t.name : null, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
@@ -3606,11 +3701,11 @@ export function createGame(db, {now, audit}) {
       recordLedger(user.id, 'staff_skill_upgrade', `${staffKey}:${skill}`, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
       const apt = q.material.get(user.id, CFG.skillUpgrade.material);
-      return {staff_key: staffKey, skill, level: next, cost, aptitude_exp_left: apt ? apt.count : 0, sales_ability: abilityOf(after).value};
+      return {staff_key: staffKey, skill, level: next, cost, aptitude_exp_left: apt ? apt.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
       const apt = q.material.get(user.id, CFG.skillUpgrade.material);
-      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : (row.skill_manage || 1)) : 0, cost: 0, aptitude_exp_left: apt ? apt.count : 0, sales_ability: row ? abilityOf(row).value : 0};
+      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : (row.skill_manage || 1)) : 0, cost: 0, aptitude_exp_left: apt ? apt.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
@@ -3717,7 +3812,17 @@ export function createGame(db, {now, audit}) {
       const computed = Math.max(0, done * cfg.scorePerDone + maxCombo * cfg.scorePerCombo + errors * cfg.scorePerError);
       if (!isInt(scoreClaim) || scoreClaim !== computed) fail(400, 'INVALID_SCORE', '分数与操作记录对不上');
       const t = now();
-      const stars = computed >= cfg.starAt[3] ? 3 : computed >= cfg.starAt[2] ? 2 : computed >= cfg.starAt[1] ? 1 : 0;
+      let stars = computed >= cfg.starAt[3] ? 3 : computed >= cfg.starAt[2] ? 2 : computed >= cfg.starAt[1] ? 1 : 0;
+      // 十秒点多少进多少（restock-10s-tap-spec-v1.md §四/§五）：stock 局以后端 tapCount 重算星级
+      // （3★ ≥40、2★ 25–39、1★ 10–24、0★ <10；上架正确率 <50% 直接 0★），tapCount >100 按 100 封顶；
+      // 不传 tapCount 的旧前端走原分数星级（平滑过渡）。tapCount 不参与分数校验（分数仍按 ops 公式验）。
+      let tapCountUsed = null;
+      if (s.gameKey === 'stock' && b.tapCount != null) {
+        if (!isInt(b.tapCount) || b.tapCount < 0) fail(400, 'INVALID_SCORE', '点货次数不正确');
+        tapCountUsed = Math.min(b.tapCount, 100);
+        const accuracy = (done + errors) > 0 ? done / (done + errors) : 1;
+        stars = accuracy < 0.5 ? 0 : tapCountUsed >= 40 ? 3 : tapCountUsed >= 25 ? 2 : tapCountUsed >= 10 ? 1 : 0;
+      }
       const expGained = quit ? Math.floor((cfg.expByStars[stars] ?? 0) / 2) : (cfg.expByStars[stars] ?? 0); // #10 通用响应补 exp_gained（§A0/§E8：按星给阅历，0★ 0/1★ 10/2★ 15/3★ 20；退出局减半 floor）
       const doublePerDay = cardPerk(user.id, 'doublePerDay', CFG.doubleRewardPerDay);
       const playedToday = q.todayCountByShop.get(user.id, s.shopKey, shanghaiDayStart(t)).n;
@@ -3740,7 +3845,7 @@ export function createGame(db, {now, audit}) {
         bumpDaily(user.id, 'minigame_2');
         refreshMainTasks(user.id);
         const after = getStock(user.id, s.shopKey);
-        return {score: computed, stars, boxes_received: boxes, hours_added: hoursAdded, stock_hours: after.stock_hours, restock_cost: cost, freshness_gained: freshnessGained, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward_left: doubleLeftAfter, quit};
+        return {score: computed, stars, boxes_received: boxes, hours_added: hoursAdded, stock_hours: after.stock_hours, restock_cost: cost, freshness_gained: freshnessGained, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward_left: doubleLeftAfter, quit, ...(tapCountUsed != null ? {tap_count: tapCountUsed} : {})};
       }
       const doubleReward = quit ? false : playedToday < doublePerDay;
       const hourly = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === s.shopKey)?.eps || 0) * 3600;
@@ -3758,7 +3863,7 @@ export function createGame(db, {now, audit}) {
       bumpDaily(user.id, 'minigame_2');
       refreshMainTasks(user.id);
       const best = q.bestScore.get(user.id, s.shopKey, s.gameKey); // 最佳按本店本款
-      return {score: computed, stars, cash_earned: cashEarned, reputation_gained: repGain, random_material_gained: randomMatGained, freshness_gained: freshnessGained, best_score: best ? best.score : computed, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward: doubleReward, double_reward_left: doubleLeftAfter, quit};
+      return {score: computed, stars, cash_earned: cashEarned, reputation_gained: repGain, random_material_gained: randomMatGained, freshness_gained: freshnessGained, best_score: best ? best.score : computed, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward: doubleReward, double_reward_left: doubleLeftAfter, quit, ...(tapCountUsed != null ? {tap_count: tapCountUsed} : {})};
     }, () => {
       const p = q.profile.get(user.id);
       return {score: 0, stars: 0, cash_earned: 0, reputation_gained: 0, random_material_gained: 0, freshness_gained: 0, best_score: 0, exp_gained: 0, cash: p.cash, exp: p.exp, level: p.level, double_reward: false, double_reward_left: 0};
@@ -4958,12 +5063,12 @@ export function createGame(db, {now, audit}) {
       q.updStaff.run(cur + 1, row.assigned_shop_key, user.id, staffKey);
       recordLedger(user.id, 'staff_starup_fragment', staffKey, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
-      return {staff_key: staffKey, star: cur + 1, tier: def.tier, tier_name: t.name, material, cost, sales_ability: abilityOf(after).value};
+      return {staff_key: staffKey, star: cur + 1, tier: def.tier, tier_name: t.name, material, cost, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
       const def = staffDef(staffKey);
       const t = def && tierDef(def.tier);
-      return {staff_key: staffKey, star: row ? row.star : 0, tier: def ? def.tier : null, tier_name: t ? t.name : null, sales_ability: row ? abilityOf(row).value : 0};
+      return {staff_key: staffKey, star: row ? row.star : 0, tier: def ? def.tier : null, tier_name: t ? t.name : null, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
@@ -5114,6 +5219,7 @@ export function createGame(db, {now, audit}) {
       const t = now();
       const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t).lastInsertRowid;
       q.updArtistCharm.run(row.charm + charmGained, user.id, artistKey);
+      grantMaterials(user.id, {promo_exp: CFG.bond.promoExpPerFilm}); // 羁绊 2.3：每拍 1 部戏 +10 宣传经验
       // 拍戏收入进钞票、计入 total_earned（与店铺收钱同口径）；成本/冷却/胶卷按 V1.2 压点系统另批，本骨架 shoot 暂无成本。
       let p = ensureProfile(user.id);
       p = applyDelta(p, {cash: income}, 'film_shoot', artistKey, idemKey);
@@ -5123,12 +5229,12 @@ export function createGame(db, {now, audit}) {
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting}, cash: p.cash};
+        supporting}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]')}, cash: p.cash};
+        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]')}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm};
     });
   }
   function filmPromote(user, b = {}) {
@@ -5212,11 +5318,16 @@ export function createGame(db, {now, audit}) {
       addMaterial(user.id, 'cheer_stick', -1); // 不足 → 400 INSUFFICIENT_MATERIAL
       q.updArtistCharm.run(row.charm + 20, user.id, artistKey);
       recordLedger(user.id, 'artist_cheer', artistKey, idemKey);
-      return {artist_key: artistKey, charm_gained: 20, charm: row.charm + 20, cheered_today: today + 1};
+      // 羁绊 2.3：每天每名艺人首次点赞 +5 宣传经验（today 是本次之前的当日计数，0 即首次）。
+      const promoGained = today === 0 ? CFG.bond.promoExpPerCheer : 0;
+      if (promoGained) grantMaterials(user.id, {promo_exp: promoGained});
+      return {artist_key: artistKey, charm_gained: 20, charm: row.charm + 20, cheered_today: today + 1, promo_exp_gained: promoGained};
     }, () => {
       const row = q.artistOne.get(user.id, artistKey);
       const today = q.cheerTodayCount.get(user.id, artistKey, dayStartMs(dayKey(now()))).n;
-      return {artist_key: artistKey, charm_gained: 20, charm: row ? row.charm : null, cheered_today: today};
+      const first = q.cheerFirstToday.get(user.id, artistKey, dayStartMs(dayKey(now())));
+      return {artist_key: artistKey, charm_gained: 20, charm: row ? row.charm : null, cheered_today: today,
+        promo_exp_gained: (first && first.idem_key === idemKey) ? CFG.bond.promoExpPerCheer : 0};
     });
   }
 
@@ -5260,6 +5371,64 @@ export function createGame(db, {now, audit}) {
     };
   }
 
+  // ---- 收支明细 #71（IdleKit 二期，2026-12-03；契约 §A26）----
+  // GET /api/game/ledger：读本人的 game_ledger 流水（只读，不写钱）。
+  // 拆行：ledger 一行可同时含多个币种的增减，返回时按币种拆成多条，
+  // 每条一个币种、一个有符号金额（收入正、支出负）；零币种不拆。
+  // totals 是同一筛选条件下的全量合计（不限于本页），total 是拆行后
+  // 的条目总数。reason 不校验取值（后端加新原因时前端不用改口）。
+  function ledger(user, query = {}) {
+    const {limit, offset} = pageParams(query);
+    const currency = query.currency == null || query.currency === '' ? null : String(query.currency);
+    if (currency && currency !== 'cash' && currency !== 'diamond' && currency !== 'vb') {
+      fail(400, 'BAD_PARAM', 'currency 只能是 cash/diamond/vb');
+    }
+    const direction = query.direction == null || query.direction === '' ? null : String(query.direction);
+    if (direction && direction !== 'in' && direction !== 'out') {
+      fail(400, 'BAD_PARAM', 'direction 只能是 in/out');
+    }
+    const reason = query.reason == null || query.reason === '' ? null : String(query.reason);
+    const cols = ['cash', 'diamond', 'vb'].filter(c => !currency || currency === c);
+    // 三币种各一 SELECT 再 UNION ALL：每币种只取本币种非零的行；
+    // direction 在币种内按正负筛；reason 全币种同筛。
+    const parts = [], params = [];
+    for (const c of cols) {
+      let sel = `SELECT id, created_at, reason, ref_id, idem_key, note, '${c}' AS currency, delta_${c} AS amount FROM game_ledger WHERE user_id=? AND delta_${c}<>0`;
+      params.push(user.id);
+      if (direction === 'in') sel += ` AND delta_${c}>0`;
+      else if (direction === 'out') sel += ` AND delta_${c}<0`;
+      if (reason) { sel += ' AND reason=?'; params.push(reason); }
+      parts.push(sel);
+    }
+    const union = parts.join(' UNION ALL ');
+    const total = db.prepare(`SELECT COUNT(*) AS n FROM (${union})`).get(...params).n;
+    const rows = db.prepare(`${union} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+    // totals：同一筛选条件下、全部行（不限页）的正负合计，分币种。
+    const tParts = [], tParams = [];
+    for (const c of cols) {
+      let sel = `SELECT '${c}' AS currency, COALESCE(SUM(CASE WHEN delta_${c}>0 THEN delta_${c} ELSE 0 END),0) AS inn, COALESCE(SUM(CASE WHEN delta_${c}<0 THEN -delta_${c} ELSE 0 END),0) AS outt FROM game_ledger WHERE user_id=? AND delta_${c}<>0`;
+      tParams.push(user.id);
+      if (direction === 'in') sel += ` AND delta_${c}>0`;
+      else if (direction === 'out') sel += ` AND delta_${c}<0`;
+      if (reason) { sel += ' AND reason=?'; tParams.push(reason); }
+      tParts.push(sel);
+    }
+    const tRows = db.prepare(tParts.join(' UNION ALL ')).all(...tParams);
+    const totals = {cash_in: 0, cash_out: 0, diamond_in: 0, diamond_out: 0, vb_in: 0, vb_out: 0};
+    for (const r of tRows) {
+      totals[r.currency + '_in'] = r.inn;
+      totals[r.currency + '_out'] = r.outt;
+    }
+    return {
+      entries: rows.map(r => ({
+        id: r.id + ':' + r.currency, ledger_id: r.id, created_at: r.created_at,
+        reason: r.reason, ref_id: r.ref_id, idem_key: r.idem_key, note: r.note,
+        currency: r.currency, amount: r.amount,
+      })),
+      totals, total, limit, offset,
+    };
+  }
+
   // ---- 商业街 / 设置 / 兑换码 / 头像（§J 占位，2026-12-02 后端补口）----
   // GET /api/game/street：街区设置 + 已兑礼包码数 + 入口清单（与客户端 mock street() 同形状）。
   // 入口是静态清单（前端 #/street 本来就是按静态 zone 渲染），settings/gift_codes 是 live 数。
@@ -5282,6 +5451,9 @@ export function createGame(db, {now, audit}) {
     const music = b.music_on == null ? !!p.music_on : !!b.music_on;
     const sfx = b.sfx_on == null ? !!p.sfx_on : !!b.sfx_on;
     const auto = b.auto_restock_on == null ? !!p.auto_restock_on : !!b.auto_restock_on;
+    // 自动进货开关联动年卡（进货卡死 bug 修，2026-12-03）：无年卡开开关等于没开（maybeAutoRestock 静默跳过），
+    // 以前服务端照收；现在只拦“关→开”的显式开启（已开着的旧状态重保存不拦，免得音乐开关被卡住）。
+    if (b.auto_restock_on && !p.auto_restock_on && !activeCards(p).yearly) fail(400, 'AUTO_RESTOCK_NEEDS_YEARLY', '自动进货需要年卡');
     q.updProfileSettings.run(music ? 1 : 0, sfx ? 1 : 0, auto ? 1 : 0, user.id);
     return {settings: {music_on: music, sfx_on: sfx, auto_restock_on: auto}};
   }
@@ -6041,9 +6213,9 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, warChallenge, warRank, warSkillUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, warChallenge, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
-    openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
+    openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
