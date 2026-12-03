@@ -200,12 +200,23 @@ export function createGame(db, {now, audit}) {
     bossIns: db.prepare('INSERT INTO game_boss_fights(user_id,factory_key,level,boss_key,boss_hp,boss_hp_max,player_hp,status,last_boss_tick_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)'),
     bossUpd: db.prepare('UPDATE game_boss_fights SET boss_hp=?, player_hp=?, status=?, last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?'),
     bossEnter: db.prepare("UPDATE game_boss_fights SET player_hp=?, status='fighting', last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?"),
+    // 工厂招工—培训—奸商对决（Batch 3-1，迁移 107）：员工/进度/鼓舞列 + 每日培训/鼓舞计数
+    updFactoryWorkers: db.prepare('UPDATE game_levels SET workers=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    updFactoryProgress: db.prepare('UPDATE game_levels SET progress=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    updFactoryBoost: db.prepare('UPDATE game_levels SET inspire_boost=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    updFactoryLevelReset: db.prepare('UPDATE game_levels SET level=?, presses=?, progress=?, updated_at=? WHERE user_id=? AND factory_key=?'),
+    factoryDailyGet: db.prepare('SELECT * FROM game_factory_daily WHERE user_id=? AND day_key=?'),
+    factoryDailyBump: db.prepare('INSERT INTO game_factory_daily(user_id,day_key,train_used,inspire_used) VALUES(?,?,?,?) ON CONFLICT(user_id,day_key) DO UPDATE SET train_used=train_used+excluded.train_used, inspire_used=inspire_used+excluded.inspire_used'),
     warGet: db.prepare('SELECT * FROM game_war WHERE user_id=?'),
     warIns: db.prepare('INSERT INTO game_war(user_id,tier,stars,score,challenges,next_recover_at,last_daily_win,last_settle_week) VALUES(?,0,0,0,1,NULL,NULL,NULL)'),
     warUpd: db.prepare('UPDATE game_war SET tier=?, stars=?, score=?, challenges=?, next_recover_at=?, last_daily_win=?, last_settle_week=? WHERE user_id=?'),
     deptAll: db.prepare('SELECT dept_key, level FROM game_film_departments WHERE user_id=?'), // 影视推广部门 2.4
     deptOne: db.prepare('SELECT level FROM game_film_departments WHERE user_id=? AND dept_key=?'),
     deptIns: db.prepare('INSERT INTO game_film_departments(user_id,dept_key,level) VALUES(?,?,?) ON CONFLICT(user_id,dept_key) DO UPDATE SET level=excluded.level'),
+    filmCastOne: db.prepare('SELECT * FROM game_film_cast WHERE user_id=?'), // 配角接口（拍戏 V1.2 §5.1/§5.2）：当前已定配角
+    filmCastUpsert: db.prepare('INSERT INTO game_film_cast(user_id,script_key,lead_key,supporting_json,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET script_key=excluded.script_key,lead_key=excluded.lead_key,supporting_json=excluded.supporting_json,updated_at=excluded.updated_at'),
+    filmingOne: db.prepare('SELECT * FROM game_filming WHERE user_id=?'), // 拍摄槽位 12 个（拍戏 V1.2 §5.3）
+    filmingUpsert: db.prepare('INSERT INTO game_filming(user_id,slot_2_paid,slot_3_paid,slot_4_paid,slot_5_paid,slot_6_paid,slot_7_paid,slot_8_paid,slot_9_paid,slot_10_paid,lead_change_total,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET slot_2_paid=excluded.slot_2_paid,slot_3_paid=excluded.slot_3_paid,slot_4_paid=excluded.slot_4_paid,slot_5_paid=excluded.slot_5_paid,slot_6_paid=excluded.slot_6_paid,slot_7_paid=excluded.slot_7_paid,slot_8_paid=excluded.slot_8_paid,slot_9_paid=excluded.slot_9_paid,slot_10_paid=excluded.slot_10_paid,lead_change_total=excluded.lead_change_total,updated_at=excluded.updated_at'),
     updShopExpand: db.prepare('UPDATE game_shops SET expand_level=? WHERE user_id=? AND shop_key=?'), // 拓展等级 2.5
     warSkillUpd: db.prepare('UPDATE game_staff SET war_skill_level=? WHERE user_id=? AND staff_key=?'),
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
@@ -247,7 +258,7 @@ export function createGame(db, {now, audit}) {
     // 商城限购计数（2026-12-02 主聊派单，商城新增 V1，迁移 089）：同一周期内同一商品只记一行，count 累加。
     storePurchaseGet: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=? AND sku=? AND period_key=?'),
     storePurchasesAll: db.prepare('SELECT * FROM game_store_purchases WHERE user_id=?'),
-    storePurchaseBump: db.prepare('INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,sku,period_key) DO UPDATE SET count=count+1, updated_at=excluded.updated_at'),
+    storePurchaseBump: db.prepare('INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,sku,period_key) DO UPDATE SET count=count+excluded.count, updated_at=excluded.updated_at'),
     // 补签周 cap：本周（周一至今天，上海日期）已领的补签次数
     makeupWeekCount: db.prepare("SELECT COUNT(*) AS n FROM game_tasks WHERE user_id=? AND task_key='checkin_makeup' AND status='claimed' AND day_key>=?"),
     // 礼包码玩家兑换（POST /api/game/street/redeem）：game_gift_redemptions 的 UNIQUE(code,user_id)
@@ -357,7 +368,8 @@ export function createGame(db, {now, audit}) {
     insArtist: db.prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
     updArtistCharm: db.prepare('UPDATE game_artists SET charm=? WHERE user_id=? AND artist_key=?'),
     updArtistTier: db.prepare('UPDATE game_artists SET tier=? WHERE user_id=? AND artist_key=?'),
-    insWork: db.prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)'),
+    artistCharmTotal: db.prepare('SELECT COALESCE(SUM(charm),0) AS n FROM game_artists WHERE user_id=?'), // 魅力榜：艺人魅力总值（2026-12-03 能力榜/魅力榜）
+    insWork: db.prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at,slot) VALUES(?,?,?,?,?,?,?,?,?,?)'),
     workByIdem: db.prepare('SELECT * FROM game_works WHERE user_id=? AND idem_key=?'),
     worksByUser: db.prepare('SELECT * FROM game_works WHERE user_id=? ORDER BY id DESC'),
     worksCountByArtist: db.prepare('SELECT COUNT(*) AS n FROM game_works WHERE user_id=? AND artist_key=?'),
@@ -1520,15 +1532,15 @@ export function createGame(db, {now, audit}) {
     q.cfgSet.run(key, JSON.stringify(value), adminId == null ? null : adminId, now());
     cfgCache.set(key, value);
   };
-  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：4 个榜各一套，不再共用一个）：
-  // 新形状 {mall, popularity, income, friends, beyond: {mall, popularity, income, friends}}；
-  // 默认值三榜各复制一份 V6 公共表 9 档，好友表不动，beyond 三榜各 10,000、好友 1,000。
-  const DEFAULT_REWARDS = () => ({mall: CFG.leaderboardRewards.mall, popularity: CFG.leaderboardRewards.popularity, income: CFG.leaderboardRewards.income, friends: CFG.leaderboardRewards.friends, beyond: {mall: CFG.leaderboardRewards.mallBeyond, popularity: CFG.leaderboardRewards.popularityBeyond, income: CFG.leaderboardRewards.incomeBeyond, friends: CFG.leaderboardRewards.friendsBeyond}});
-  // 归一化：新形状原样返回；旧形状（{public, friends, beyond: {public, friends}}，含已开轮次的旧快照）
-  // 把 public 展开成三榜；形状不对返回默认值。读口/快照都走这里，旧管理端和旧轮次不断。
+  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：各榜各一套，不再共用一个）：
+  // 新形状 {mall, popularity, income, ability, charm, beyond: {mall, popularity, income, ability, charm}}；
+  // 默认值五榜各复制一份 V6 公共表 9 档（录用通知只在能力榜前 3 档），beyond 五榜各 10,000。
+  const DEFAULT_REWARDS = () => ({mall: CFG.leaderboardRewards.mall, popularity: CFG.leaderboardRewards.popularity, income: CFG.leaderboardRewards.income, ability: CFG.leaderboardRewards.ability, charm: CFG.leaderboardRewards.charm, beyond: {mall: CFG.leaderboardRewards.mallBeyond, popularity: CFG.leaderboardRewards.popularityBeyond, income: CFG.leaderboardRewards.incomeBeyond, ability: CFG.leaderboardRewards.abilityBeyond, charm: CFG.leaderboardRewards.charmBeyond}});
+  // 归一化：新形状（5 榜）原样返回；旧形状（{public, friends, beyond: {public, friends}}，含第 1 轮快照）
+  // 把 public 展开成三榜 + 保留 friends（只供第 1 轮结算用，新轮次不开好友榜）；形状不对返回默认值。读口/快照都走这里，旧管理端和旧轮次不断。
   function normalizeRewards(s) {
     if (s && typeof s === 'object' && !Array.isArray(s)) {
-      if (Array.isArray(s.mall) && Array.isArray(s.popularity) && Array.isArray(s.income) && Array.isArray(s.friends) && s.beyond && typeof s.beyond === 'object') return s;
+      if (Array.isArray(s.mall) && Array.isArray(s.popularity) && Array.isArray(s.income) && Array.isArray(s.ability) && Array.isArray(s.charm) && s.beyond && typeof s.beyond === 'object') return s;
       if (Array.isArray(s.public) && Array.isArray(s.friends)) {
         const pub = s.public, fr = s.friends;
         const b = (s.beyond && typeof s.beyond === 'object') ? s.beyond : {};
@@ -2497,27 +2509,57 @@ export function createGame(db, {now, audit}) {
 
   // 关卡读（§J）：工厂线 + 研发项目状态；研发系统未落地，research 恒为空。
   // accrued_cash 按 last_collect_at 现算（不存库），取整到钞票（mock 是浮点，服务端钞票是整数）。
-  function levels(user) {
+  // 关卡地图页多关内景 live 验证（2026-12-03 后端一号）：GET /api/game/levels?lv=N 返回该关的工厂状态。
+  // lv 不传 = 当前关（原行为）；lv=N（1–300 的整数，否则 400 BAD_PARAM）= 预览 N 关：
+  // 关卡派生值（收入/按压费/升关总费/员工上限/Boss）按 N 关算，按压与培训进度按刚到 N 关算（0）；
+  // 员工数与每日计数是玩家自己的（不随关变），照常返回；Boss 按 N 关满血新 Boss 算（只算不存，不建行、不结算、不动玩家真实 Boss 行）。
+  // 预览不改玩家真实关卡（不写 game_levels，不清按压/进度）；回包顶层多一个 requested_level 标明这是预览。
+  function levels(user, lv) {
     return withTx(() => {
       ensureProfile(user.id);
       ensureFactory(user.id);
       const tick = tickAutoRd(user.id, 'levels');
       const f = q.factoryGet.get(user.id, CFG.factory.key);
-      // Boss 战 V1：门口（120 次未打 Boss）levels() 带 boss 段，前端据此切 Boss 界面；未到门口为 null。
-      let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      if (!brow && f.presses >= CFG.factory.pressesPerLevel) brow = ensureBossRow(user.id, f);
-      if (brow) brow = settleBoss(user.id, f, brow);
-      const boss = brow ? bossView(user.id, f, brow) : null;
+      // lv 校验：不传/空 = 当前关；否则须为 1–300 的整数（工厂关卡 1–300，见 boss.bands 末档 300）。
+      let preview = null;
+      if (lv != null && lv !== '') {
+        const n = Number(lv);
+        if (!Number.isInteger(n) || n < 1 || n > 300) fail(400, 'BAD_PARAM', 'lv 须为 1–300 的整数');
+        preview = n;
+      }
+      const eff = preview == null ? f : {...f, level: preview, presses: 0, progress: 0};
+      let boss;
+      if (preview != null) {
+        // 预览：N 关的 Boss 一律按满血新 Boss 算（只算不存；不读真实 Boss 行，不建行、不结算）。
+        const hp = bossHpFor(preview);
+        boss = bossView(user.id, eff, {boss_hp: hp, boss_hp_max: hp, player_hp: bossPlayerHpMax(preview), status: 'fighting'});
+      } else {
+        // Boss 战 V1：门口（120 次未打 Boss）levels() 带 boss 段，前端据此切 Boss 界面；未到门口为 null。
+        let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
+        if (!brow && f.presses >= CFG.factory.pressesPerLevel) brow = ensureBossRow(user.id, f);
+        if (brow) brow = settleBoss(user.id, f, brow);
+        boss = brow ? bossView(user.id, f, brow) : null;
+      }
       // 特训今日计数（用户 23:44 决定⑦；levels.js 读 training_today/training_insight 画按钮）
       const trainUsed = trainingUsedToday(user.id);
       const trainInsight = q.material.get(user.id, 'training_insight');
-      return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
-        presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
-        next_press_cost: factoryNextPressCost(f.level, f.presses),
-        level_total_cost: factoryLevelTotal(f.level), state: 'open', boss,
+      // 招工—培训—奸商对决（Batch 3-1）：员工/进度/培训/鼓舞（与现行特训 training_today 是不同计数器）
+      const frt = CFG.factoryRecruitTrain;
+      const frTrainUsed = factoryTrainUsedToday(user.id);
+      const frInspireUsed = factoryInspireUsedToday(user.id);
+      return {factories: [{factory_key: eff.factory_key, name: CFG.factory.name, level: eff.level, presses: eff.presses,
+        presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(eff.level),
+        next_press_cost: factoryNextPressCost(eff.level, eff.presses),
+        level_total_cost: factoryLevelTotal(eff.level), state: 'open', boss,
         training_today: trainUsed, training_left: CFG.training.dailyLimit - trainUsed,
-        training_max: CFG.training.dailyLimit, training_insight: trainInsight ? trainInsight.count : 0}], research: [],
-        auto_rd: autoRdStatus(user.id, tick)};
+        training_max: CFG.training.dailyLimit, training_insight: trainInsight ? trainInsight.count : 0,
+        workers: f.workers || 0, workers_cap: eff.level * frt.workersPerLevel,
+        progress: eff.progress || 0, progress_per_level: frt.progressPerLevel,
+        train_used_today: frTrainUsed, train_left: frt.trainDailyLimit - frTrainUsed, train_max: frt.trainDailyLimit,
+        inspire_used_today: frInspireUsed, inspire_left: frt.inspireDailyLimit - frInspireUsed, inspire_max: frt.inspireDailyLimit,
+        inspire_boost: f.inspire_boost || 0}], research: [],
+        auto_rd: autoRdStatus(user.id, tick),
+        ...(preview == null ? {} : {requested_level: preview})};
     });
   }
 
@@ -2573,6 +2615,12 @@ export function createGame(db, {now, audit}) {
   function bossPlayerAttack(userId) {
     return maxStaffAbility(userId) / CFG.boss.attackDivisor;
   }
+  // 鼓舞（Batch 3-1）：inspire_boost>0 时攻击力 × (1+boost%)，只看下一次对决
+  function bossPlayerAttackBoosted(userId, f) {
+    const base = bossPlayerAttack(userId);
+    const boost = (f && f.inspire_boost) || 0;
+    return base * (1 + boost / 100);
+  }
   function bossPlayerHpMax(factoryLevel) {
     return CFG.boss.playerHpBase + factoryLevel * CFG.boss.playerHpPerLevel;
   }
@@ -2603,7 +2651,7 @@ export function createGame(db, {now, audit}) {
     if (!row) return null;
     const band = bossBandFor(f.level);
     const maxAbility = maxStaffAbility(userId);
-    const attack = maxAbility / CFG.boss.attackDivisor;
+    const attack = bossPlayerAttackBoosted(userId, f);
     const threshold = bossAttackThreshold(f.level);
     return {
       factory_level: f.level, boss_key: band.key, boss_name: band.name, skill: band.skill,
@@ -2611,7 +2659,8 @@ export function createGame(db, {now, audit}) {
       boss_hp: round1(row.boss_hp), boss_hp_max: row.boss_hp_max,
       player_hp: row.player_hp, player_hp_max: bossPlayerHpMax(f.level),
       player_attack: round1(attack), status: row.status,
-      // 奸商对决 V2：门槛（攻击力）+ 玩家最高单人才能力 + 是否达标
+      // 奸商对决 V2：门槛（攻击力）+ 玩家最高单人才能力 + 是否达标；鼓舞（Batch 3-1）加在攻击力里
+      base_attack: round1(maxAbility / CFG.boss.attackDivisor), inspire_boost: (f && f.inspire_boost) || 0,
       attack_threshold: round1(threshold), max_ability: Math.round(maxAbility),
       threshold_met: attack + 1e-9 >= threshold,
     };
@@ -3066,9 +3115,11 @@ export function createGame(db, {now, audit}) {
       ensureProfile(user.id);
       const f = ensureFactory(user.id);
       let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      if (!row && f.presses >= CFG.factory.pressesPerLevel) row = ensureBossRow(user.id, f);
+      // 开门（Batch 3-1 并行）：按压满 120 次 或 培训进度满 100 点，任一到门即建 Boss 行
+      if (!row && (f.presses >= CFG.factory.pressesPerLevel || (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel)) row = ensureBossRow(user.id, f);
       if (row) row = settleBoss(user.id, f, row);
-      return {boss: row ? bossView(user.id, f, row) : null, factory_level: f.level, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel};
+      return {boss: row ? bossView(user.id, f, row) : null, factory_level: f.level, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel,
+        progress: f.progress || 0, progress_per_level: CFG.factoryRecruitTrain.progressPerLevel};
     });
   }
   function bossAttack(user, b = {}) {
@@ -3083,22 +3134,32 @@ export function createGame(db, {now, audit}) {
       if (row.status === 'stuck') fail(400, 'BOSS_STUCK', '打不过 Boss，卡住了，先回去升级再回来打');
       if (row.status === 'won') fail(400, 'BOSS_WON', 'Boss 已打败');
       // 奸商对决 V2 门槛：最高单人才能力不够，打不动（不扣血、不耗次数，回去提升能力再来）
-      if (bossPlayerAttack(user.id) + 1e-9 < bossAttackThreshold(f.level)) fail(400, 'DUEL_THRESHOLD', '人才能力不足，未达到奸商对决门槛');
-      const damage = bossPlayerAttack(user.id);
+      // 鼓舞（Batch 3-1）：门槛与伤害都按鼓舞后攻击力算；门槛过了才消耗鼓舞（没过门槛不扣）。
+      const attack = bossPlayerAttackBoosted(user.id, f);
+      if (attack + 1e-9 < bossAttackThreshold(f.level)) fail(400, 'DUEL_THRESHOLD', '人才能力不足，未达到奸商对决门槛');
+      const damage = attack;
       const bossHp = Math.max(0, row.boss_hp - damage);
       const t = now();
+      // 对决奖励（Batch 3-1，总指挥 2026-12-03 17:40 定 (a)）：每下给 Boss 血量上限/100 伙伴经验（L2 是 1，L100 是 34），10 下合计血量/10
+      const partnerExpGain = Math.max(1, Math.floor(row.boss_hp_max / 100));
+      if (f.inspire_boost) q.updFactoryBoost.run(0, t, user.id, f.factory_key);
+      addMaterial(user.id, 'partner_exp', partnerExpGain);
       if (bossHp <= 0) {
-        // 打赢：Boss +20 阅历，升 1 关，按压清零（Boss 行留 won 备查）。
+        // 打赢：Boss +20 阅历，升 1 关，按压与进度清零（Boss 行留 won 备查）；通关奖 1 小时全店总收入（与考试同口径）。
         p = grantExp(p, CFG.boss.expOnWin);
+        const cashReward = Math.floor(loadEconomy(user.id).epsTotal * 3600);
+        if (cashReward > 0) p = applyDelta(p, {cash: cashReward}, 'factory_duel_win', f.factory_key, idemKey);
         const level = f.level + 1;
-        q.updFactoryPress.run(level, 0, t, user.id, f.factory_key);
+        q.updFactoryLevelReset.run(level, 0, 0, t, user.id, f.factory_key);
         q.bossUpd.run(0, row.player_hp, 'won', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
         return {boss_hp: 0, boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'won',
-          damage: round1(damage), leveled_up: true, level, presses: 0, exp_gained: CFG.boss.expOnWin};
+          damage: round1(damage), leveled_up: true, level, presses: 0, progress: 0, exp_gained: CFG.boss.expOnWin,
+          partner_exp_gained: partnerExpGain, cash_reward: cashReward};
       }
       q.bossUpd.run(bossHp, row.player_hp, 'fighting', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
       return {boss_hp: round1(bossHp), boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'fighting',
-        damage: round1(damage), leveled_up: false, level: f.level, presses: f.presses, exp_gained: 0};
+        damage: round1(damage), leveled_up: false, level: f.level, presses: f.presses, progress: f.progress || 0, exp_gained: 0,
+        partner_exp_gained: partnerExpGain, cash_reward: 0};
     }, () => {
       const f = ensureFactory(user.id);
       const row = q.bossGet.get(user.id, CFG.factory.key, f.level);
@@ -3133,6 +3194,133 @@ export function createGame(db, {now, audit}) {
   // 与旧 Boss 端点同一套 handler（老端点保留，前端现行调用不断）；duel = attack 一次（含门槛检查）。
   function factoryBoss(user) { return bossGet(user); }
   function factoryDuel(user, b = {}) { return bossAttack(user, b); }
+
+  // ---- 工厂招工—培训—奸商对决（Batch 3-1，设计 files/batch3-factory-recruit-train-duel-design-v1.md；
+  // 总指挥 2026-12-03 17:40 定：按压先不动、新系统并行；招工扁平 N×100；对决每下给 Boss 血量上限/100；
+  // 培训经验用现成 school_exp 键；新培训与现行特训各走各的 5 次/天计数器）----
+  // 每日计数（上海日，与 game_training_daily 同口径，不同表、不同计数器）
+  function factoryDailyRow(userId) {
+    const row = q.factoryDailyGet.get(userId, dayKey(now()));
+    return row || {train_used: 0, inspire_used: 0};
+  }
+  function factoryTrainUsedToday(userId) { return factoryDailyRow(userId).train_used; }
+  function factoryInspireUsedToday(userId) { return factoryDailyRow(userId).inspire_used; }
+  function factoryStateView(user) {
+    const f = ensureFactory(user.id);
+    const frt = CFG.factoryRecruitTrain;
+    const trainUsed = factoryTrainUsedToday(user.id);
+    const inspireUsed = factoryInspireUsedToday(user.id);
+    let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
+    if (brow) brow = settleBoss(user.id, f, brow);
+    return {
+      factory_key: f.factory_key, name: CFG.factory.name, level: f.level,
+      workers: f.workers || 0, workers_cap: f.level * frt.workersPerLevel,
+      train_level: f.level, progress: f.progress || 0, progress_per_level: frt.progressPerLevel,
+      duel_threshold: round1(bossAttackThreshold(f.level)),
+      inspire_boost: f.inspire_boost || 0,
+      train_used_today: trainUsed, train_left: frt.trainDailyLimit - trainUsed, train_max: frt.trainDailyLimit,
+      inspire_used_today: inspireUsed, inspire_left: frt.inspireDailyLimit - inspireUsed, inspire_max: frt.inspireDailyLimit,
+      boss: brow ? bossView(user.id, f, brow) : null,
+    };
+  }
+  function factoryState(user) {
+    return withTx(() => { ensureProfile(user.id); return factoryStateView(user); });
+  }
+  // 招工：1 次招 count 人（默认 1），100 钞票/人（扁平）；员工数不超过 工厂等级 × 10
+  function factoryRecruit(user, b = {}) {
+    const idemKey = reqIdem(b);
+    let count = 1;
+    if (b && b.count !== undefined) {
+      if (!Number.isInteger(b.count) || b.count <= 0) fail(400, 'BAD_PARAM', '参数 count 不正确');
+      count = Math.min(b.count, 10000);
+    }
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const frt = CFG.factoryRecruitTrain;
+      const cap = f.level * frt.workersPerLevel;
+      const workers = f.workers || 0;
+      if (workers + count > cap) fail(400, 'WORKERS_CAP', `员工已满（${workers}/${cap}），先升级工厂`);
+      const cost = count * frt.recruitCostPerWorker;
+      let p = q.profile.get(user.id);
+      if (p.cash < cost) fail(400, 'CASH_SHORT', '钞票不足');
+      const t = now();
+      p = applyDelta(p, {cash: -cost}, 'factory_recruit', f.factory_key, idemKey);
+      q.updFactoryWorkers.run(workers + count, t, user.id, f.factory_key);
+      return {ok: true, factory_key: f.factory_key, workers: workers + count, workers_cap: cap, recruited: count, cost, cash: p.cash};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      return {factory_key: f.factory_key, workers: f.workers || 0, workers_cap: f.level * CFG.factoryRecruitTrain.workersPerLevel, recruited: 0, cost: 0, cash: p.cash};
+    });
+  }
+  // 培训：1 次推进 员工数 × 1 点进度（封顶 100 点），产出伙伴经验（培训等级 × 10）+ 培训经验 ×1
+  // + 心得经验 ×1 + 培训币 ×1；每天最多 5 次（独立计数器，不占现行特训 5 次）。
+  // 进度满 100 点即开 Boss 战（与按压满 120 次同门，Boss 赢了升关、进度清零）。
+  function factoryTrain(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const frt = CFG.factoryRecruitTrain;
+      const used = factoryTrainUsedToday(user.id);
+      if (used >= frt.trainDailyLimit) fail(400, 'DAILY_LIMIT', '今日培训次数已用完（每天 5 次）');
+      const cost = f.level * frt.trainCostPerLevel;
+      let p = q.profile.get(user.id);
+      if (p.cash < cost) fail(400, 'CASH_SHORT', '钞票不足');
+      const t = now();
+      p = applyDelta(p, {cash: -cost}, 'factory_train', f.factory_key, idemKey);
+      q.factoryDailyBump.run(user.id, dayKey(now()), 1, 0);
+      const partnerExp = f.level * frt.trainPartnerExpPerLevel;
+      addMaterial(user.id, 'partner_exp', partnerExp);
+      addMaterial(user.id, 'school_exp', 1);
+      addMaterial(user.id, 'insight_exp', 1);
+      addMaterial(user.id, 'train_coin', 1);
+      const progress = Math.min(frt.progressPerLevel, (f.progress || 0) + (f.workers || 0));
+      q.updFactoryProgress.run(progress, t, user.id, f.factory_key);
+      let bossGate = false;
+      if (progress >= frt.progressPerLevel) {
+        const brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
+        if (!brow) ensureBossRow(user.id, f);
+        bossGate = true;
+      }
+      return {ok: true, factory_key: f.factory_key, level: f.level, progress, progress_per_level: frt.progressPerLevel,
+        workers: f.workers || 0, partner_exp_gained: partnerExp, school_exp_gained: 1, insight_exp_gained: 1, train_coin_gained: 1,
+        train_used_today: used + 1, train_left: frt.trainDailyLimit - used - 1, boss_gate: bossGate, cash: p.cash};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      const used = factoryTrainUsedToday(user.id);
+      return {factory_key: f.factory_key, level: f.level, progress: f.progress || 0, progress_per_level: CFG.factoryRecruitTrain.progressPerLevel,
+        workers: f.workers || 0, partner_exp_gained: 0, school_exp_gained: 0, insight_exp_gained: 0, train_coin_gained: 0,
+        train_used_today: used, train_left: CFG.factoryRecruitTrain.trainDailyLimit - used, boss_gate: (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel, cash: p.cash};
+    });
+  }
+  // 鼓舞：1,000 钞票/次，临时 +10% 攻击力，下一次对决（手动或年卡自动）用掉清零；每天最多 3 次。
+  function factoryInspire(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const f = ensureFactory(user.id);
+      const frt = CFG.factoryRecruitTrain;
+      const used = factoryInspireUsedToday(user.id);
+      if (used >= frt.inspireDailyLimit) fail(400, 'DAILY_LIMIT', '今日鼓舞次数已用完（每天 3 次）');
+      let p = q.profile.get(user.id);
+      if (p.cash < frt.inspireCost) fail(400, 'CASH_SHORT', '钞票不足');
+      const t = now();
+      p = applyDelta(p, {cash: -frt.inspireCost}, 'factory_inspire', f.factory_key, idemKey);
+      q.factoryDailyBump.run(user.id, dayKey(now()), 0, 1);
+      q.updFactoryBoost.run(frt.inspireBoostPct, t, user.id, f.factory_key);
+      return {ok: true, factory_key: f.factory_key, attack_boost: frt.inspireBoostPct, expires_at: null,
+        inspire_used_today: used + 1, inspire_left: frt.inspireDailyLimit - used - 1, cash: p.cash};
+    }, () => {
+      const f = ensureFactory(user.id);
+      const p = q.profile.get(user.id);
+      const used = factoryInspireUsedToday(user.id);
+      return {factory_key: f.factory_key, attack_boost: f.inspire_boost || 0, expires_at: null,
+        inspire_used_today: used, inspire_left: CFG.factoryRecruitTrain.inspireDailyLimit - used, cash: p.cash};
+    });
+  }
 
   // 商战六人阵容 + 绝活（时光 V3 §2.2，第二批 2.2；用户 2026-12-03 13:10 定）。
   // 对手 PvE 段位 ladder；出战 6 名人才比总能力 + 绝活；挑战机会上限 1 次，6 小时恢复 1 次，挑战卡可顶 1 次。
@@ -3278,6 +3466,37 @@ export function createGame(db, {now, audit}) {
       return {...warView(user.id, row), result: 'replayed'};
     });
   }
+  // 背包直接用挑战卡（主聊 2026-12-03 派单；前端 backpack.js 早已接 POST /api/game/war/challenge-card，
+  // 后端一直没有这个口，live 点“使用” 404）：耗 1 张挑战卡、机会空着时顶 1 次；
+  // 机会已满（1/1）时 400 WAR_CHANCE_FULL、不扣卡；与 challenge 的 use_card 同语义
+  //（卡不动 6 小时恢复计时）。回包顶层带 challenges（前端 toast 拼“当前 X 次”）。
+  function warChallengeCard(user, b = {}) {
+    const idemKey = reqIdem(b);
+    ensureProfile(user.id);
+    // 先跑懒恢复（在写事务外跑：恢复要落库；若放事务里、随后因“机会已满”抛错，
+    // 事务回滚会把恢复也撤销掉，库里机会仍是 0——测试 ⑤ 抓到的真 bug）。
+    // 机会其实已恢复到点、只是还没懒恢复时，须按“满”报，不应白扣一张卡。
+    warLazy(user.id, ensureWar(user.id));
+    return writeOp(user.id, idemKey, () => {
+      const row = ensureWar(user.id);
+      if (row.challenges >= CFG.war.challengesMax) {
+        fail(400, 'WAR_CHANCE_FULL', '挑战机会已满，无需使用挑战卡');
+      }
+      const card = q.material.get(user.id, 'challenge_card');
+      if (!card || card.count < 1) fail(400, 'WAR_CARD_SHORT', '挑战卡不足');
+      addMaterial(user.id, 'challenge_card', -1);
+      row.challenges += 1;
+      // 卡不动恢复计时：next_recover_at 原样保留；下次出战耗掉机会时，challenge 会重设 6 小时计时。
+      warSave(row);
+      recordLedger(user.id, 'war_challenge_card', null, idemKey, '使用挑战卡 +1 挑战机会');
+      const left = q.material.get(user.id, 'challenge_card');
+      return {challenges: row.challenges, challenges_max: CFG.war.challengesMax,
+        next_recover_at: row.next_recover_at, challenge_card: left ? left.count : 0};
+    }, () => {
+      const row = ensureWar(user.id);
+      return {...warView(user.id, row), result: 'replayed'};
+    });
+  }
   function warSkillUpgrade(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
@@ -3393,13 +3612,15 @@ export function createGame(db, {now, audit}) {
     //（boss_gate 月卡/无年卡卡在门、boss_stuck 玩家血归零、boss_threshold 攻击力未达门槛、cash_short 钞票不够）。
     let boss = null;
     const f = q.factoryGet.get(userId, CFG.factory.key);
-    if (f && f.presses >= CFG.factory.pressesPerLevel) {
+    // 开门（Batch 3-1 并行）：按压满 120 次 或 培训进度满 100 点，任一到门即显示 Boss 态
+    const atBossGate = f && (f.presses >= CFG.factory.pressesPerLevel || (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel);
+    if (f && atBossGate) {
       let brow = q.bossGet.get(userId, CFG.factory.key, f.level);
       if (brow) { brow = settleBoss(userId, f, brow); boss = bossView(userId, f, brow); }
     }
     let pausedReason = null;
     if (interval > 0 && enabled && f) {
-      if (f.presses >= CFG.factory.pressesPerLevel && boss && boss.status !== 'won') {
+      if (atBossGate && boss && boss.status !== 'won') {
         if (boss.status === 'stuck') pausedReason = 'boss_stuck';
         else if (!cards.yearly) pausedReason = 'boss_gate';
         else if (!boss.threshold_met) pausedReason = 'boss_threshold';
@@ -4323,13 +4544,17 @@ export function createGame(db, {now, audit}) {
       // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
       const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku);
       if (mallItem) {
+        // 批量购买（2026-12-03，后端二号；前端滑块等这口）：count 默认 1，必须是正整数；
+        // 已买 + count 超当日剩余限购 → LIMIT_REACHED，不扣费；扣 count×单价、到账 count 件。
+        const count = b && b.count != null ? Number(b.count) : 1;
+        if (!Number.isInteger(count) || count < 1) fail(400, 'BAD_COUNT', '购买数量不合法');
         const isDiamond = mallItem.price_diamond != null;
         const isCash = mallItem.price_cash != null;
         const isGuild = mallItem.price_guild_coin != null;
         const isBanquetItem = CFG.banquetShop.some(x => x.sku === sku);
         const key = shopPeriodKey(mallItem.limit.period, now());
         const bought = q.storePurchaseGet.get(user.id, sku, key);
-        if (bought && bought.count >= mallItem.limit.count) {
+        if ((bought ? bought.count : 0) + count > mallItem.limit.count) {
           const msg = mallItem.limit.period === 'weekly' ? '本周已达限购' : mallItem.limit.period === 'monthly' ? '本月已达限购' : '今日已达限购';
           fail(400, 'LIMIT_REACHED', msg);
         }
@@ -4343,42 +4568,46 @@ export function createGame(db, {now, audit}) {
         } else if (!isDiamond && !isCash && q.staffCount.get(user.id).n < 3) fail(400, 'WAR_LOCKED', '拥有 3 名以上人才可解锁商战');
         let wroteLedger = false;
         if (isDiamond) {
-          if (p.diamond < mallItem.price_diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
-          p = applyDelta(p, {diamond: -mallItem.price_diamond, cash: mallItem.contents.cash || 0}, 'store_buy', sku, idemKey, {admin: true});
+          if (p.diamond < mallItem.price_diamond * count) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+          p = applyDelta(p, {diamond: -mallItem.price_diamond * count, cash: (mallItem.contents.cash || 0) * count}, 'store_buy', sku, idemKey, {admin: true});
           wroteLedger = true;
         } else if (isCash) {
-          p = applyDelta(p, {cash: -mallItem.price_cash}, 'store_buy', sku, idemKey); // 钞票不足 → INSUFFICIENT_CASH
+          p = applyDelta(p, {cash: -mallItem.price_cash * count}, 'store_buy', sku, idemKey); // 钞票不足 → INSUFFICIENT_CASH
           wroteLedger = true;
         } else if (isGuild) {
           const have = q.material.get(user.id, 'club_coin');
-          if (!have || have.count < mallItem.price_guild_coin) fail(400, 'INSUFFICIENT_GUILD_COIN', '会馆币不足');
-          addMaterial(user.id, 'club_coin', -mallItem.price_guild_coin);
+          if (!have || have.count < mallItem.price_guild_coin * count) fail(400, 'INSUFFICIENT_GUILD_COIN', '会馆币不足');
+          addMaterial(user.id, 'club_coin', -mallItem.price_guild_coin * count);
           if (mallItem.contents.diamond) {
-            p = applyDelta(p, {diamond: mallItem.contents.diamond}, 'store_buy', sku, idemKey, {admin: true});
+            p = applyDelta(p, {diamond: mallItem.contents.diamond * count}, 'store_buy', sku, idemKey, {admin: true});
             wroteLedger = true;
           }
         } else if (isBanquetItem) {
           const have = q.material.get(user.id, 'banquet_coin');
-          if (!have || have.count < mallItem.price_banquet_coin) fail(400, 'INSUFFICIENT_BANQUET_COIN', '宴会币不足');
-          addMaterial(user.id, 'banquet_coin', -mallItem.price_banquet_coin);
+          if (!have || have.count < mallItem.price_banquet_coin * count) fail(400, 'INSUFFICIENT_BANQUET_COIN', '宴会币不足');
+          addMaterial(user.id, 'banquet_coin', -mallItem.price_banquet_coin * count);
         } else {
           const have = q.material.get(user.id, 'war_coin');
-          if (!have || have.count < mallItem.price_war_coin) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
-          addMaterial(user.id, 'war_coin', -mallItem.price_war_coin);
+          if (!have || have.count < mallItem.price_war_coin * count) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
+          addMaterial(user.id, 'war_coin', -mallItem.price_war_coin * count);
           if (mallItem.contents.diamond) {
-            p = applyDelta(p, {diamond: mallItem.contents.diamond}, 'store_buy', sku, idemKey, {admin: true});
+            p = applyDelta(p, {diamond: mallItem.contents.diamond * count}, 'store_buy', sku, idemKey, {admin: true});
             wroteLedger = true;
           }
         }
-        if (mallItem.contents.materials) grantMaterials(user.id, mallItem.contents.materials);
+        if (mallItem.contents.materials) {
+          const mats = {};
+          for (const [k, c] of Object.entries(mallItem.contents.materials)) mats[k] = c * count;
+          grantMaterials(user.id, mats);
+        }
         if (mallItem.contents.title) {
           const t = mallItem.contents.title;
           if (t.days) grantTitleWithExpiry(user.id, t.name, now() + t.days * 86400 * 1000);
           else grantTitle(user.id, t.name);
         }
         if (!wroteLedger) recordLedger(user.id, 'store_buy', sku, idemKey);
-        q.storePurchaseBump.run(user.id, sku, key, 1, now());
-        return {sku, balances: {...balancesOf(q.profile.get(user.id)), ...shopCoinBalances(user.id)}, purchases: purchaseEcho(user.id, sku)};
+        q.storePurchaseBump.run(user.id, sku, key, count, now());
+        return {sku, count, balances: {...balancesOf(q.profile.get(user.id)), ...shopCoinBalances(user.id)}, purchases: purchaseEcho(user.id, sku)};
       }
       fail(404, 'BAD_SKU', '商品不存在');
     }, () => {
@@ -4651,7 +4880,7 @@ export function createGame(db, {now, audit}) {
     const nick = id => names.get(id) || ('用户' + id);
     // 增量口径（时光 V3 §2）：有快照 → 榜单积分 = 当前值 − 快照值；无快照 → 绝对值老口径（基线全 0，与现行值一字不差）。
     const snap = roundSnapshotMap();
-    const base = uid => (snap && snap[uid]) || {mall_level: 0, assets: 0, popularity: 0, eps: 0};
+    const base = uid => (snap && snap[uid]) || {mall_level: 0, assets: 0, popularity: 0, eps: 0, ability: 0, charm: 0};
     if (board === 'income') {
       const rows = [];
       for (const {user_id, level} of q.profileIds.all()) {
@@ -4660,7 +4889,27 @@ export function createGame(db, {now, audit}) {
       rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
       return assignRanks(rows, r => r.value);
     }
+    if (board === 'ability') {
+      // 能力榜（2026-12-03 用户定，从第 2 轮起）：人才总能力涨幅 = 当前总能力 − 开轮时总能力；
+      // 无快照（第 1 轮）→ 绝对值老口径。人才总能力 = 所有已获得人才的能力值之和（loadEconomy，含未派驻/休假中）。
+      const rows = [];
+      for (const {user_id, level} of q.profileIds.all()) {
+        rows.push({user_id, nickname: nick(user_id), value: loadEconomy(user_id).totalAbility - (base(user_id).ability || 0), level});
+      }
+      rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
+      return assignRanks(rows, r => r.value);
+    }
+    if (board === 'charm') {
+      // 魅力榜（2026-12-03 用户定，从第 2 轮起）：艺人魅力涨幅 = 当前艺人魅力总值 − 开轮时总值；无快照 → 绝对值老口径。
+      const rows = [];
+      for (const {user_id, level} of q.profileIds.all()) {
+        rows.push({user_id, nickname: nick(user_id), value: q.artistCharmTotal.get(user_id).n - (base(user_id).charm || 0), level});
+      }
+      rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
+      return assignRanks(rows, r => r.value);
+    }
     if (board === 'friends') {
+      // 好友榜遗留：只供第 1 轮结算用（第 1 轮 boards 含 friends）；新轮次不开好友榜。
       // 好友榜是每人自己的朋友圈：自己 + 已接受的 VEXO 双向好友（拉黑的排除），只排玩过游戏的（有档案才有人气值）
       // value 口径 = 人气值（契约 §A17：好友排行只排好友、按人气值；与人气榜同一数，取自 boardMallAll 的实时人气公式）
       // 增量口径：每人的分数 = 自己当前人气 − 自己开轮时人气（快照按人记，不按圈记）。
@@ -4689,7 +4938,7 @@ export function createGame(db, {now, audit}) {
     return assignRanks(rows, r => r.value);
   }
   // 按名次取奖励档（档 = 第一个 maxRank >= 名次的档）；每榜读自己的表（分开 V1），
-  // 100 名外读该榜 beyond（公共三榜钞票 10,000，好友榜钞票 1,000）；未知榜名兜底读商场榜。
+  // 100 名外读该榜 beyond（五榜各钞票 10,000）；未知榜名兜底读商场榜。
   // 档位表：默认读当前生效档位（store #42–#43 优先、CFG V6 默认值兜底）；结算传轮次快照（#32 开轮时写进 rewards_json）。
   function rewardForRank(rank, board, rewards) {
     const r = rewards || effectiveRewards();
@@ -4730,14 +4979,16 @@ export function createGame(db, {now, audit}) {
     return parts.join('、');
   }
   // 开轮快照（时光 V3 §2，迁移 101）：记开轮时每人各榜指标的当前值，供纯增量计分用。
-  // 形状 {user_id: {mall_level, assets, popularity, eps}}（eps 存原始精度，读榜时再 round4）。
-  // 只在开轮时算一次（管理端动作，低频）；epsTotal 经 loadEconomy 现算。
+  // 形状 {user_id: {mall_level, assets, popularity, eps, ability, charm}}（eps 存原始精度，读榜时再 round4；
+  // ability = 人才总能力（loadEconomy.totalAbility），charm = 艺人魅力总值（game_artists.charm 之和）；2026-12-03 能力榜/魅力榜加）。
+  // 只在开轮时算一次（管理端动作，低频）；epsTotal/ability 经 loadEconomy 现算。
   function buildRoundSnapshot() {
     const snap = {};
     const mall = new Map(q.boardMallAll.all().map(r => [r.user_id, r]));
     for (const {user_id} of q.profileIds.all()) {
       const m = mall.get(user_id) || {mall_level: 1, assets: 0, popularity: 0};
-      snap[user_id] = {mall_level: m.mall_level, assets: m.assets, popularity: m.popularity, eps: loadEconomy(user_id).epsTotal};
+      const eco = loadEconomy(user_id);
+      snap[user_id] = {mall_level: m.mall_level, assets: m.assets, popularity: m.popularity, eps: eco.epsTotal, ability: eco.totalAbility, charm: q.artistCharmTotal.get(user_id).n};
     }
     return snap;
   }
@@ -4759,6 +5010,7 @@ export function createGame(db, {now, audit}) {
     for (const board of boards) {
       let ranked = 0, mailed = 0, vbIssued = 0, top = null;
       if (board === 'friends') {
+        // 遗留：第 1 轮结算用（第 1 轮 boards 含 friends）；新轮次不开好友榜。
         // 好友榜按每人自己的朋友圈结算：逐人算排名发奖
         // 好友榜没有全服统一的前 N 名——top 记 null（各人上轮名次见自己的结算邮件）
         for (const {user_id} of q.profileIds.all()) {
@@ -4826,7 +5078,7 @@ export function createGame(db, {now, audit}) {
   // ---- 20. 排行榜查询（契约 V1.4 #20）----
   function leaderboard(user, query = {}) {
     const board = String(query.board || 'mall');
-    if (!CFG.leaderboardBoards.includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 mall|popularity|income|friends');
+    if (!CFG.leaderboardBoards.includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 mall|popularity|income|ability|charm');
     maybeSettleRounds();
     ensureProfile(user.id);
     const rows = computeBoard(board, user.id);
@@ -4910,7 +5162,7 @@ export function createGame(db, {now, audit}) {
     });
   }
   // ---- 管理端：排行榜开轮（本批新设计，契约 V1.5 待策划正式写入口径）----
-  // 入参 boards（可选，默认 4 榜全上）+ 轮次时间（starts_at / ends_at / duration_days，可选，默认现在起 3 天，时光 V3 §1）。
+  // 入参 boards（可选，默认 5 榜全上）+ 轮次时间（starts_at / ends_at / duration_days，可选，默认现在起 3 天，时光 V3 §1）。
   // 同一时间只能有一轮进行中；开新轮前先把到期的旧轮结掉（同一轮只结一次）。
   // 开轮时写 start_snapshot（时光 V3 §2，迁移 101）：记每人各榜指标当前值，供纯增量计分；第 1 轮开轮时无此列，不回填。
   function leaderboardStartRound(admin, b = {}, ip = '') {
@@ -4919,7 +5171,7 @@ export function createGame(db, {now, audit}) {
     if (b.boards == null) boards = [...CFG.leaderboardBoards];
     else if (Array.isArray(b.boards)) boards = [...new Set(b.boards.map(String))];
     else fail(400, 'BAD_BOARD', 'boards 须为数组');
-    if (!boards.length || boards.some(x => !CFG.leaderboardBoards.includes(x))) fail(400, 'BAD_BOARD', 'boards 只能是 mall|popularity|income|friends 的子集');
+    if (!boards.length || boards.some(x => !CFG.leaderboardBoards.includes(x))) fail(400, 'BAD_BOARD', 'boards 只能是 mall|popularity|income|ability|charm 的子集');
     const durationDays = b.duration_days == null ? CFG.leaderboardRoundDays : Number(b.duration_days);
     if (!Number.isFinite(durationDays) || durationDays <= 0) fail(400, 'BAD_PARAM', 'duration_days 须为正数');
     const startsAt = b.starts_at == null ? now() : Number(b.starts_at);
@@ -5312,7 +5564,7 @@ export function createGame(db, {now, audit}) {
         charm: a.charm, stars: starsOf(a.charm), works_count: q.worksCountByArtist.get(user.id, a.artist_key).n};
     });
     const works = q.worksByUser.all(user.id).map(w => ({work_id: w.id, artist_key: w.artist_key, script_key: w.script_key,
-      stars: w.stars, income: w.income, supporting: JSON.parse(w.supporting_json || '[]')}));
+      stars: w.stars, income: w.income, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}));
     return {artists, works};
   }
   function filmShoot(user, b = {}) {
@@ -5322,27 +5574,40 @@ export function createGame(db, {now, audit}) {
     const scriptKey = b && typeof b.script_key === 'string' ? b.script_key.trim() : 'small';
     const script = CFG.film.scripts[scriptKey];
     if (!script) fail(400, 'BAD_SCRIPT', '剧本不存在');
+    // 槽位（拍戏 V1.2 §5.3）：不传默认 1 号；槽位号须为 1–12 的整数。
+    const slot = b && b.slot != null ? Number(b.slot) : 1;
+    if (!Number.isInteger(slot) || slot < 1 || slot > 12) fail(400, 'BAD_SLOT', '槽位不存在');
     return writeOp(user.id, idemKey, () => {
       const row = q.artistOne.get(user.id, artistKey);
       if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      // 未解锁的槽位不能拍（先于胶卷校验，失败不耗胶卷）。
+      const slotState = filmSlotsState(user.id).slots.find(s => s.slot === slot);
+      if (!slotState.unlocked) fail(400, 'SLOT_LOCKED', '该摄影棚尚未解锁');
       // 胶卷（P1 ③，item-usage-v1.md §一 + 拍戏机制 V1.2）：拍 1 部戏耗胶卷 ×1，无则 FILM_ROLL_SHORT。
       // 行为变更：此前 shoot 不耗胶卷；用户现 0 胶卷，拍戏会开始失败（来源：会馆店 ×5/100 会馆币、宴会店 ×1/5 宴会币；
       // 设计说的影视城商店 500 钞票那路代码里没有，缺口已报回主聊）。
       const film = q.material.get(user.id, 'film_roll');
       if (!film || film.count < 1) fail(400, 'FILM_ROLL_SHORT', '胶卷不足');
       addMaterial(user.id, 'film_roll', -1);
-      // 配角：V1.2 §五，从其他已拥有艺人里均匀随机抽最多 2 名（不足 3 名有几名配几名；配角魅力不进公式）
-      const others = q.artistsAll.all(user.id).filter(a => a.artist_key !== artistKey);
-      const supporting = [];
-      while (supporting.length < 2 && others.length) {
-        supporting.push(others.splice(randomInt(others.length), 1)[0].artist_key);
+      // 配角（V1.2 §五 + 配角接口）：优先用定下来的配角（game_film_cast，显示的 = 拍的；主演若在配角里则去掉，不补抽）；
+      // 没有定角时才随机抽（与旧行为一致：从其他已拥有艺人里均匀随机抽最多 2 名，不足 3 名有几名配几名；配角魅力不进公式）。
+      const storedCast = q.filmCastOne.get(user.id);
+      let supporting;
+      if (storedCast && storedCast.script_key === scriptKey) {
+        supporting = JSON.parse(storedCast.supporting_json || '[]').filter(k => k !== artistKey);
+      } else {
+        const others = q.artistsAll.all(user.id).filter(a => a.artist_key !== artistKey);
+        supporting = [];
+        while (supporting.length < 2 && others.length) {
+          supporting.push(others.splice(randomInt(others.length), 1)[0].artist_key);
+        }
       }
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), scriptKey);
       const {income, stars} = filmIncome(row, script.mult, supporting.length, 0, deptPct);
       // 魅力得数（建议值，主聊 2026-12-02 04:40 批为准数）：基础 +10、每星 +10；0 星艺人也 +10，不会卡死在 0 魅力。
       const charmGained = CFG.film.charmGainBase + CFG.film.charmGainPerStar * stars;
       const t = now();
-      const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t).lastInsertRowid;
+      const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t, slot).lastInsertRowid;
       q.updArtistCharm.run(row.charm + charmGained, user.id, artistKey);
       grantMaterials(user.id, {promo_exp: CFG.bond.promoExpPerFilm}); // 羁绊 2.3：每拍 1 部戏 +10 宣传经验
       // 拍戏收入进钞票、计入 total_earned（与店铺收钱同口径）；成本/冷却/胶卷按 V1.2 压点系统另批，本骨架 shoot 暂无成本。
@@ -5354,13 +5619,13 @@ export function createGame(db, {now, audit}) {
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
+        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), w.script_key);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]')}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
+        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
     });
   }
   function filmPromote(user, b = {}) {
@@ -5441,6 +5706,138 @@ export function createGame(db, {now, audit}) {
       return {dept_key: deptKey, name: def.name, level, bonus_pct: Math.round(def.rate * 100) * level,
         cash: p.cash, diamond: p.diamond,
         upgrade_cost_next: level >= cfg.maxLevel ? null : {cash: level * cfg.costCashPerLevel, diamond: level * cfg.costDiamondPerLevel}};
+    });
+  }
+
+  // ---- 拍摄槽位（拍戏 V1.2 §5.3，12 个槽位；2026-12-03 后端一号）----
+  // 注意：当前 shoot 是即时结算（按压系统未落地），槽位不占位——拍完即空闲；槽位只作解锁/选择校验。
+  // 按压系统落地后，槽位占用需另加进行中作品态（以 game_works.slot 为准）。
+  const filmSlotDef = n => CFG.filmSlots.slots.find(s => s.slot === n) || null;
+  const filmingPaidFlags = row => [2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (row && row['slot_' + n + '_paid']) ? 1 : 0);
+  function filmSlotsState(userId) {
+    const p = ensureProfile(userId);
+    const cards = activeCards(p);
+    const row = q.filmingOne.get(userId);
+    const paid = filmingPaidFlags(row);
+    const slots = CFG.filmSlots.slots.map(def => {
+      let unlocked;
+      if (def.unlock === 'free') unlocked = true;
+      else if (def.unlock === 'monthly') unlocked = !!cards.monthly;
+      else if (def.unlock === 'yearly') unlocked = !!cards.yearly;
+      else unlocked = p.level >= def.level && paid[def.slot - 2] === 1; // 身份到级 + 已付费才亮
+      return {slot: def.slot, name: def.name, unlock: def.unlock,
+        required_level: def.level || null,
+        cost: def.unlock === 'level' ? {cash: def.costCash, diamond: def.costDiamond} : null,
+        paid: def.unlock === 'level' ? paid[def.slot - 2] === 1 : null,
+        unlocked};
+    });
+    return {slots, identity_level: p.level,
+      unlocked_count: slots.filter(s => s.unlocked).length,
+      cards: {monthly: !!cards.monthly, yearly: !!cards.yearly}};
+  }
+  function filmSlotsRead(user) {
+    requireFeature('film');
+    return filmSlotsState(user.id);
+  }
+  function filmSlotsUnlock(user, b = {}) {
+    requireFeature('film');
+    const idemKey = reqIdem(b);
+    const slot = Number(b && b.slot);
+    const def = filmSlotDef(slot);
+    if (!def || !Number.isInteger(slot)) fail(400, 'BAD_SLOT', '槽位不存在');
+    if (def.unlock === 'free') fail(400, 'BAD_SLOT', '一号摄影棚初始免费，无需解锁');
+    if (def.unlock === 'monthly' || def.unlock === 'yearly') fail(400, 'BAD_SLOT', '月卡/年卡槽位靠卡生效，无需解锁');
+    return writeOp(user.id, idemKey, () => {
+      const p0 = ensureProfile(user.id);
+      if (p0.level < def.level) fail(400, 'LEVEL_NOT_REACHED', `身份未到 ${def.level} 级`);
+      const row = q.filmingOne.get(user.id);
+      if (filmingPaidFlags(row)[slot - 2] === 1) fail(400, 'SLOT_ALREADY_UNLOCKED', '该槽位已解锁');
+      const payWith = b.pay_with === 'diamond' ? 'diamond' : 'cash';
+      let p = p0;
+      if (payWith === 'diamond') {
+        if (p.diamond < def.costDiamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+        p = applyDelta(p, {diamond: -def.costDiamond}, 'film_slot_unlock', 'slot_' + slot, idemKey);
+      } else {
+        if (p.cash < def.costCash) fail(400, 'CASH_SHORT', '钞票不足');
+        p = applyDelta(p, {cash: -def.costCash}, 'film_slot_unlock', 'slot_' + slot, idemKey);
+      }
+      const flags = filmingPaidFlags(row);
+      flags[slot - 2] = 1;
+      q.filmingUpsert.run(user.id, ...flags, row ? row.lead_change_total : 0, now());
+      return {slot, name: def.name, unlocked: true, cash: p.cash, diamond: p.diamond,
+        slots: filmSlotsState(user.id).slots};
+    }, () => {
+      const p = q.profile.get(user.id);
+      return {slot, name: def.name, unlocked: true, cash: p.cash, diamond: p.diamond,
+        slots: filmSlotsState(user.id).slots};
+    });
+  }
+
+  // ---- 配角接口（拍戏 V1.2 §5.1/§5.2，2026-12-03 后端一号）----
+  // 规则：打开拍摄现场页/选定剧本时定配角——从除主演外已拥有艺人里均匀随机抽最多 2 名（只有 1 名艺人时 0 名）。
+  // 主演更换不重随（只换主演，配角不动；新主演若在配角里，老主演换进该配角位）；换剧本重随（另抽一套）。
+  // 定下来的配角存在 game_film_cast（单行/人，只记当前剧本）；filmShoot 优先用它（显示的 = 拍的），没有才随机抽。
+  // 注意：拍完不清空定角——同一剧本再次打开仍是同一套配角，直到换剧本才重随（派单只定了“换剧本重随”这一个重随触发；
+  // 若用户要“每拍完一部就重抽”，改 filmShoot 成功后删 game_film_cast 行即可，见契约 §A31 旗标）。
+  const filmCastArtistView = a => {
+    const def = CFG.artistRoster.find(x => x.key === a.artist_key);
+    const t = CFG.artistTiers[a.tier] || CFG.artistTiers[1];
+    return {artist_key: a.artist_key, name: def ? def.name : a.artist_key, tier: a.tier, tier_name: t.name,
+      charm: a.charm, stars: starsOf(a.charm)};
+  };
+  function filmDrawSupporting(userId, leadKey) {
+    const others = q.artistsAll.all(userId).filter(a => a.artist_key !== leadKey);
+    const supporting = [];
+    while (supporting.length < 2 && others.length) {
+      supporting.push(others.splice(randomInt(others.length), 1)[0].artist_key);
+    }
+    return supporting;
+  }
+  function filmCastRead(user, b = {}) {
+    requireFeature('film');
+    const scriptKey = b && typeof b.script_key === 'string' ? b.script_key.trim() : 'small';
+    const script = CFG.film.scripts[scriptKey];
+    if (!script) fail(400, 'BAD_SCRIPT', '剧本不存在');
+    const artistKey = b && typeof b.artist_key === 'string' ? b.artist_key.trim() : '';
+    return writeOp(user.id, reqIdem(b), () => {
+      const owned = q.artistsAll.all(user.id);
+      if (!owned.length) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有艺人');
+      let leadKey = artistKey;
+      if (leadKey && !owned.some(a => a.artist_key === leadKey)) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      const stored = q.filmCastOne.get(user.id);
+      // 同剧本已有定角：直接返回（主演更换不重随）。
+      if (stored && stored.script_key === scriptKey) {
+        let supporting = JSON.parse(stored.supporting_json || '[]');
+        let lead = stored.lead_key;
+        if (leadKey && leadKey !== lead) {
+          // 换主演：新主演若在配角里，老主演换进该配角位（不重随）；否则配角原样不动。
+          const idx = supporting.indexOf(leadKey);
+          if (idx >= 0) supporting = supporting.map((k, i) => (i === idx ? lead : k));
+          lead = leadKey;
+          q.filmCastUpsert.run(user.id, scriptKey, lead, JSON.stringify(supporting), now());
+        }
+        const leadRow = owned.find(a => a.artist_key === lead);
+        return {script_key: scriptKey,
+          lead: leadRow ? filmCastArtistView(leadRow) : null,
+          supporting: supporting.map(k => owned.find(a => a.artist_key === k)).filter(Boolean).map(filmCastArtistView)};
+      }
+      // 无定角或换了剧本：重随一套（换剧本重随）。
+      if (!leadKey) leadKey = owned[randomInt(owned.length)].artist_key;
+      const supporting = filmDrawSupporting(user.id, leadKey);
+      q.filmCastUpsert.run(user.id, scriptKey, leadKey, JSON.stringify(supporting), now());
+      const leadRow = owned.find(a => a.artist_key === leadKey);
+      return {script_key: scriptKey,
+        lead: leadRow ? filmCastArtistView(leadRow) : null,
+        supporting: supporting.map(k => owned.find(a => a.artist_key === k)).filter(Boolean).map(filmCastArtistView)};
+    }, () => {
+      const stored = q.filmCastOne.get(user.id);
+      const owned = q.artistsAll.all(user.id);
+      if (!stored || stored.script_key !== scriptKey) return {script_key: scriptKey, lead: null, supporting: []};
+      const supporting = JSON.parse(stored.supporting_json || '[]');
+      const leadRow = owned.find(a => a.artist_key === stored.lead_key);
+      return {script_key: scriptKey,
+        lead: leadRow ? filmCastArtistView(leadRow) : null,
+        supporting: supporting.map(k => owned.find(a => a.artist_key === k)).filter(Boolean).map(filmCastArtistView)};
     });
   }
 
@@ -5850,11 +6247,16 @@ export function createGame(db, {now, audit}) {
   function rewardsWrite(admin, b = {}, ip = '') {
     const idemKey = reqIdem(b);
     const board = b.board == null ? 'all' : String(b.board);
-    if (!['all', 'mall', 'popularity', 'income', 'friends'].includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 all/mall/popularity/income/friends');
+    if (!['all', 'mall', 'popularity', 'income', 'ability', 'charm'].includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 all/mall/popularity/income/ability/charm');
     const cur = effectiveRewards();
-    const next = {mall: cur.mall, popularity: cur.popularity, income: cur.income, friends: cur.friends,
-      beyond: {mall: cur.beyond.mall, popularity: cur.beyond.popularity, income: cur.beyond.income, friends: cur.beyond.friends}};
-    const BOARDS = ['mall', 'popularity', 'income', 'friends'];
+    // next 从当前生效表抄 5 榜（旧形状的 cur 缺 ability/charm 时用默认值补，防止旧管理端存表把新榜写丢）。
+    const d = DEFAULT_REWARDS();
+    const next = {mall: cur.mall || d.mall, popularity: cur.popularity || d.popularity, income: cur.income || d.income,
+      ability: cur.ability || d.ability, charm: cur.charm || d.charm,
+      beyond: {mall: (cur.beyond && cur.beyond.mall) || d.beyond.mall, popularity: (cur.beyond && cur.beyond.popularity) || d.beyond.popularity,
+        income: (cur.beyond && cur.beyond.income) || d.beyond.income,
+        ability: (cur.beyond && cur.beyond.ability) || d.beyond.ability, charm: (cur.beyond && cur.beyond.charm) || d.beyond.charm}};
+    const BOARDS = ['mall', 'popularity', 'income', 'ability', 'charm'];
     if (board === 'all') {
       // 旧管理端兼容：public 一次写三榜（旧“改一个 = 三榜同步改”）；新管理端传各榜自己的键，优先于 public。
       if (b.public != null) { validateTierList(b.public); checkVbSize(b.public, b.confirm_over_limit); next.mall = next.popularity = next.income = b.public; }
@@ -5907,7 +6309,7 @@ export function createGame(db, {now, audit}) {
         active: active ? {id: active.id, boards: JSON.parse(active.boards || '[]'), ends_at: active.ends_at} : null,
         last_settled: last ? {id: last.id, settled_at: last.settled_at, mails_issued: q.mailCountByRound.get(last.id).n} : null,
       },
-      leaderboard: {mall: top('mall'), popularity: top('popularity'), income: top('income')},
+      leaderboard: {mall: top('mall'), popularity: top('popularity'), income: top('income'), ability: top('ability'), charm: top('charm')},
     };
   }
 
@@ -6410,7 +6812,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, warChallenge, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, factoryState, factoryRecruit, factoryTrain, factoryInspire, warChallenge, warChallengeCard, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume, shopExpandRead, shopExpand,
     touchOnline,
@@ -6419,7 +6821,7 @@ export function createGame(db, {now, audit}) {
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
-    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
+    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, filmCastRead, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
