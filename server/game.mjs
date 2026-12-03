@@ -204,6 +204,7 @@ export function createGame(db, {now, audit}) {
     deptAll: db.prepare('SELECT dept_key, level FROM game_film_departments WHERE user_id=?'), // 影视推广部门 2.4
     deptOne: db.prepare('SELECT level FROM game_film_departments WHERE user_id=? AND dept_key=?'),
     deptIns: db.prepare('INSERT INTO game_film_departments(user_id,dept_key,level) VALUES(?,?,?) ON CONFLICT(user_id,dept_key) DO UPDATE SET level=excluded.level'),
+    updShopExpand: db.prepare('UPDATE game_shops SET expand_level=? WHERE user_id=? AND shop_key=?'), // 拓展等级 2.5
     warSkillUpd: db.prepare('UPDATE game_staff SET war_skill_level=? WHERE user_id=? AND staff_key=?'),
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
     gachaFreeGet: db.prepare('SELECT * FROM game_gacha_free WHERE user_id=? AND day_key=?'),
@@ -1868,6 +1869,20 @@ export function createGame(db, {now, audit}) {
   // 10%/5%/2% 三段——V3 公式是原文游戏的线性口径，本批只按 §2.1“epsOf 里加人才总能力加成”做加法，不把成长曲线改线性；
   // 改曲线会动全部收入与 770 天锚点，另批定）。
   // 人才项单位是每分钟（与 baseCashPerMin 同单位），进 (1+bonus) 乘数里：base = (底数 + totalAbility/1000) / 60（每秒）。
+  // 拓展等级（时光 V3 §12/§2.2，2.5 批）：店铺等级上限 = 50 × (拓展等级 + 1)；拓展费用按升前等级查表（表内按表，表外每次 +30）。
+  function shopExpandCost(expandLevel) {
+    const t = CFG.shopExpand.costTable;
+    return expandLevel < t.length ? t[expandLevel] : t[t.length - 1] + CFG.shopExpand.costStepAfterTable * (expandLevel - t.length + 1);
+  }
+  function shopLevelCap(expandLevel) { return CFG.shopExpand.levelsPerExpand * (expandLevel + 1); }
+  function shopOrderMultiplier(shopKey) { // 店序 = CFG.shops 键顺序 1–20：1–6 ×1、7–13 ×1.5、14–20 ×2
+    const idx = Object.keys(CFG.shops).indexOf(shopKey) + 1;
+    for (const [max, mult] of CFG.shopExpand.orderMultipliers) if (idx <= max) return mult;
+    return 1;
+  }
+  function shopExpandBonusFrac(shopRow) { // 进 (1+B) 池：拓展等级 × 5% × 店序倍率
+    return (shopRow.expand_level || 0) * CFG.shopExpand.bonusPerLevel * shopOrderMultiplier(shopRow.shop_key);
+  }
   function epsOf(shopRow, itemsByShop, staffByShop, dispatchedStaff, completedSeries, artistShopBonusFrac = 0, guildBonusFrac = 0, banquetBonusFrac = 0, mallBonusFrac = 0, totalAbility = 0) {
     const cfg = CFG.shops[shopRow.shop_key];
     const base = (cfg.baseCashPerMin * growthMultiplier(shopRow.level) + totalAbility / 1000) / 60;
@@ -1890,6 +1905,8 @@ export function createGame(db, {now, audit}) {
     // 会馆派遣加成（Guild V1.2 §九）：管理层人才能力值 / 40,000 % 求和，同样进 +300% 池（超了不溢出）。
     // 宴会加成（Banquet V3 §二）：自己进行中宴会的档位加成（+5%/+8%/+15%/+20%），同样进 +300% 池；6 小时窗口外为 0。
     // 商场加成（商场升级 V1 §2.4，主聊 2026-12-02 22:23 定进 eps）：商场等级 ×1%，同样进 +300% 池；Lv.1 +1%，Lv.100 +100%。
+    // 拓展加成（时光 V3 §12/§2.2，2.5 批）：拓展等级 ×5% × 店序倍率，同样进 +300% 池（超了不溢出）。
+    bonus += shopExpandBonusFrac(shopRow);
     bonus += artistShopBonusFrac + guildBonusFrac + banquetBonusFrac + mallBonusFrac;
     bonus = Math.min(bonus, CFG.bonusCap);
     return base * (1 + bonus);
@@ -2325,6 +2342,9 @@ export function createGame(db, {now, audit}) {
       const shops = shopRows.map(s => ({
         shop_key: s.shop_key, name: CFG.shops[s.shop_key].name, floor: CFG.shops[s.shop_key].floor,
         level: s.level, unlocked_at: s.unlocked_at, accrued_cash: s.accrued_cash, eps_per_sec: epsMap[s.shop_key],
+        // 拓展等级（时光 V3 §12/§2.2，2.5 批）：拓展等级/等级上限/拓展加成百分比（进 (1+B) 池）
+        expand_level: s.expand_level || 0, level_cap: shopLevelCap(s.expand_level || 0),
+        expand_bonus_pct: Math.round(shopExpandBonusFrac(s) * 10000) / 100,
         // 时光 V3 §5/§13：talent_bonus = 人才总能力/1000（每分钟，每家店都加）；upgrade_cost = 升下一级的线性费
         talent_bonus: talentBonusPerMin, upgrade_cost: shopUpgradeFee(s.shop_key, s.level),
         // 进货框架店才有货架：余量是还能卖几小时（0–12），其余店常满为 null
@@ -3555,6 +3575,9 @@ export function createGame(db, {now, audit}) {
       const cfg = shopCfg(shopKey);
       let p = p0;
       if (target === 'shop') {
+        // 拓展等级上限（时光 V3 §12/§2.2，2.5 批）：店铺等级上限 = 50 × (拓展等级 + 1)；到上限须先拓展。
+        // 超上限的旧店（祖父条款：上线前已超 50 级的店）只禁升级、不降级——同样拦在这里，拓展后（上限抬高）可继续升。
+        if (shop.level >= shopLevelCap(shop.expand_level || 0)) fail(400, 'SHOP_EXPAND_REQUIRED', '店铺已到当前拓展等级上限，请先拓展');
         // 线性公式（时光 V3 §13）：费用 = ceil(当前等级 × 10,000 × (Lv.1 基础收入 / 30)^0.45)，与加成无关。
         const cost = shopUpgradeFee(shopKey, shop.level);
         p = applyDelta(p, {cash: -cost}, 'upgrade', shopKey, idemKey);
@@ -3562,7 +3585,8 @@ export function createGame(db, {now, audit}) {
         q.addShopSpent.run(cost, user.id, shopKey); // 累计升级投入（OQ-14 清算/卖店变现基数）
         bumpDaily(user.id, 'upgrade_1');
         refreshMainTasks(user.id);
-        return {shop_key: shopKey, target: 'shop', level: shop.level + 1, cash: p.cash, cost};
+        return {shop_key: shopKey, target: 'shop', level: shop.level + 1, cash: p.cash, cost,
+          expand_level: shop.expand_level || 0, level_cap: shopLevelCap(shop.expand_level || 0)};
       }
       const itemKey = reqStr(b, 'item_key');
       const idx = cfg.items.findIndex((_, i) => CFG.itemKey(i) === itemKey);
@@ -3578,7 +3602,54 @@ export function createGame(db, {now, audit}) {
       return {shop_key: shopKey, target: 'item', item_key: itemKey, level: lv + 1, cash: p.cash};
     }, () => {
       const s = q.shop.get(user.id, shopKey);
-      return {shop_key: shopKey, target, level: s ? s.level : 0, cash: q.profile.get(user.id).cash, cost: s && target === 'shop' ? shopUpgradeFee(shopKey, s.level - 1) : 0};
+      return {shop_key: shopKey, target, level: s ? s.level : 0, cash: q.profile.get(user.id).cash, cost: s && target === 'shop' ? shopUpgradeFee(shopKey, s.level - 1) : 0,
+        expand_level: s ? (s.expand_level || 0) : 0, level_cap: s ? shopLevelCap(s.expand_level || 0) : shopLevelCap(0)};
+    });
+  }
+
+  // ---- 拓展等级（时光 V3 §12/§2.2，2.5 批）：每 50 级拓展 1 次，耗拓展图纸（blueprint 材料，致富经 = 拓展图纸，不新做道具）。
+  // 拓展加成 = 拓展等级 × 5% × 店序倍率（1–6 店 ×1、7–13 店 ×1.5、14–20 店 ×2），进 (1+B) 池（见 epsOf）。
+  // 拓展条件：店铺等级须已到当前上限（level >= 50 × (expand_level + 1)）；超上限的旧店可直接拓展（祖父条款）。
+  // 拓展费用（用户 2026-12-03 13:24 定）：第 1 次 10、第 2 次 30、第 3 次 50、第 4 次 80、第 5 次 120、第 6 次 150、第 7 次 180，之后每次 +30；无满级上限。
+  function shopExpandRead(user) {
+    ensureProfile(user.id);
+    const blueprint = (q.material.get(user.id, 'blueprint') || {count: 0}).count;
+    const shops = q.shops.all(user.id).map(s => {
+      const expandLevel = s.expand_level || 0;
+      return {shop_key: s.shop_key, name: CFG.shops[s.shop_key].name, level: s.level,
+        expand_level: expandLevel, level_cap: shopLevelCap(expandLevel),
+        expand_bonus_pct: Math.round(shopExpandBonusFrac(s) * 10000) / 100,
+        expand_cost_next: shopExpandCost(expandLevel)};
+    });
+    return {shops, blueprint};
+  }
+  function shopExpand(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const shopKey = reqStr(b, 'shop_key');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const shop = q.shop.get(user.id, shopKey);
+      if (!shop) fail(400, 'SHOP_LOCKED', '店铺未解锁');
+      const expandLevel = shop.expand_level || 0;
+      const cap = shopLevelCap(expandLevel);
+      if (shop.level < cap) fail(400, 'SHOP_NOT_AT_CAP', '店铺未到当前拓展等级上限');
+      const cost = shopExpandCost(expandLevel);
+      const have = (q.material.get(user.id, 'blueprint') || {count: 0}).count;
+      if (have < cost) fail(400, 'BLUEPRINT_SHORT', '拓展图纸不足');
+      addMaterial(user.id, 'blueprint', -cost); // 数量已验够，不会抛 INSUFFICIENT_MATERIAL
+      q.updShopExpand.run(expandLevel + 1, user.id, shopKey);
+      recordLedger(user.id, 'shop_expand', shopKey, idemKey);
+      const next = expandLevel + 1;
+      return {shop_key: shopKey, expand_level: next, level: shop.level, level_cap: shopLevelCap(next),
+        expand_bonus_pct: Math.round(next * CFG.shopExpand.bonusPerLevel * shopOrderMultiplier(shopKey) * 10000) / 100,
+        expand_cost_next: shopExpandCost(next), blueprint: have - cost};
+    }, () => {
+      const shop = q.shop.get(user.id, shopKey);
+      const expandLevel = shop ? (shop.expand_level || 0) : 0;
+      const have = (q.material.get(user.id, 'blueprint') || {count: 0}).count;
+      return {shop_key: shopKey, expand_level: expandLevel, level: shop ? shop.level : 0, level_cap: shopLevelCap(expandLevel),
+        expand_bonus_pct: Math.round(expandLevel * CFG.shopExpand.bonusPerLevel * shopOrderMultiplier(shopKey) * 10000) / 100,
+        expand_cost_next: shopExpandCost(expandLevel), blueprint: have};
     });
   }
 
@@ -6294,7 +6365,7 @@ export function createGame(db, {now, audit}) {
   return {
     profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, warChallenge, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
-    openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume,
+    openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume, shopExpandRead, shopExpand,
     touchOnline,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
