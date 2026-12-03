@@ -217,7 +217,9 @@ test('任务：捐钞票领取扣费 + 奖励 1:1；收钱 5 次；捐星光碎�
   // 收钱 5 次：先领报未完成，收 5 次后可领
   r = await call('POST', '/api/game/guild/task/claim', {task_key: 'guild_collect', idem_key: idem()}, leader.tok);
   assert.equal(r.s, 400); assert.equal(errCode(r.j), 'NOT_READY');
+  // 收钱任务 10 分钟桶（主聊 2026-12-03 定）：每次空收之间隔 11 分钟，否则桶没到不 bump。
   for (let i = 0; i < 5; i++) {
+    advance(11 * 60 * 1000);
     const cr = await call('POST', '/api/game/collect', {shop_key: 'all', idem_key: idem()}, leader.tok);
     assert.equal(cr.s, 200, JSON.stringify(cr.j));
   }
