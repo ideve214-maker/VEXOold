@@ -108,6 +108,16 @@ export const GAME_CONFIG = {
   shopUpgradeCostBaseMin: 10, // 平衡 V1（2026-12-02 已批）：回本时间 5 + 0.05×级 → 10 + 0.1×级，升级费 ×6
   shopUpgradeCostPerLevelMin: 0.1,
   bonusCap: 3.0,
+  // 拓展等级（时光 V3 §12/§2.2，2.5 批）：店铺等级上限 = 50 × (拓展等级 + 1)；每 50 级拓展 1 次，耗拓展图纸（blueprint）。
+  // 拓展费用（用户 2026-12-03 13:24 定，斐波那契表作废）：第 1 次 10、第 2 次 30、第 3 次 50、第 4 次 80、第 5 次 120、第 6 次 150、第 7 次 180，之后每次 +30（210、240……；拓满 7 级共 620 张）。
+  // 拓展收入加成：每级 +5% 进 (1+B) 池，按店序倍率放大：1–6 店 ×1、7–13 店 ×1.5、14–20 店 ×2（店序 = CFG.shops 键顺序）。
+  shopExpand: {
+    levelsPerExpand: 50,
+    costTable: [10, 30, 50, 80, 120, 150, 180],
+    costStepAfterTable: 30,
+    bonusPerLevel: 0.05,
+    orderMultipliers: [[6, 1], [13, 1.5], [20, 2]],
+  },
   shopTopTierLevel: 30, // 外观档顶级（21-30 级档）；31 级以上外观不变，只涨数字
   // 气泡上限基础值 = 该店 2 小时产出；持卡按 perks.bubbleCapHours 覆盖（月卡 3h / 年卡 4h）
   bubbleCapHours: 2,
@@ -971,6 +981,7 @@ export const GAME_CONFIG = {
     {sku: 'war_diamond_200', name: '钻石 ×200', price_war_coin: 2000, contents: {diamond: 200}, limit: {period: 'monthly', count: 1}},
     {sku: 'war_toolbox_1', name: '工具箱 ×1', price_war_coin: 5000, contents: {materials: {toolbox: 1}}, limit: {period: 'weekly', count: 1}},
     {sku: 'war_blueprint_1', name: '改造图纸 ×1', price_war_coin: 1000, contents: {materials: {renovation_blueprint: 1}}, limit: {period: 'daily', count: 1}},
+    {sku: 'war_expand_blueprint_1', name: '拓展图纸 ×1', price_war_coin: 1000, contents: {materials: {blueprint: 1}}, limit: {period: 'daily', count: 1}},
     {sku: 'war_hire_notice_1', name: '录用通知 ×1', price_war_coin: 3000, contents: {materials: {hire_notice: 1}}, limit: {period: 'weekly', count: 1}},
     {sku: 'war_title_king', name: '商战限定称号「商战王者」', price_war_coin: 10000, contents: {title: {name: '商战王者', days: 30}}, limit: {period: 'monthly', count: 1}},
   ],
