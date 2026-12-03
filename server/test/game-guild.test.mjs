@@ -51,14 +51,14 @@ const createGuild = (tok, name, motto = '一起开店', type = 'public') => call
 const joinGuild = (tok, gid) => call('POST', '/api/game/guild/join', {guild_id: gid, idem_key: idem()}, tok);
 const errCode = j => (j.error && j.error.code) || j.code || '';
 
-test('guild() 未加会馆：member false、guild null、任务空、商店 21 件', async () => {
+test('guild() 未加会馆：member false、guild null、任务空、商店 23 件', async () => {
   const {tok} = await regUser(1);
   const r = await guild(tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal(r.j.member, false);
   assert.equal(r.j.guild, null);
   assert.deepEqual(r.j.tasks, []);
-  assert.equal(r.j.shop.length, 21);
+  assert.equal(r.j.shop.length, 23, '会馆商城 23 件（21 件 + 阅历卡 2 件 V3 §15）');
   assert.equal(r.j.coins.guild_coin, 0);
 });
 
@@ -193,15 +193,16 @@ test('踢人/转让/任免/改名/解散', async () => {
   assert.equal((await guild(m2.tok)).j.member, false);
 });
 
-test('任务：捐钞票领取扣费 + 奖励 1:1；收钱 5 次；拍戏 1 部', async () => {
+test('任务：捐钞票领取扣费 + 奖励 1:1；收钱 5 次；捐星光碎片 1 次', async () => {
   const leader = await regUser(12);
+  giveMat(leader.uid, 'film_roll', 5); // P1 ③ 起拍戏耗胶卷 ×1
   setProfile(leader.uid, {level: 10, diamond: 500, cash: 100000});
   const c = await createGuild(leader.tok, '任务会');
   assert.equal(c.s, 200, JSON.stringify(c.j));
   const g = await guild(leader.tok);
-  // 当日 3 任务应为收钱/拍戏/捐钞票（dayNum % 4 == 2）
+  // 当日 3 任务应为收钱/捐钞票/捐星光（dayNum % 5 == 0；差旅进池后轮换从 4 项变 5 项，拍戏今日未发到——见下个测试补拍戏钩子）
   const keys = g.j.tasks.map(t => t.key);
-  assert.deepEqual(keys.sort(), ['guild_collect', 'guild_donate_cash', 'guild_film'].sort(), JSON.stringify(keys));
+  assert.deepEqual(keys.sort(), ['guild_collect', 'guild_donate_cash', 'guild_donate_star'].sort(), JSON.stringify(keys));
   // 捐钞票：领取时扣 10000 钞票，得 15 会馆币（任务奖）+ 10 贡献度（1:1 再得 10 会馆币）= 25 会馆币
   let r = await call('POST', '/api/game/guild/task/claim', {task_key: 'guild_donate_cash', idem_key: idem()}, leader.tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
@@ -227,17 +228,33 @@ test('任务：捐钞票领取扣费 + 奖励 1:1；收钱 5 次；拍戏 1 部'
   r = await call('POST', '/api/game/guild/task/claim', {task_key: 'guild_collect', idem_key: idem()}, leader.tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal(r.j.reward.guild_coin, 20, '收钱奖 10 + 贡献度 1:1 10');
-  // 拍戏 1 部：shoot 一次后可领
-  r = await call('POST', '/api/game/guild/task/claim', {task_key: 'guild_film', idem_key: idem()}, leader.tok);
+  // 捐星光碎片 1 次：领取时扣 5 星光碎片，得 15 会馆币（任务奖）+ 10 贡献度（1:1 再得 10 会馆币）= 25 会馆币
+  giveMat(leader.uid, 'star_shard', 5);
+  r = await call('POST', '/api/game/guild/task/claim', {task_key: 'guild_donate_star', idem_key: idem()}, leader.tok);
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal(r.j.reward.guild_coin, 25);
+  assert.equal(r.j.reward.contribution, 10);
+  // 3 任务全做完：贡献度 30，会馆币 25+20+25=70
+  assert.equal((await guild(leader.tok)).j.guild.contribution, 30);
+  assert.equal(matCount(leader.uid, 'club_coin'), 70);
+});
+
+test('拍戏钩子：guild_film 行存在时拍戏 1 部推进到可领（今日轮换未发到，用 DB 种行）', async () => {
+  const leader = await regUser(22);
+  giveMat(leader.uid, 'film_roll', 5); // P1 ③ 起拍戏耗胶卷 ×1
+  setProfile(leader.uid, {level: 10, diamond: 500, cash: 100000});
+  const c = await createGuild(leader.tok, '拍戏会');
+  assert.equal(c.s, 200, JSON.stringify(c.j));
+  const gid = c.j.guild.id;
+  const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date(nowMs));
+  db().prepare('INSERT OR IGNORE INTO game_guild_tasks(user_id,guild_id,day_key,task_key,progress,target,status) VALUES(?,?,?,?,?,?,?)').run(leader.uid, gid, today, 'guild_film', 0, 1, 'todo');
+  let r = await call('POST', '/api/game/guild/task/claim', {task_key: 'guild_film', idem_key: idem()}, leader.tok);
   assert.equal(r.s, 400); assert.equal(errCode(r.j), 'NOT_READY');
   const sr = await call('POST', '/api/game/film/shoot', {artist_key: 'anqi', script_key: 'small', idem_key: idem()}, leader.tok);
   assert.equal(sr.s, 200, JSON.stringify(sr.j));
   r = await call('POST', '/api/game/guild/task/claim', {task_key: 'guild_film', idem_key: idem()}, leader.tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal(r.j.reward.guild_coin, 30, '拍戏奖 20 + 贡献度 1:1 10');
-  // 3 任务全做完：贡献度 30，会馆币 25+20+30=75
-  assert.equal((await guild(leader.tok)).j.guild.contribution, 30);
-  assert.equal(matCount(leader.uid, 'club_coin'), 75);
 });
 
 test('建设 4 法：次数上限/月卡钻石免费/贡献度 1:1 转会馆币', async () => {
