@@ -5461,9 +5461,9 @@ export function createGame(db, {now, audit}) {
         bonus: {type: bonusKind, multiplier: 1.1, active: completed, effective: bonusKind === 'ability' ? completed : false}};
     });
     const starlight = CFG.staff.map(d => ({target_key: d.key, kind: 'staff', name: d.name, tier: d.tier,
-      price: CFG.cardExchange.starlight[d.tier], owned: !!q.staffOne.get(user.id, d.key)}));
+      price: CFG.cardExchange.starlightCard[d.tier], owned: !!q.staffOne.get(user.id, d.key)}));
     const charm = CFG.artistRoster.filter(a => !a.fixedCard).map(a => ({target_key: a.key, kind: 'artist', name: a.name, tier: a.tier,
-      price: CFG.cardExchange.charm[a.tier], owned: !!q.artistOne.get(user.id, a.key)}));
+      price: CFG.cardExchange.charmCard[a.tier], owned: !!q.artistOne.get(user.id, a.key)}));
     // 系列活动一览（入口 V1 §1.2：系列活动页显示当前正在开的系列活动——活动名即系列名，活动时间 + 每日上限 + 今日领取进度；
     // 任务目录未定（活动提案出），不编造任务字段；每系最多 1 行（game_series_events 以 series_id 为主键）。
     const today = dayKey(now());
@@ -5652,10 +5652,14 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // #31 星光卡/魅力卡个人兑换：碎片 → 1 名人才/艺人（每人限换 1 次）。
+  // #31 星光卡/魅力卡个人兑换：卡 → 1 名人才/艺人（每人限换 1 次）。用户 2026-12-04 定：兑换改吃卡，不吃碎片。
+  // 人才吃星光卡（黑铁 1/青铜 2/白银 3/黄金 4/铂金 5/钻石 8/皇冠 10 张），艺人吃魅力卡（1 档 1/2 档 2/3 档 3/4 档 5/5 档 10 张）；
+  // 碎片只用来合成卡（50 星光碎片合 1 星光卡、20 魅力碎片合 1 魅力卡，见 cardSynthesize）。
   // 覆盖：56 新角色 + 补充渠道（Q6 已确认）：全部 52 名人才（20 现有 + 32 新）走星光卡；
   // 艺人走魅力卡，但人资卡固定人表 4 人（慕星澜/宋清漪/薛宴礼/谢星玥）除外 → 41 名（24 新 + 17 现有）。
-  // 已拥有的人重复换：不扣碎片，返回 idempotent: true + already_owned: true。
+  // 9 名固定人（5 人才 + 4 艺人）仍只走人资卡：艺人固定人一直在这里拦，人才固定人以前只在 talent 口拦——
+  // talent 口已删（碎片兑换口一并去掉），固定人拦法补到这里，否则 5 名固定人才会从星光卡口漏出去。
+  // 已拥有的人重复换：不扣卡，返回 idempotent: true + already_owned: true。
   function cardsExchange(user, b = {}) {
     const idemKey = reqIdem(b);
     const card = reqStr(b, 'card');
@@ -5665,20 +5669,21 @@ export function createGame(db, {now, audit}) {
     const artistD = artistDef(targetKey);
     if (card === 'starlight') {
       if (!staffD) fail(400, 'BAD_TARGET', '没有该人才');
+      if (staffD.fixedCard) fail(400, 'NOT_EXCHANGEABLE', '该人才走人资卡固定人表，不走星光卡兑换');
     } else {
       if (!artistD) fail(400, 'BAD_TARGET', '没有该艺人');
       if (artistD.fixedCard) fail(400, 'NOT_EXCHANGEABLE', '该艺人走人资卡固定人表，不走魅力卡兑换');
     }
     const kind = card === 'starlight' ? 'staff' : 'artist';
     const tier = card === 'starlight' ? staffD.tier : artistD.tier;
-    const price = card === 'starlight' ? CFG.cardExchange.starlight[tier] : CFG.cardExchange.charm[tier];
-    const fragKey = card === 'starlight' ? 'star_shard' : 'charm_fragment';
+    const price = card === 'starlight' ? CFG.cardExchange.starlightCard[tier] : CFG.cardExchange.charmCard[tier];
+    const cardKey = card === 'starlight' ? 'starlight_card' : 'charm_card';
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const owned = kind === 'staff' ? q.staffOne.get(user.id, targetKey) : q.artistOne.get(user.id, targetKey);
-      if (owned) return {target_key: targetKey, kind, tier, fragments_left: matCount(user.id, fragKey), idempotent: true, already_owned: true};
-      if (matCount(user.id, fragKey) < price) fail(400, 'CARD_FRAGMENTS_SHORT', '碎片不足');
-      addMaterial(user.id, fragKey, -price);
+      if (owned) return {target_key: targetKey, kind, tier, cards_left: matCount(user.id, cardKey), idempotent: true, already_owned: true};
+      if (matCount(user.id, cardKey) < price) fail(400, 'CARD_SHORT', card === 'starlight' ? '星光卡不足' : '魅力卡不足');
+      addMaterial(user.id, cardKey, -price);
       const t = now();
       if (kind === 'staff') q.insStaff.run(user.id, targetKey, 1, null, t, 'card');
       else q.insArtist.run(user.id, targetKey, tier, CFG.artistCharmAtTier[tier], 'card', t);
@@ -5686,37 +5691,10 @@ export function createGame(db, {now, audit}) {
       if (kind === 'artist') triggerBanquet(user.id);
       refreshSeriesCompletion(user.id);
       recordLedger(user.id, 'cards_exchange', `${card}:${targetKey}`, idemKey);
-      return {target_key: targetKey, kind, tier, fragments_left: matCount(user.id, fragKey)};
+      return {target_key: targetKey, kind, tier, cards_left: matCount(user.id, cardKey)};
     }, () => {
       const owned = kind === 'staff' ? q.staffOne.get(user.id, targetKey) : q.artistOne.get(user.id, targetKey);
-      return {target_key: targetKey, kind, tier, fragments_left: matCount(user.id, fragKey), idempotent: !!owned};
-    });
-  }
-
-  // ---- 人才卡兑换 V1（talent-card-exchange-v1.md，主聊 2026-12-02 23:51 确认：人才兑换吃人才碎片，正口径；
-  // 老口径 POST /api/game/cards/exchange card=starlight 吃星光碎片保留兼容，不动它）----
-  // 人才兑换（正口径）：人才碎片按档（黑铁 50/青铜 100/白银 150/黄金 200/铂金 250/钻石 400/皇冠 500），自选；
-  // 9 名固定人（5 人才 + 4 艺人）不能换，只走人资卡；已拥有不扣碎片。
-  function talentExchange(user, b = {}) {
-    const idemKey = reqIdem(b);
-    const targetKey = reqStr(b, 'target_key');
-    const def = staffDef(targetKey);
-    if (!def) fail(400, 'BAD_TARGET', '没有该人才');
-    if (def.fixedCard) fail(400, 'NOT_EXCHANGEABLE', '该人才走人资卡固定人表，不走人才碎片兑换');
-    const price = CFG.cardExchange.talent[def.tier];
-    return writeOp(user.id, idemKey, () => {
-      ensureProfile(user.id);
-      if (q.staffOne.get(user.id, targetKey)) return {target_key: targetKey, kind: 'staff', tier: def.tier, fragments_left: matCount(user.id, 'talent_fragment'), idempotent: true, already_owned: true};
-      if (matCount(user.id, 'talent_fragment') < price) fail(400, 'CARD_FRAGMENTS_SHORT', '人才碎片不足');
-      addMaterial(user.id, 'talent_fragment', -price);
-      const t = now();
-      q.insStaff.run(user.id, targetKey, 1, null, t, 'talent');
-      refreshSeriesCompletion(user.id);
-      recordLedger(user.id, 'talent_exchange', targetKey, idemKey);
-      return {target_key: targetKey, kind: 'staff', tier: def.tier, fragments_left: matCount(user.id, 'talent_fragment')};
-    }, () => {
-      const owned = q.staffOne.get(user.id, targetKey);
-      return {target_key: targetKey, kind: 'staff', tier: def.tier, fragments_left: matCount(user.id, 'talent_fragment'), idempotent: !!owned};
+      return {target_key: targetKey, kind, tier, cards_left: matCount(user.id, cardKey), idempotent: !!owned};
     });
   }
 
@@ -5794,19 +5772,18 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // 扭蛋机兑换页列表（人才区 + 艺人区 + 余额 + 老口径价目参考）：前端渲染兑换列表用。
+  // 扭蛋机兑换页列表（人才区 + 艺人区 + 余额）：前端渲染兑换列表用。价目是卡价（星光卡/魅力卡张数，用户 2026-12-04 定）。
   function exchangeList(user) {
     const talent = CFG.staff.map(d => ({target_key: d.key, kind: 'staff', name: d.name, tier: d.tier,
-      tier_name: tierDef(d.tier).name, price: CFG.cardExchange.talent[d.tier],
+      tier_name: tierDef(d.tier).name, price: CFG.cardExchange.starlightCard[d.tier],
       owned: !!q.staffOne.get(user.id, d.key), exchangeable: !d.fixedCard}));
     const artists = CFG.artistRoster.map(a => ({target_key: a.key, kind: 'artist', name: a.name, tier: a.tier,
-      tier_name: tierDef(a.tier).name, price: CFG.cardExchange.charm[a.tier],
+      tier_name: tierDef(a.tier).name, price: CFG.cardExchange.charmCard[a.tier],
       owned: !!q.artistOne.get(user.id, a.key), exchangeable: !a.fixedCard}));
     return {talent, artists,
       balances: {talent_fragment: matCount(user.id, 'talent_fragment'), star_shard: matCount(user.id, 'star_shard'),
         charm_fragment: matCount(user.id, 'charm_fragment'), starlight_card: matCount(user.id, 'starlight_card'),
-        charm_card: matCount(user.id, 'charm_card'), hr_card: matCount(user.id, 'hr_card')},
-      legacy: {starlight: CFG.cardExchange.starlight}};
+        charm_card: matCount(user.id, 'charm_card'), hr_card: matCount(user.id, 'hr_card')}};
   }
 
   // 管理端：系列专属活动开关（契约未定管理端点，#30 要能开活动才跑得起来，先按开轮先例补一个）。
@@ -7239,7 +7216,7 @@ export function createGame(db, {now, audit}) {
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, activityChestClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
-    talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
+    fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, filmCastRead, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
