@@ -224,6 +224,10 @@ export const GAME_CONFIG = {
     {key: 'aptitude_exp', name: '资质经验', kind: '经验材料', icon: 'mat_exp_aptitude.png', desc: '用于提升伙伴资质。'},
     {key: 'training_insight', name: '特训感悟', kind: '经验材料', icon: 'mat_exp_training.png', desc: '用于伙伴特训。'},
     {key: 'school_exp', name: '培训经验', kind: '经验材料', icon: 'mat_exp_school.png', desc: '用于伙伴培训。'},
+    // 心得经验 / 培训币（Batch 3-1 工厂招工—培训—奸商对决：培训产出；培训经验用现成 school_exp 键，不新建；
+    // 图标 mat_exp_insight/mat_coin_train.png 待美术补，同 banquet_coin 先例：未获得前不渲染）
+    {key: 'insight_exp', name: '心得经验', kind: '经验材料', icon: 'mat_exp_insight.png', desc: '用于提升人才天赋。'},
+    {key: 'train_coin', name: '培训币', kind: '货币', icon: 'mat_coin_train.png', desc: '培训兑换商店货币，用于兑换成长道具。'},
     {key: 'promo_exp', name: '宣传经验', kind: '经验材料', icon: 'mat_exp_promo.png', desc: '用于提升宣传等级。'},
     {key: 'charm_point', name: '魅力点', kind: '进度点数', icon: 'mat_charm.png', desc: '用于提升艺人魅力。'},
     {key: 'magnifier', name: '放大镜', kind: '扩建材料', icon: 'mat_magnifier.png', desc: '扩建材料，用于扩建店铺。'},
@@ -412,6 +416,20 @@ export const GAME_CONFIG = {
   // 特训每日上限（用户 2026-12-02 23:44 决定⑦：每人每天 5 次培训按压；mock 同口径——
   // 计数在玩家身上，不按伙伴分；超了返 TRAINING_DAILY_LIMIT，不扣费、不耗感悟）
   training: {dailyLimit: 5},
+  // 工厂招工—培训—奸商对决（Batch 3-1，设计 files/batch3-factory-recruit-train-duel-design-v1.md；
+  // 总指挥 2026-12-03 17:40 定：按压先不动、新系统并行；招工扁平 100/人；对决每下给 Boss 血量上限/100；
+  // 培训经验用现成 school_exp 键；心得经验/培训币是新材料；数值除 trainDailyLimit 外都是工作值）
+  factoryRecruitTrain: {
+    recruitCostPerWorker: 100, // 招工 100 钞票/人，扁平（工作值）
+    workersPerLevel: 10, // 员工上限 = 工厂等级 × 10（工作值）
+    progressPerLevel: 100, // 升 1 关要 100 点进度（工作值）
+    trainCostPerLevel: 100, // 培训 100 钞票/级（工作值）
+    trainPartnerExpPerLevel: 10, // 培训产出伙伴经验 = 培训等级 × 10（工作值）
+    trainDailyLimit: 5, // 培训每天 5 次（已批数，与现行特训 5 次/天同值，不同计数器）
+    inspireCost: 1000, // 鼓舞 1,000 钞票/次（工作值）
+    inspireBoostPct: 10, // 鼓舞 +10% 攻击力，1 次对决有效（工作值）
+    inspireDailyLimit: 3, // 鼓舞每天 3 次（工作值）
+  },
   // 伙伴经验重算 V1（partner-exp-recalc-v1.md，用户 2026-12-02 23:18 原话：越给越多、随关卡涨）：
   // 按压一次给多少随工厂关卡走：[关卡上限, 经验]；L1–10 +10、L11–20 +100、L21–30 +1,000、
   // L31–40 +2,000、L41–50 +5,000、L51–60 +10,000、L61–70 +20,000、L71–80 +50,000、
