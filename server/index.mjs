@@ -2031,7 +2031,6 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/shop/expand'(req, b) { const {user} = gameAuth(req); return game.shopExpand(user, b || {}); },
     'POST /api/game/staff/assign'(req, b) { const {user} = gameAuth(req); return game.staffAssign(user, b || {}); },
     'POST /api/game/staff/starup'(req, b) { const {user} = gameAuth(req); return game.staffStarup(user, b || {}); },
-    'POST /api/game/staff/starup/fragment'(req, b) { const {user} = gameAuth(req); return game.fragmentStarup(user, b || {}); },
     'POST /api/game/staff/skill/upgrade'(req, b) { const {user} = gameAuth(req); return game.staffSkillUpgrade(user, b || {}); },
     'POST /api/game/talent/level-up'(req, b) { const {user} = gameAuth(req); return game.talentLevelUp(user, b || {}); },
     'POST /api/game/backpack/synthesize'(req, b) { const {user} = gameAuth(req); return game.fragmentSynthesize(user, b || {}); },
