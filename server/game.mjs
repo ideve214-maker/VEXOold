@@ -259,6 +259,31 @@ export function createGame(db, {now, audit}) {
     activityGet: db.prepare('SELECT * FROM game_activity_daily WHERE user_id=? AND day_key=?'),
     activityIns: db.prepare('INSERT INTO game_activity_daily(user_id,day_key,points,travel_points) VALUES(?,?,?,?)'),
     activityUpd: db.prepare('UPDATE game_activity_daily SET points=?, travel_points=? WHERE user_id=? AND day_key=?'),
+    // 活动系统 V1.2（迁移 111：6 列来源账 + 宝箱领取记录表）：钩子两列一起写（points + 来源列），
+    // 差旅沿用上面的 activityIns/activityUpd（已实现不改）；其余 6 来源走下面的增量语句。
+    activityIns7: db.prepare('INSERT INTO game_activity_daily(user_id,day_key,points,travel_points,daily_tasks_points,checkin_points,event_points,film_points,war_points,main_points) VALUES(?,?,?,?,?,?,?,?,?,?)'),
+    activityUpdDailyTasks: db.prepare('UPDATE game_activity_daily SET points=points+?, daily_tasks_points=daily_tasks_points+? WHERE user_id=? AND day_key=?'),
+    activityUpdCheckin: db.prepare('UPDATE game_activity_daily SET points=points+?, checkin_points=checkin_points+? WHERE user_id=? AND day_key=?'),
+    activityUpdEvent: db.prepare('UPDATE game_activity_daily SET points=points+?, event_points=event_points+? WHERE user_id=? AND day_key=?'),
+    activityUpdFilm: db.prepare('UPDATE game_activity_daily SET points=points+?, film_points=film_points+? WHERE user_id=? AND day_key=?'),
+    activityUpdWar: db.prepare('UPDATE game_activity_daily SET points=points+?, war_points=war_points+? WHERE user_id=? AND day_key=?'),
+    activityUpdMain: db.prepare('UPDATE game_activity_daily SET points=points+?, main_points=main_points+? WHERE user_id=? AND day_key=?'),
+    chestClaimOne: db.prepare('SELECT * FROM game_activity_chest_claims WHERE user_id=? AND day_key=? AND tier=?'),
+    chestClaimIns: db.prepare('INSERT INTO game_activity_chest_claims(user_id,day_key,tier,claimed_at) VALUES(?,?,?,?)'),
+    chestClaimsToday: db.prepare('SELECT tier FROM game_activity_chest_claims WHERE user_id=? AND day_key=?'),
+    // 系列活动任务目录 V1.3：单任务重复领校验（每日任务按天、系列任务跨天查）
+    claimTaskToday: db.prepare('SELECT * FROM game_series_event_claims WHERE user_id=? AND series_id=? AND day_key=? AND task_key=?'),
+    claimTaskAny: db.prepare('SELECT * FROM game_series_event_claims WHERE user_id=? AND series_id=? AND task_key=? LIMIT 1'),
+    // 任务目录检查源（按 §三/§四逐项查计数器；dayStartMs 起算当日）
+    ledgerReasonDayCount: db.prepare('SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason=? AND created_at>=?'),
+    ledgerReasonCount: db.prepare('SELECT COUNT(*) AS n FROM game_ledger WHERE user_id=? AND reason=?'),
+    minigameDayCount: db.prepare('SELECT COUNT(*) AS n FROM game_minigame_records WHERE user_id=? AND played_at>=?'),
+    minigameStarsCount: db.prepare('SELECT COUNT(*) AS n FROM game_minigame_records WHERE user_id=? AND stars>=?'),
+    worksDayCount: db.prepare('SELECT COUNT(*) AS n FROM game_works WHERE user_id=? AND created_at>=?'),
+    worksCount: db.prepare('SELECT COUNT(*) AS n FROM game_works WHERE user_id=?'),
+    tasksClaimedDaily: db.prepare(`SELECT COUNT(*) AS n FROM game_tasks WHERE user_id=? AND day_key=? AND status='claimed' AND task_key IN (${CFG.dailyTasks.map(t => `'${t.key}'`).join(',')})`),
+    gachaFreeTotal: db.prepare('SELECT COALESCE(SUM(free_used),0) AS n FROM game_gacha_free WHERE user_id=?'),
+    tableExists: db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?"),
     // 人才临时能力值（差旅人才能力城，24 小时过期；abilityOf 读过期即 0）。
     staffTempUpd: db.prepare('UPDATE game_staff SET temp_ability=?, temp_ability_expires_at=? WHERE user_id=? AND staff_key=?'),
     // 商城限购计数（2026-12-02 主聊派单，商城新增 V1，迁移 089）：同一周期内同一商品只记一行，count 累加。
@@ -2466,7 +2491,7 @@ export function createGame(db, {now, audit}) {
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
       const onlineSeconds = onlineToday(user.id, now());
-      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: 0, total_eps_per_sec: totalEps, auto_rd: autoRdStatus(user.id, tick)};
+      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, activity: activityView(user.id), online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: 0, total_eps_per_sec: totalEps, auto_rd: autoRdStatus(user.id, tick)};
     });
   }
 
@@ -2970,6 +2995,90 @@ export function createGame(db, {now, audit}) {
     const row = q.activityGet.get(userId, dayKey(now()));
     return row ? {points: row.points, travel_points: row.travel_points} : {points: 0, travel_points: 0};
   }
+  // ---- 活动系统 V1.2：活跃度账本（game_activity_daily，迁移 111 加 6 列来源账）----
+  // points 是 7 列之和；每处钩子同时写来源列与 points 列（只写来源列会让 points_today stale）。
+  // 差旅沿用上面的 travelGo 现成写法（+5/日 cap 30，已实现不改）；其余 6 来源走 activityBump。
+  const ACTIVITY_UPD_BY_COL = {
+    daily_tasks_points: 'activityUpdDailyTasks', checkin_points: 'activityUpdCheckin',
+    event_points: 'activityUpdEvent', film_points: 'activityUpdFilm',
+    war_points: 'activityUpdWar', main_points: 'activityUpdMain',
+  };
+  function activityRowToday(userId) {
+    const row = q.activityGet.get(userId, dayKey(now()));
+    return row || {points: 0, travel_points: 0, daily_tasks_points: 0, checkin_points: 0, event_points: 0, film_points: 0, war_points: 0, main_points: 0};
+  }
+  // 活跃度钩子：先算剩余额度再加（min（给数，日上限 − 当日该列已有）），超上限的部分不加、不记；
+  // cap 为 null = 无日上限（主线任务）。返回本次实际加的点数（0 = 已满或未建行时首笔）。
+  function activityBump(userId, col, amount, cap) {
+    const stmtKey = ACTIVITY_UPD_BY_COL[col];
+    if (!stmtKey) return 0;
+    const today = dayKey(now());
+    const row = q.activityGet.get(userId, today);
+    const have = row ? (row[col] || 0) : 0;
+    const add = cap == null ? amount : Math.max(0, Math.min(amount, cap - have));
+    if (add <= 0) return 0;
+    if (!row) {
+      const v = {points: add, travel_points: 0, daily_tasks_points: 0, checkin_points: 0, event_points: 0, film_points: 0, war_points: 0, main_points: 0};
+      v[col] = add;
+      q.activityIns7.run(userId, today, v.points, v.travel_points, v.daily_tasks_points, v.checkin_points, v.event_points, v.film_points, v.war_points, v.main_points);
+    } else {
+      q[stmtKey].run(add, add, userId, today);
+    }
+    return add;
+  }
+  // 钩子入口：按来源读 CFG.activity.sources 的给数/日上限/开关（关了不给）；返回本次实际加的点数。
+  const ACTIVITY_COL_BY_SOURCE = {daily_tasks: 'daily_tasks_points', checkin: 'checkin_points', event: 'event_points', film: 'film_points', war: 'war_points', main: 'main_points'};
+  function activityHook(userId, source) {
+    const src = CFG.activity.sources[source];
+    if (!src || src.enabled === false) return 0;
+    const col = ACTIVITY_COL_BY_SOURCE[source];
+    if (!col) return 0;
+    return activityBump(userId, col, src.points, src.cap);
+  }
+  function activityTiersView(userId) {
+    const row = activityRowToday(userId);
+    const claimed = new Set(q.chestClaimsToday.all(userId, dayKey(now())).map(r => r.tier));
+    return CFG.activity.chestTiers.map(t => ({tier: t.tier, threshold: t.threshold, claimed: claimed.has(t.tier), can_claim: !claimed.has(t.tier) && row.points >= t.threshold}));
+  }
+  function activityView(userId) {
+    const row = activityRowToday(userId);
+    return {points_today: row.points,
+      breakdown: {daily_tasks: row.daily_tasks_points || 0, checkin: row.checkin_points || 0, travel: row.travel_points || 0, event: row.event_points || 0, film: row.film_points || 0, war: row.war_points || 0, main: row.main_points || 0},
+      tiers: activityTiersView(userId)};
+  }
+  // 活跃宝箱领取口 #86（设计 V1.2 §九第 3 条）：POST /api/game/activity/chest/claim {tier 1/2/3, idem_key}；
+  // 校验活跃度 ≥ 门槛、当天该档未领过；成功发奖励 + 记流水 reason activity_chest_tier1/2/3；重放返 idempotent: true。
+  // 阅历卡不进宝箱（§四），年卡不翻宝箱（§五）；钻石走具名定额（admin: true，玩家端接口不能直接加钻石）。
+  function activityChestClaim(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const tier = b && Number.isInteger(b.tier) ? b.tier : 0;
+    const def = CFG.activity.chestTiers.find(t => t.tier === tier);
+    if (!def) fail(400, 'BAD_PARAM', 'tier 须为 1/2/3');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const today = dayKey(now());
+      const row = activityRowToday(user.id);
+      if (row.points < def.threshold) fail(400, 'ACTIVITY_POINTS_SHORT', `活跃度不足 ${def.threshold}`);
+      if (q.chestClaimOne.get(user.id, today, tier)) fail(400, 'ALREADY_CLAIMED', '该档宝箱今日已领取');
+      const r = def.rewards;
+      let p = q.profile.get(user.id);
+      // 第一笔钱用裸 idem_key 做幂等锚（writeOp 靠流水 idem_key 认重放），其余用后缀
+      let first = true;
+      if (r.cash) { p = applyDelta(p, {cash: r.cash}, `activity_chest_tier${tier}`, `tier:${tier}`, first ? idemKey : idemKey + ':cash'); first = false; }
+      if (r.diamond) { p = applyDelta(p, {diamond: r.diamond}, `activity_chest_tier${tier}`, `tier:${tier}`, first ? idemKey : idemKey + ':diamond', {admin: true}); first = false; }
+      if (!r.cash && !r.diamond) recordLedger(user.id, `activity_chest_tier${tier}`, `tier:${tier}`, idemKey);
+      const mats = {};
+      if (r.random_material) mats.random_material = r.random_material;
+      if (r.lottery_ticket) mats.lottery_ticket = r.lottery_ticket;
+      if (r.star_shard) mats.star_shard = r.star_shard;
+      if (Object.keys(mats).length) grantMaterials(user.id, mats);
+      q.chestClaimIns.run(user.id, today, tier, now());
+      return {tier, claimed: true, rewards: r, cash: p.cash, diamond: p.diamond, activity: activityView(user.id)};
+    }, () => {
+      const p = q.profile.get(user.id);
+      return {tier, claimed: true, rewards: def.rewards, cash: p ? p.cash : 0, diamond: p ? p.diamond : 0, activity: activityView(user.id)};
+    });
+  }
   function travelDrawCity(userId) {
     const cities = CFG.travel.cities;
     let total = 0;
@@ -3027,10 +3136,10 @@ export function createGame(db, {now, audit}) {
         source = 'ticket';
       }
       const city = travelDrawCity(user.id);
-      // 活跃度：每次 +5，每天差旅贡献最多 +30（宝箱另批，只记数）。
+      // 活跃度：每次 +5，每天差旅贡献最多 +30（活动系统 V1.2 §八：差旅来源有关闭开关，默认开；关了不再给活跃度）。
       const today = dayKey(now());
       const act = travelActivityToday(user.id);
-      const add = Math.min(CFG.travel.activityPerTrip, CFG.travel.activityDailyCap - act.travel_points);
+      const add = CFG.travel.activityEnabled === false ? 0 : Math.min(CFG.travel.activityPerTrip, CFG.travel.activityDailyCap - act.travel_points);
       if (add > 0) {
         if (act.travel_points === 0 && act.points === 0) q.activityIns.run(user.id, today, add, add);
         else q.activityUpd.run(act.points + add, act.travel_points + add, user.id, today);
@@ -3484,14 +3593,16 @@ export function createGame(db, {now, audit}) {
       addMaterial(user.id, 'war_coin', warCoin);
       warSave(row);
       recordLedger(user.id, 'war_challenge', win ? 'win' : 'lose', idemKey, `商战${win ? '胜' : '负'} +${points}分 +${warCoin}商战币`);
+      // 活跃度钩子（活动系统 V1.2 §九第 2 条）：商战挑战结算 +5（胜负都算，日 cap 10）。
+      const actGained = activityHook(user.id, 'war');
       return {result: win ? 'win' : 'lose', my_power: round1(myPower), opp_power: round1(oppPower),
         my_team: myTeam, opponent: {tier: foughtTier, tier_key: CFG.war.tiers[foughtTier].key, tier_name: CFG.war.tiers[foughtTier].name, team: oppTeam},
         points_gained: points, war_coin_gained: warCoin, daily_first_win: dailyFirstWin,
         tier: row.tier, tier_key: CFG.war.tiers[row.tier].key, tier_name: CFG.war.tiers[row.tier].name,
-        stars: row.stars, score: row.score, challenges: row.challenges, next_recover_at: row.next_recover_at};
+        stars: row.stars, score: row.score, challenges: row.challenges, next_recover_at: row.next_recover_at, activity_gained: actGained};
     }, () => {
       const row = ensureWar(user.id);
-      return {...warView(user.id, row), result: 'replayed'};
+      return {...warView(user.id, row), result: 'replayed', activity_gained: 0};
     });
   }
   // 背包直接用挑战卡（主聊 2026-12-03 派单；前端 backpack.js 早已接 POST /api/game/war/challenge-card，
@@ -4359,7 +4470,7 @@ export function createGame(db, {now, audit}) {
         if (p.diamond < CFG.welfareMakeup.diamondCost) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
         p = applyDelta(p, {diamond: -CFG.welfareMakeup.diamondCost}, 'welfare', taskKey, idemKey);
         q.updTask.run(row.progress, 'claimed', user.id, taskKey, day);
-        return {reward: {}, cash: p.cash, diamond: p.diamond};
+        return {reward: {}, cash: p.cash, diamond: p.diamond, activity_gained: 0}; // 补签只补领，不算新签到，不给活跃度
       }
       if (!wkind && row.status !== 'done') fail(400, 'TASK_NOT_DONE', '任务尚未完成');
       const def = taskDef(taskKey, user.id);
@@ -4378,10 +4489,16 @@ export function createGame(db, {now, audit}) {
       // 任务阅历：每日任务每个 10（主聊 2026-12-02 03:2x 定）；主线任务按 §E8 准表 20–50（03:4x 补；配置里没 exp 字段是同一个毛病）
       if (reward.exp) p = grantExp(p, reward.exp);
       q.updTask.run(row.progress, 'claimed', user.id, taskKey, day);
-      return {reward, cash: p.cash, diamond: p.diamond};
+      // 活跃度钩子（活动系统 V1.2 §九第 2 条）：每日任务 +20（日 cap 100）、签到 +10（日 cap 10）、主线任务 +10（无日上限）；
+      // 补签不给（早退分支已 return）、在线档不给（在线时长不是活跃度来源）、daily_chest/card_daily 不给。
+      let actGained = 0;
+      if (CFG.dailyTasks.some(t => t.key === taskKey)) actGained = activityHook(user.id, 'daily_tasks');
+      else if (wkind === 'checkin') actGained = activityHook(user.id, 'checkin');
+      else if (CFG.mainTasks.some(t => t.key === taskKey)) actGained = activityHook(user.id, 'main');
+      return {reward, cash: p.cash, diamond: p.diamond, activity_gained: actGained};
     }, () => {
       const p = q.profile.get(user.id);
-      return {reward: {}, cash: p.cash, diamond: p.diamond};
+      return {reward: {}, cash: p.cash, diamond: p.diamond, activity_gained: 0};
     });
   }
 
@@ -5351,7 +5468,8 @@ export function createGame(db, {now, audit}) {
       const cap = ev.daily_cap || CFG.seriesEventDefaultDailyCap;
       const claimed = q.claimsToday.get(user.id, ev.series_id, today).n;
       return {series_id: ev.series_id, status: ev.status, starts_at: ev.starts_at, ends_at: ev.ends_at,
-        daily_cap: cap, open, claimed_today: claimed, remaining_today: Math.max(0, cap - claimed)};
+        daily_cap: cap, open, claimed_today: claimed, remaining_today: Math.max(0, cap - claimed),
+        tasks: seriesTasksView(user.id, ev.series_id)};
     });
     return {series, events, exchange: {starlight, charm}};
   }
@@ -5403,8 +5521,78 @@ export function createGame(db, {now, audit}) {
     });
   }
 
+  // ---- 系列活动任务目录 V1.3（设计 files/series-event-task-catalog-design-v1.md）----
+  // 10 项每日系列任务 + 8 项系列任务；任务键全局唯一，14 个系列共用；检查源全是现成表/计数器，不用新表。
+  // 管理端只能改每项的 target 数值与 enabled 开关（G1 新段 series_event_tasks，读时合并覆盖）。
+  function seriesEventTaskOverride(key) {
+    const def = CFG.seriesEventTasks.find(t => t.key === key);
+    if (!def) return null;
+    const over = (cfgStoreGet('config:series_event_tasks') || {})[key] || {};
+    return {target: over.target != null ? over.target : def.target, enabled: over.enabled !== false};
+  }
+  // 任务完成进度：每日任务 = 当日计数，系列任务 = 终身累计数（不限活动期内新做，老玩家开活动首日即可领其中几项，有意的）。
+  function seriesTaskProgress(userId, key) {
+    const today = dayKey(now());
+    const dayStart = dayStartMs(today);
+    switch (key) {
+      case 'se_daily_tasks_3': return q.tasksClaimedDaily.get(userId, today).n;
+      case 'se_daily_minigame_2': return q.minigameDayCount.get(userId, dayStart).n;
+      case 'se_daily_restock_1': return q.ledgerReasonDayCount.get(userId, 'shop_restock', dayStart).n;
+      case 'se_daily_film_1': return q.worksDayCount.get(userId, dayStart).n;
+      case 'se_daily_press_30': return pressesTodayCount(userId);
+      case 'se_daily_train_1': {
+        // 依赖 Batch 3-1 的 game_factory_daily 表（迁移 107）：3-1 上服前无表可查，进度按 0（领不到），不崩
+        if (!q.tableExists.get('game_factory_daily')) return 0;
+        const r = q.factoryDailyGet.get(userId, today);
+        return r ? r.train_used : 0;
+      }
+      case 'se_daily_gacha_1': {
+        const free = q.gachaFreeGet.get(userId, today);
+        return (free ? free.free_used : 0) + q.ledgerReasonDayCount.get(userId, 'gacha_draw', dayStart).n;
+      }
+      case 'se_daily_travel_1': return q.ledgerReasonDayCount.get(userId, 'travel', dayStart).n;
+      case 'se_daily_war_1': return q.ledgerReasonDayCount.get(userId, 'war_challenge', dayStart).n;
+      case 'se_daily_online_30': return Math.floor(onlineToday(userId, now()) / 60);
+      case 'se_series_shops_3': return q.shops.all(userId).length;
+      case 'se_series_income_100w': return q.cashEarnedTotal.get(userId).n;
+      case 'se_series_film_10': return q.worksCount.get(userId).n;
+      case 'se_series_levels_10': { const f = q.factoryGet.get(userId, CFG.factory.key); return f ? f.level : 1; }
+      case 'se_series_exam_ch3': return q.examPassGet.get(userId, 'ch3') ? 1 : 0;
+      case 'se_series_staff_6': return q.staff.all(userId).length;
+      case 'se_series_minigame_3star_5': return q.minigameStarsCount.get(userId, 3).n;
+      case 'se_series_gacha_10': return q.gachaFreeTotal.get(userId).n + q.ledgerReasonCount.get(userId, 'gacha_draw').n;
+      default: return 0;
+    }
+  }
+  // 补位规则（任务指导 V1.6 §二）：没解锁的系统对应任务不出现、不灰显。
+  // 差旅任务要第 3 章考试后才出现，商战任务要拥有 6 名人才才出现。
+  function seriesTaskGateVisible(userId, key) {
+    if (key === 'se_daily_travel_1') return !!q.examPassGet.get(userId, 'ch3');
+    if (key === 'se_daily_war_1') return q.staff.all(userId).length >= 6;
+    return true;
+  }
+  // #28 events 项里的 tasks 数组（目录 V1.3 §七第 5 条）：只含 enabled 是 true 的项；
+  // se_daily_train_1 在 Batch 3-1 上服前不出现（enabled 视同 false）；每项给 task_key、title、kind、target、progress、done、claimed。
+  function seriesTasksView(userId, seriesId) {
+    const today = dayKey(now());
+    const hasFactoryDaily = !!q.tableExists.get('game_factory_daily');
+    return CFG.seriesEventTasks
+      .map(def => ({def, over: seriesEventTaskOverride(def.key)}))
+      .filter(({over}) => over.enabled !== false)
+      .filter(({def}) => !(def.key === 'se_daily_train_1' && !hasFactoryDaily))
+      .filter(({def}) => seriesTaskGateVisible(userId, def.key))
+      .map(({def, over}) => {
+        const progress = seriesTaskProgress(userId, def.key);
+        const claimed = def.kind === 'daily'
+          ? !!q.claimTaskToday.get(userId, seriesId, today, def.key)
+          : !!q.claimTaskAny.get(userId, seriesId, def.key);
+        return {task_key: def.key, title: def.title, kind: def.kind, target: over.target, progress, done: progress >= over.target, claimed};
+      });
+  }
+
   // #30 系列专属活动领奖：活动须在开（game_series_events，管理端开），每次领 1 张本系碎片，每天上限 daily_cap（默认 3 张）。
-  // 任务目录未定（活动提案出）：task_key 有就记下来（按天按任务计数），无就按当日领取记；当前每次领奖 = 完成 1 次当日任务。
+  // 任务目录 V1.3 §七：task_key 改必填（不传/未知/已关 → BAD_TASK_KEY）；按 §三/§四逐项验完成（未完成 → TASK_NOT_DONE）；
+  // 单任务重复领拦（每日任务每天 1 次、系列任务每系终身 1 次 → ALREADY_CLAIMED）；其余沿用现行（幂等、阅历卡首领、cap）。
   function seriesEventClaim(user, b = {}) {
     const idemKey = reqIdem(b);
     const seriesId = reqStr(b, 'series_id');
@@ -5413,6 +5601,13 @@ export function createGame(db, {now, audit}) {
     if (!def) fail(400, 'BAD_SERIES', '未知系列');
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
+      // task_key 校验放写事务内（不在 writeOp 之前）：重放只带 series_id + idem_key 时
+      // writeOp 先短路返缓存结果，不应被“未传 task_key”拦成 BAD_TASK_KEY（exp-cards ⑩ 抓到）。
+      // 顺序：task_key 校验在活动未开检查之前——不传/错 key 时 BAD_TASK_KEY 优先（game.test #30）。
+      const cat = CFG.seriesEventTasks.find(t => t.key === taskKey);
+      if (!taskKey || !cat) fail(400, 'BAD_TASK_KEY', '任务不存在');
+      const over = seriesEventTaskOverride(taskKey);
+      if (over.enabled === false) fail(400, 'BAD_TASK_KEY', '该任务已关闭');
       if (!features().series_events) fail(400, 'SERIES_EVENT_CLOSED', '系列活动功能已关闭');
       const ev = q.eventOne.get(seriesId);
       const t = now();
@@ -5420,6 +5615,13 @@ export function createGame(db, {now, audit}) {
       if (!open) fail(400, 'SERIES_EVENT_CLOSED', '该系列活动未开启');
       const cap = ev.daily_cap || CFG.seriesEventDefaultDailyCap;
       const today = dayKey(t);
+      const progress = seriesTaskProgress(user.id, taskKey);
+      if (progress < over.target) fail(400, 'TASK_NOT_DONE', '任务尚未完成');
+      // 单任务重复领：每日任务查当天行，系列任务跨天查 task_key（day_key 一律记当天，计入当日上限）
+      const dup = cat.kind === 'daily'
+        ? q.claimTaskToday.get(user.id, seriesId, today, taskKey)
+        : q.claimTaskAny.get(user.id, seriesId, taskKey);
+      if (dup) fail(400, 'ALREADY_CLAIMED', '该任务奖励已领取');
       const used = q.claimsToday.get(user.id, seriesId, today).n;
       if (used >= cap) fail(400, 'SERIES_EVENT_DAILY_CAP', '今日该系列碎片已领满');
       q.claimUpsert.run(user.id, seriesId, today, taskKey);
@@ -5433,12 +5635,16 @@ export function createGame(db, {now, audit}) {
         expSmall = 5; expLarge = 1;
         note = JSON.stringify({exp_card_small: 5, exp_card_large: 1});
       }
-      recordLedger(user.id, 'series_event_claim', `${seriesId}:${taskKey || 'daily'}`, idemKey, note);
-      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, exp_card_small_gained: expSmall, exp_card_large_gained: expLarge};
+      recordLedger(user.id, 'series_event_claim', `${seriesId}:${taskKey}`, idemKey, note);
+      // 活跃度 + 时尚度（活动系统 V1.2 §九第 2 条）：系列任务完成 +5 活跃度（events 桶日 cap 30）+ 时尚度 ×5（不占活跃度桶）
+      const actGained = activityHook(user.id, 'event');
+      const fashionGained = CFG.activity.fashionPerEvent;
+      addMaterial(user.id, 'fashion', fashionGained);
+      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, exp_card_small_gained: expSmall, exp_card_large_gained: expLarge, activity_gained: actGained, fashion_gained: fashionGained};
     }, () => {
       let expSmall = 0, expLarge = 0;
       try { const n = JSON.parse(q.ledgerByIdem.get(idemKey, user.id)?.note || 'null'); if (n) { expSmall = n.exp_card_small || 0; expLarge = n.exp_card_large || 0; } } catch {}
-      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, exp_card_small_gained: expSmall, exp_card_large_gained: expLarge, idempotent: true};
+      return {series_id: seriesId, fragments_gained: 1, fragments: matCount(user.id, seriesFragKey(seriesId)), task_done: true, exp_card_small_gained: expSmall, exp_card_large_gained: expLarge, activity_gained: 0, fashion_gained: 0, idempotent: true};
     });
   }
 
@@ -5733,16 +5939,18 @@ export function createGame(db, {now, audit}) {
       addEarned(user.id, income);
       // 会馆任务：拍戏 1 部（Guild V1.2 §四）。
       advanceGuildTask(user.id, 'guild_film', 1);
+      // 活跃度钩子（活动系统 V1.2 §九第 2 条）：拍戏结算成功 +5（日 cap 15）。
+      const actGained = activityHook(user.id, 'film');
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
+        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, activity_gained: actGained};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), w.script_key);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
+        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, activity_gained: 0};
     });
   }
   function filmPromote(user, b = {}) {
@@ -6548,6 +6756,73 @@ export function createGame(db, {now, audit}) {
       },
       apply: (key, value) => { CFG[key] = value; },
     },
+    // 系列活动任务目录（目录 V1.3 §六）：key 是 task_key，value 是 {target?, enabled?}（只改其中几项也行）；
+    // 覆盖存在 cfgStore，运行时按任务合并读（seriesEventTaskOverride），apply 不另存内存态；
+    // task_key、任务名、检查源写死在代码里，管理端改不了（改了后端不会查）。
+    series_event_tasks: {
+      defaults: () => Object.fromEntries(CFG.seriesEventTasks.map(t => [t.key, {target: t.target, enabled: true}])),
+      validate: (key, value) => {
+        if (!CFG.seriesEventTasks.some(t => t.key === key)) fail(400, 'BAD_CONFIG', `未知系列任务 ${key}`);
+        if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'BAD_CONFIG', 'series_event_tasks 值须为对象');
+        for (const [k, v] of Object.entries(value)) {
+          if (k === 'target') { if (!Number.isInteger(v) || v < 1) fail(400, 'BAD_CONFIG', 'target 须为 ≥1 的整数'); }
+          else if (k === 'enabled') { if (typeof v !== 'boolean') fail(400, 'BAD_CONFIG', 'enabled 须为布尔值'); }
+          else fail(400, 'BAD_CONFIG', `series_event_tasks 未知键 ${k}`);
+        }
+      },
+      apply: (key, value) => { /* 覆盖读时合并（见 seriesEventTaskOverride），无需写内存态 */ },
+    },
+    // 活动系统（活动系统 V1.2 §八）：宝箱三档门槛/奖励、7 来源给数/日上限/开关、时尚度给数。
+    // sources.travel 是 CFG.travel 的镜像（差旅钩子已实现、读 CFG.travel）：写回时透传到 CFG.travel；
+    // 其余 6 来源写回 CFG.activity.sources；chestTiers/fashionPerEvent 写回 CFG.activity。
+    activity: {
+      defaults: () => ({chestTiers: CFG.activity.chestTiers,
+        sources: {daily_tasks: CFG.activity.sources.daily_tasks, checkin: CFG.activity.sources.checkin,
+          travel: {points: CFG.travel.activityPerTrip, cap: CFG.travel.activityDailyCap, enabled: CFG.travel.activityEnabled},
+          event: CFG.activity.sources.event, film: CFG.activity.sources.film, war: CFG.activity.sources.war, main: CFG.activity.sources.main},
+        fashionPerEvent: CFG.activity.fashionPerEvent}),
+      validate: (key, value) => {
+        if (key === 'chestTiers') {
+          if (!Array.isArray(value) || value.length !== 3) fail(400, 'BAD_CONFIG', 'chestTiers 须为 3 档数组');
+          for (const t of value) {
+            if (!t || typeof t !== 'object' || ![1, 2, 3].includes(t.tier)) fail(400, 'BAD_CONFIG', 'chestTiers 每档须有 tier 1/2/3');
+            if (!Number.isInteger(t.threshold) || t.threshold < 0) fail(400, 'BAD_CONFIG', '宝箱门槛须为非负整数');
+            if (!t.rewards || typeof t.rewards !== 'object' || Array.isArray(t.rewards)) fail(400, 'BAD_CONFIG', '宝箱奖励须为对象');
+            for (const [rk, rv] of Object.entries(t.rewards)) {
+              if (!['cash', 'diamond', 'random_material', 'lottery_ticket', 'star_shard'].includes(rk)) fail(400, 'BAD_CONFIG', `宝箱奖励未知键 ${rk}`);
+              if (!Number.isInteger(rv) || rv < 0) fail(400, 'BAD_CONFIG', '宝箱奖励数须为非负整数');
+            }
+          }
+        } else if (key === 'sources') {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'BAD_CONFIG', 'sources 须为对象');
+          for (const [src, v] of Object.entries(value)) {
+            if (!['daily_tasks', 'checkin', 'travel', 'event', 'film', 'war', 'main'].includes(src)) fail(400, 'BAD_CONFIG', `未知活跃度来源 ${src}`);
+            if (!v || typeof v !== 'object' || Array.isArray(v)) fail(400, 'BAD_CONFIG', '来源值须为对象');
+            for (const [k, x] of Object.entries(v)) {
+              if (k === 'points') { if (!Number.isInteger(x) || x < 0) fail(400, 'BAD_CONFIG', 'points 须为非负整数'); }
+              else if (k === 'cap') { if (x !== null && (!Number.isInteger(x) || x < 0)) fail(400, 'BAD_CONFIG', 'cap 须为非负整数或 null'); }
+              else if (k === 'enabled') { if (typeof x !== 'boolean') fail(400, 'BAD_CONFIG', 'enabled 须为布尔值'); }
+              else fail(400, 'BAD_CONFIG', `来源未知键 ${k}`);
+            }
+          }
+        } else if (key === 'fashionPerEvent') {
+          if (!Number.isInteger(value) || value < 0) fail(400, 'BAD_CONFIG', 'fashionPerEvent 须为非负整数');
+        } else fail(400, 'BAD_CONFIG', `activity 段未知键 ${key}`);
+      },
+      apply: (key, value) => {
+        if (key === 'chestTiers') CFG.activity.chestTiers = value;
+        else if (key === 'fashionPerEvent') CFG.activity.fashionPerEvent = value;
+        else if (key === 'sources') {
+          for (const [src, v] of Object.entries(value)) {
+            if (src === 'travel') {
+              if (v.points != null) CFG.travel.activityPerTrip = v.points;
+              if (v.cap != null) CFG.travel.activityDailyCap = v.cap;
+              if (v.enabled != null) CFG.travel.activityEnabled = v.enabled;
+            } else if (CFG.activity.sources[src]) Object.assign(CFG.activity.sources[src], v);
+          }
+        }
+      },
+    },
   };
   function configSectionView(section) {
     const def = CONFIG_SECTIONS[section];
@@ -6958,7 +7233,7 @@ export function createGame(db, {now, audit}) {
     touchOnline,
     settleIncome,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
-    seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
+    seriesList, seriesExchange, seriesEventClaim, activityChestClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, filmCastRead, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
