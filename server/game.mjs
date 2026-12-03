@@ -4343,8 +4343,9 @@ export function createGame(db, {now, audit}) {
       if (!isInt(scoreClaim) || scoreClaim !== computed) fail(400, 'INVALID_SCORE', '分数与操作记录对不上');
       const t = now();
       let stars = computed >= cfg.starAt[3] ? 3 : computed >= cfg.starAt[2] ? 2 : computed >= cfg.starAt[1] ? 1 : 0;
-      // 十秒点多少进多少（restock-10s-tap-spec-v1.md §四/§五）：stock 局以后端 tapCount 重算星级
-      // （3★ ≥40、2★ 25–39、1★ 10–24、0★ <10；上架正确率 <50% 直接 0★），tapCount >100 按 100 封顶；
+      // 进货丰富化（2026-12-03，后端二号；用户已批方案）：tapCount 语义改成本局总份数（按钮点数 + 货物分值 + 连击奖励 + 道具加成），
+      // stock 局以后端 tapCount 重算星级（3★ ≥40、2★ 25–39、1★ 10–24、0★ <10；上架正确率 <50% 直接 0★），tapCount >100 按 100 封顶；
+      // ops.done = 正确上架次数（含按钮点数与货物点数），errors = 放错次数，max_combo = 最高连击；计分公式不变。
       // 不传 tapCount 的旧前端走原分数星级（平滑过渡）。tapCount 不参与分数校验（分数仍按 ops 公式验）。
       let tapCountUsed = null;
       if (s.gameKey === 'stock' && b.tapCount != null) {
