@@ -1,4 +1,6 @@
 // Boss 战 V1（boss-battle-v1.md + numbers-v1.md + boss-hp-fix-v1.md (b)，主聊 2026-12-03 00:37 定 (b)）
+// 奸商对决 V2（时光 V3 §3，用户 2026-12-03 13:10 定）：攻击 = 最高单人才能力 / 200，
+// Boss 血 = 预期最高能力 / 20（锚点插值），门槛 = 血 / 10，不够打不动（DUEL_THRESHOLD）。
 // 跑法：NODE_TEST_CONTEXT=1 node server/test/game-boss.test.mjs（:memory: 库，不碰线上）
 // 覆盖：①未到门口 GET boss 为 null、attack/enter 404 BOSS_NONE；②满 120 次进 Boss 战（不升关，boss_gate），
 // levels() 带 boss 段（生鲜大亨 100 血、玩家血满、攻击 = 1 + 身份等级×0.1）；③门口再按压 400 BOSS_GATE 且不扣费；
@@ -53,11 +55,12 @@ const pressToGate = async (tok) => {
   assert.equal(last.j.presses, 120);
   return last;
 };
-// 打赢当前 Boss（按当前工厂关卡等级算攻击次数；主聊 2026-12-03 01:00 定工厂等级口径）
+// 打赢当前 Boss（奸商对决 V2：攻击 = 最高单人才能力 / 200，从 boss 视图读；次数 = ceil(血 / 攻击)）
 const killBoss = async (tok, uid) => {
   const lvl = db().prepare('SELECT level FROM game_levels WHERE user_id=?').get(uid).level;
-  const atk = 1 + lvl * 0.1;
-  const hp = (await bossState(tok)).j.boss.boss_hp_max;
+  const view = (await bossState(tok)).j.boss;
+  const atk = view.player_attack;
+  const hp = view.boss_hp_max;
   const n = Math.ceil(hp / atk);
   let last;
   for (let i = 0; i < n; i++) {
@@ -80,7 +83,7 @@ test('①未到门口：GET boss 为 null，attack/enter 404 BOSS_NONE', async (
   assert.equal((await call('POST', '/api/game/boss/enter', {idem_key: idem()}, tok)).j.error.code, 'BOSS_NONE');
 });
 
-test('②满 120 次进 Boss 战：不升关，levels() 带 boss 段（生鲜大亨 100 血、玩家血满、攻击随身份等级）', async () => {
+test('②满 120 次进 Boss 战：不升关，levels() 带 boss 段（生鲜大亨 100 血、玩家血满、攻击 = 最高单人才能力 / 200）', async () => {
   const {tok, uid} = await regUser(2);
   giveCash(uid, 100000);
   await pressToGate(tok);
@@ -96,10 +99,14 @@ test('②满 120 次进 Boss 战：不升关，levels() 带 boss 段（生鲜大
   assert.equal(b.boss_hp, 100);
   assert.equal(b.boss_hp_max, 100);
   assert.equal(b.player_hp, b.player_hp_max, '进 Boss 战时玩家血满');
-  // 工厂关卡等级口径（主聊 2026-12-03 01:00 定）：L1 血上限 101、攻击 1.1
+  // 奸商对决 V2：L1 血上限 101；攻击 = 最高单人才能力 / 200（新号只有林小满 2,110 → 10.55，视图 round1 → 10.6；2.3 羁绊 +100）；
+  // 门槛 = 血 / 10 = 10，新号刚好通过（V3 §3 例：Lv.2 Boss 血 100、门槛 10、攻击 10.05 是羁绊前的数）
   const fl = db().prepare('SELECT level FROM game_levels WHERE user_id=?').get(uid).level;
   assert.equal(b.player_hp_max, 100 + fl, '玩家血上限 = 100 + 工厂关卡等级');
-  assert.equal(b.player_attack, Math.round((1 + fl * 0.1) * 10) / 10, '玩家攻击 = 1 + 工厂关卡等级×0.1');
+  assert.equal(b.player_attack, Math.round((2110 / 200) * 10) / 10, '玩家攻击 = 最高单人才能力 / 200');
+  assert.equal(b.attack_threshold, 10, '门槛 = Boss 血 / 10');
+  assert.equal(b.max_ability, 2110, '最高单人才能力 = 林小满 2,110（2010 + 安琪羁绊 100）');
+  assert.equal(b.threshold_met, true, '新号攻击 10.55 ≥ 门槛 10，刚好通过');
   assert.equal(b.status, 'fighting');
   const g = await bossState(tok);
   assert.deepEqual(g.j.boss, b);
@@ -171,23 +178,26 @@ test('⑥卡住：600 秒不打 → stuck，玩家血 0、Boss 血不动；攻�
   assert.equal(a2.s, 200, JSON.stringify(a2.j));
   assert.equal(a2.j.status, 'fighting');
   const fl = db().prepare('SELECT level FROM game_levels WHERE user_id=?').get(uid).level;
-  assert.equal(a2.j.boss_hp, Math.round((100 - (1 + fl * 0.1)) * 10) / 10);
+  assert.equal(a2.j.boss_hp, Math.round((100 - 2110 / 200) * 10) / 10, '打一下扣 10.55 血（视图 round1 → 89.5）');
 });
 
-test('⑦7 档 Boss 表：名/血/技能/技能伤害按关卡分档', async () => {
+test('⑦7 档 Boss 表：名/技能/技能伤害按关卡分档，血量按锚点插值（V2）', async () => {
+  // V2 血量 = 预期最高能力 / 20（锚点插值，ceil）：L1 100、L11 611、L21 1166、L31 1721、L51 2788、L101 3425、L151 3425
   const bands = [
     [1, '生鲜大亨', 100, '生鲜降价', 2],
-    [11, '服装巨头', 200, '服装打折', 2],
-    [21, '玩具霸主', 500, '玩具降价', 3],
-    [31, '甜品女王', 1000, '甜品降价', 3],
-    [51, '美妆巨头', 1400, '美妆降价', 5],
-    [101, '商场巨头', 3000, '商场降价', 5],
-    [151, '时尚大亨', 3000, '时尚降价', 10],
+    [11, '服装巨头', 611, '服装打折', 2],
+    [21, '玩具霸主', 1166, '玩具降价', 3],
+    [31, '甜品女王', 1721, '甜品降价', 3],
+    [51, '美妆巨头', 2788, '美妆降价', 5],
+    [101, '商场巨头', 3425, '商场降价', 5],
+    [151, '时尚大亨', 3425, '时尚降价', 10],
   ];
   for (let i = 0; i < bands.length; i++) {
     const [level, name, hp, skill, dmg] = bands[i];
     const {tok, uid} = await regUser(10 + i);
     giveCash(uid, 10000000000);
+    // 把林小满拉到满级单人 68,600（派驻 50 + 5 星 + 人才 700 级 + 晋升 13 次 = 68,500，再 + 安琪羁绊 100），攻击 343，过所有门槛
+    db().prepare('UPDATE game_staff SET dispatch_level=50, star=5, talent_level=700, promotions=13 WHERE user_id=?').run(uid);
     db().prepare('UPDATE game_levels SET level=?, presses=119 WHERE user_id=?').run(level, uid);
     const r = await press(tok);
     assert.equal(r.s, 200, JSON.stringify(r.j));
@@ -197,12 +207,15 @@ test('⑦7 档 Boss 表：名/血/技能/技能伤害按关卡分档', async () 
     assert.equal(g.j.boss.boss_hp_max, hp, `L${level} Boss 血`);
     assert.equal(g.j.boss.skill, skill, `L${level} 技能`);
     assert.equal(g.j.boss.skill_damage, dmg, `L${level} 技能伤害`);
-    // 工厂等级口径的决定性断言：L51 攻击 6.1（身份等级此时只有 1–2 级，攻击会是 1.1–1.2）
-    assert.equal(g.j.boss.player_attack, Math.round((1 + level * 0.1) * 10) / 10, `L${level} 玩家攻击 = 1 + 工厂关卡等级×0.1`);
+    // 奸商对决 V2：攻击 = 最高单人才能力 / 200（满级单人 68,600 → 343），与工厂等级无关
+    assert.equal(g.j.boss.player_attack, 343, `L${level} 玩家攻击 = 68,600 / 200`);
+    assert.equal(g.j.boss.max_ability, 68600, `L${level} 最高单人才能力`);
+    assert.equal(g.j.boss.threshold_met, true, `L${level} 攻击 343 ≥ 门槛`);
     assert.equal(g.j.boss.player_hp_max, 100 + level, `L${level} 玩家血上限 = 100 + 工厂关卡等级`);
   }
   // 配置表本身也逐项核对（防实现与配置两张皮）
-  assert.deepEqual(CFG.boss.bands.map(b => [b.maxLevel, b.hp]), [[10, 100], [20, 200], [30, 500], [50, 1000], [100, 1400], [150, 3000], [300, 3000]]);
+  assert.deepEqual(CFG.boss.abilityAnchors, [[2, 2000], [10, 11100], [20, 22200], [50, 55500], [100, 68500]]);
+  assert.deepEqual(CFG.boss.bands.map(b => [b.maxLevel, b.key]), [[10, 'boss_01'], [20, 'boss_02'], [30, 'boss_03'], [50, 'boss_04'], [100, 'boss_05'], [150, 'boss_06'], [300, 'boss_07']]);
 });
 
 test('⑧自动研发到门停住、打赢后自动续上（月卡）', async () => {
