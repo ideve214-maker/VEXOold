@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
 import { apiBinary, apiRequest, readErrorMessage } from "@/lib/admin/backend";
+import { parseSeriesEventsResponse, type SeriesEventRow } from "@/lib/admin/series-events";
+import {
+  BOARD_NAME_MAX_LEN,
+  orderBoardNameKeys,
+  parseBoardNames,
+  validateBoardName,
+  type BoardNamesMap,
+} from "@/lib/admin/board-names";
 import { useAdmin } from "@/lib/admin/store";
 import { Card } from "./marketing";
 import { Field, inputClass, PrimaryButton, Screen, Seg } from "./ui";
@@ -582,6 +590,50 @@ function SeriesForm() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [result, setResult] = useState<{ seriesId: string; status: string; startsAt: number | null; endsAt: number | null; dailyCap: number | null } | null>(null);
+  const [events, setEvents] = useState<SeriesEventRow[]>([]);
+  const [listBusy, setListBusy] = useState(false);
+  const [listErr, setListErr] = useState("");
+  const [listKey, setListKey] = useState(0);
+  const [didPrefill, setDidPrefill] = useState(false);
+
+  /** 把一条已存记录填进表单（没有记录时不动，保持默认值）。 */
+  const applyRow = (row: SeriesEventRow | null) => {
+    if (!row) return;
+    if (row.status === "upcoming" || row.status === "active" || row.status === "ended") setStatus(row.status);
+    setStartsAt(toLocalInput(row.startsAt));
+    setEndsAt(toLocalInput(row.endsAt));
+    if (row.dailyCap != null) setCap(String(row.dailyCap));
+  };
+
+  const selectSeries = (id: string, rows: SeriesEventRow[]) => {
+    setSeriesId(id);
+    setErr("");
+    setResult(null);
+    setConfirm(null);
+    applyRow(rows.find((r) => r.seriesId === id) ?? null);
+  };
+
+  const loadEvents = async () => {
+    setListBusy(true);
+    setListErr("");
+    const r = await apiRequest("adminGameSeriesEventsList", { timeoutMs: 15000 });
+    setListBusy(false);
+    if (!r.ok) { setListErr(readErrorMessage(r.json, r.error || "查询失败")); return; }
+    const rows = parseSeriesEventsResponse(r.json);
+    setEvents(rows);
+    // 首次加载时表单还是初始默认值，把当前系列的已存值填进去。
+    if (!didPrefill) {
+      if (status === "upcoming" && startsAt === "" && endsAt === "" && cap === String(SERIES_CAP_DEFAULT)) {
+        applyRow(rows.find((x) => x.seriesId === seriesId) ?? null);
+      }
+      setDidPrefill(true);
+    }
+  };
+
+  useEffect(() => {
+    void loadEvents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listKey]);
 
   const submit = () => {
     const c = Number(cap);
@@ -615,17 +667,34 @@ function SeriesForm() {
     });
     setConfirm(null);
     flash("已保存");
+    setListKey((k) => k + 1);
   };
 
   return (
     <div className="space-y-3 px-4 pb-3 pt-3">
+      <Card>
+        <p className="mb-2 text-[15px] font-medium">系列活动列表</p>
+        {listErr && <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">{listErr}</p>}
+        {events.length === 0 && !listBusy && !listErr && <p className="mt-2 text-[13px] leading-5 text-muted">暂无系列活动</p>}
+        <div className="mt-2 divide-y divide-line">
+          {events.map((row) => (
+            <div key={row.seriesId} className="py-2.5">
+              <span className="text-[15px]">{SERIES.find((s) => s.id === row.seriesId)?.label ?? row.seriesId} · {SERIES_STATUS.find((s) => s.id === row.status)?.label ?? row.status ?? "—"}</span>
+              <span className="mt-0.5 block text-[13px] leading-5 text-muted">{fmtTime(row.startsAt)} 至 {fmtTime(row.endsAt)}</span>
+              <span className="block text-[13px] leading-5 text-muted">每日上限：{row.dailyCap ?? "—"}</span>
+              <span className="block text-[13px] leading-5 text-muted">创建：{row.createdAt != null ? fmtTime(row.createdAt) : "—"}</span>
+            </div>
+          ))}
+        </div>
+        {events.length > 0 && <p className="mt-2 text-[13px] leading-5 text-muted">共 {events.length} 个系列活动</p>}
+      </Card>
       <Card>
         <p className="text-[13px] leading-5 text-muted">每日上限默认 {SERIES_CAP_DEFAULT}，范围 1–10。</p>
         <form
           onSubmit={(e) => { e.preventDefault(); void submit(); }}
         >
           <Field label="系列">
-            <select className={inputClass} value={seriesId} onChange={(e) => { setSeriesId(e.target.value); setErr(""); setResult(null); }}>
+            <select className={inputClass} value={seriesId} onChange={(e) => { selectSeries(e.target.value, events); }}>
               {SERIES.map((s) => (
                 <option key={s.id} value={s.id}>{s.label}</option>
               ))}
@@ -1364,6 +1433,115 @@ const V6_BEYOND: Record<RewardBoard, string> = {
 const cloneTiers = (src: Record<RewardBoard, RewardTierEdit[]>): Record<RewardBoard, RewardTierEdit[]> =>
   Object.fromEntries(REWARD_BOARDS.map((b) => [b, src[b].map((t) => ({ ...t }))])) as Record<RewardBoard, RewardTierEdit[]>;
 
+/** 榜单名称自定义（G1 rewards 段、键 leaderboardBoardNames）：改后排行榜和结算邮件里的榜名跟着变。 */
+function BoardNamesEditor() {
+  const flash = useAdmin((s) => s.flash);
+  const [names, setNames] = useState<BoardNamesMap | null>(null);
+  const [draft, setDraft] = useState<BoardNamesMap>({});
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [confirm, setConfirm] = useState<BoardNamesMap | null>(null);
+  const [result, setResult] = useState(false);
+
+  const load = async () => {
+    setBusy(true);
+    setErr("");
+    const r = await apiRequest("adminGameConfigGet", { timeoutMs: 15000 });
+    setBusy(false);
+    setLoaded(true);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "读取榜单名称失败")); return; }
+    const rewards = rec(rec(rec(r.json)?.config)?.rewards);
+    const map = parseBoardNames(rewards?.leaderboardBoardNames);
+    if (map) {
+      setNames(map);
+      setDraft({ ...map });
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const keys = names ? orderBoardNameKeys(names) : [];
+  const changed = keys.filter((k) => draft[k] !== names?.[k]);
+  const confirmChanged = confirm && names ? keys.filter((k) => confirm[k] !== names[k]) : [];
+
+  const submit = () => {
+    if (!names) return;
+    for (const k of keys) {
+      const bad = validateBoardName(draft[k] ?? "");
+      if (bad) { setErr(`${names[k]}：${bad}`); return; }
+    }
+    setErr("");
+    setConfirm({ ...draft });
+  };
+
+  const doSave = async () => {
+    if (!confirm) return;
+    setBusy(true);
+    const r = await apiRequest("adminGameConfigWrite", {
+      method: "POST",
+      body: { section: "rewards", key: "leaderboardBoardNames", value: confirm, idem_key: newIdemKey() },
+      timeoutMs: 15000,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(readErrorMessage(r.json, r.error || "保存失败")); return; }
+    setNames({ ...confirm });
+    setDraft({ ...confirm });
+    setConfirm(null);
+    setResult(true);
+    flash("已保存");
+  };
+
+  return (
+    <>
+      <Card>
+        <p className="text-[15px] font-medium">榜单名称</p>
+        <p className="mt-1 text-[13px] leading-5 text-muted">改后排行榜和结算邮件里的榜名跟着变。</p>
+        {err && <p role="alert" className="mt-2 text-[13px] leading-5 text-danger">{err}</p>}
+        {loaded && !names && !err && <p className="mt-2 text-[13px] leading-5 text-muted">暂无榜单名称配置</p>}
+        {names && (
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {keys.map((k) => (
+              <Field key={k} label={names[k]}>
+                <input className={inputClass} type="text" value={draft[k] ?? ""} maxLength={BOARD_NAME_MAX_LEN}
+                  autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={(e) => { setDraft((d) => ({ ...d, [k]: e.target.value })); setErr(""); setResult(false); }} />
+              </Field>
+            ))}
+          </div>
+        )}
+        {names && (
+          <div className="mt-3">
+            <PrimaryButton type="button" disabled={changed.length === 0 || busy} onClick={submit}>{busy ? "正在保存…" : "下一步：核对"}</PrimaryButton>
+          </div>
+        )}
+      </Card>
+      {confirm && names && (
+        <Card>
+          <p className="mb-2 text-[15px] font-medium">核对榜单名称</p>
+          {confirmChanged.map((k) => (
+            <p key={k} className="text-[13px] leading-5 text-muted">{names[k]} → {confirm[k]}</p>
+          ))}
+          <p className="mt-1 text-[13px] leading-5 text-muted">未列出的榜不改。</p>
+          <div className="mt-3 flex gap-2">
+            <PrimaryButton type="button" disabled={busy} onClick={() => void doSave()}>{busy ? "正在保存…" : "确认保存"}</PrimaryButton>
+            <button type="button" className="h-11 flex-1 rounded-full bg-subtle text-[15px] font-semibold" disabled={busy} onClick={() => setConfirm(null)}>返回修改</button>
+          </div>
+        </Card>
+      )}
+      {result && (
+        <Card>
+          <p className="text-[15px] font-medium">榜单名称已保存</p>
+          <p className="mt-1 text-[13px] leading-5 text-muted">排行榜和结算邮件里的榜名已跟着变。</p>
+        </Card>
+      )}
+    </>
+  );
+}
+
 function RewardsTab() {
   const flash = useAdmin((s) => s.flash);
   const [scope, setScope] = useState("all");
@@ -1482,6 +1660,7 @@ function RewardsTab() {
 
   return (
     <div className="space-y-3 px-4 pb-3 pt-3">
+      <BoardNamesEditor />
       <Card>
         <p className="text-[15px] font-medium">排行榜奖励档位（#42 读、#43 写）</p>
         <p className="mt-1 text-[13px] leading-5 text-muted">改后下一轮生效；进行中的轮次按开轮时的快照结算。VB 只到 50 名；单档单人 VB ≤ 100，超了要二次确认。</p>

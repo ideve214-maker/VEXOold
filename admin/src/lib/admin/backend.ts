@@ -44,6 +44,8 @@ export const DEFAULT_ENDPOINT_MAP = {
   adminGameLeaderboardStartRound: "/api/admin/game/leaderboard/start-round",
   /** 时尚都市游戏管理：系列活动开/关 + 每日上限 */
   adminGameSeriesEvent: "/api/admin/game/series/event",
+  /** 时尚都市游戏管理：系列活动列表（后端新增 GET /api/admin/game/series/events） */
+  adminGameSeriesEventsList: "/api/admin/game/series/events",
   /** 时尚都市游戏管理：礼包码新建（契约 #37） */
   adminGameGiftCodeCreate: "/api/admin/game/gift-codes",
   /** 时尚都市游戏管理：礼包码查询列表 + CSV 导出（契约 #38） */
