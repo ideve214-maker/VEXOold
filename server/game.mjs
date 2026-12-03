@@ -37,6 +37,7 @@ export function createGame(db, {now, audit}) {
     profile: db.prepare('SELECT * FROM game_profiles WHERE user_id=?'),
     insProfile: db.prepare('INSERT INTO game_profiles(user_id,level,exp,cash,diamond,vb,reputation_total,reputation_avail,outfit_id,monthly_expires_at,yearly_expires_at,music_on,sfx_on,last_seen_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'),
     updProfile: db.prepare('UPDATE game_profiles SET level=?,exp=?,cash=?,diamond=?,vb=?,reputation_total=?,reputation_avail=?,monthly_expires_at=?,yearly_expires_at=?,last_seen_at=? WHERE user_id=?'),
+    updBumpAt: db.prepare('UPDATE game_profiles SET auto_credit_bump_at=? WHERE user_id=?'),
     updCardMonthly: db.prepare('UPDATE game_profiles SET monthly_expires_at=? WHERE user_id=?'),
     updCardYearly: db.prepare('UPDATE game_profiles SET yearly_expires_at=? WHERE user_id=?'),
     updCash: db.prepare('UPDATE game_profiles SET cash=? WHERE user_id=?'),
@@ -2000,8 +2001,22 @@ export function createGame(db, {now, audit}) {
   // 池子清零；此后 accrued_cash 恒为 0（state() 仍返 0 字段供过渡期前端读）。
   // 流水：一户一天一行 'auto_credit'（按上海 day_key upsert，ref 为空，日结按 eps 占比分摊到各店）；
   // 小于 1 秒的窗口不结算（毫秒抖动不产生流水）；到账即 bump 收钱任务（collect_3 / guild_collect 各 +1，
-  // 任务本身保留，触发从“点收钱”改成“收入到账”，否则每日宝箱会因 collect_3 永远完不成而断掉）。
+  // 任务本身保留，触发从“点收钱”改成“收入到账”，否则每日宝箱会因 collect_3 永远完不成而断掉；
+  // bump 节流（主聊 2026-12-03 定，10 分钟桶 takeCollectBump）：两次 bump 之间至少隔 bumpBucketMs，
+  // 防每次读路径结算连点刷任务）。
   // 无档案时不建档、不结算（返回空明细），由调用方照常建档。
+  // 收钱任务节流（主聊 2026-12-03 定，10 分钟桶）：每次读路径都结算，bump 不能跟结算走；
+  // 同一玩家两次 bump 之间至少隔 CFG.autoCredit.bumpBucketMs，目标 3/5 不变。
+  // settleIncome（到账）和 collect()（空收的 guild 补记）共用这个桶，防连点刷任务。
+  // 首次 bump 不限（bump_at 默认为 0）。返回 true 表示本次占到了桶、已把 bump_at 抬到 t。
+  function takeCollectBump(userId, t) {
+    const row = q.profile.get(userId);
+    if (!row) return false;
+    if (t - (row.auto_credit_bump_at || 0) < CFG.autoCredit.bumpBucketMs) return false;
+    q.updBumpAt.run(t, userId);
+    return true;
+  }
+
   function settleIncome(userId) {
     const p = q.profile.get(userId);
     const empty = {hours_settled: 0, cash: 0, segments: [], per_shop: [], migrated_cash: 0};
@@ -2099,8 +2114,11 @@ export function createGame(db, {now, audit}) {
     if (totalCash > 0) {
       q.upsertAutoCreditLedger.run(p.user_id, totalCash, 0, 0, 0, 'auto_credit', null, `auto_credit:${p.user_id}:${dayKey(t1)}`, t1, null);
       addEarned(p.user_id, totalCash);
-      bumpDaily(p.user_id, 'collect_3');
-      advanceGuildTask(p.user_id, 'guild_collect', 1);
+      // 收钱任务节流（10 分钟桶）：桶没到不 bump，防读路径连点刷任务。
+      if (takeCollectBump(p.user_id, t1)) {
+        bumpDaily(p.user_id, 'collect_3');
+        advanceGuildTask(p.user_id, 'guild_collect', 1);
+      }
     }
     return detail;
   }
@@ -3534,8 +3552,9 @@ export function createGame(db, {now, audit}) {
       const targets = shopKey === 'all' ? q.shops.all(user.id) : [q.shop.get(user.id, shopKey)].filter(Boolean);
       if (!targets.length) fail(400, 'BAD_SHOP', '店铺不存在或未解锁');
       const justSettled = (settled && settled.cash) || 0;
-      // 0 元点按：每日任务不涨（旧口径：0 元不涨）；会馆任务 +1（旧口径：每次收钱都算 1 次，与收多少无关）。
-      if (justSettled <= 0) {
+      // 0 元点按：每日任务不涨（旧口径：0 元不涨）；会馆任务 +1（旧口径：每次收钱都算 1 次，与收多少无关），
+      // 但进同一个 10 分钟桶（主聊 2026-12-03 定）：桶没到不 bump，防弃用的 collect 口被连点刷满会馆任务。
+      if (justSettled <= 0 && takeCollectBump(user.id, now())) {
         advanceGuildTask(user.id, 'guild_collect', 1);
       }
       maybeGenerateEvent(user.id);
