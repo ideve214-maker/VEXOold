@@ -4025,12 +4025,12 @@ export function createGame(db, {now, audit}) {
       q.updSkill.run(skill === 'delegate' ? next : (row.skill_delegate || 1), skill === 'manage' ? next : (row.skill_manage || 1), user.id, staffKey);
       recordLedger(user.id, 'staff_skill_upgrade', `${staffKey}:${skill}`, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
-      const apt = q.material.get(user.id, CFG.skillUpgrade.material);
-      return {staff_key: staffKey, skill, level: next, cost, aptitude_exp_left: apt ? apt.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
+      const mat = q.material.get(user.id, CFG.skillUpgrade.material);
+      return {staff_key: staffKey, skill, level: next, cost, partner_exp_left: mat ? mat.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
-      const apt = q.material.get(user.id, CFG.skillUpgrade.material);
-      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : (row.skill_manage || 1)) : 0, cost: 0, aptitude_exp_left: apt ? apt.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
+      const mat = q.material.get(user.id, CFG.skillUpgrade.material);
+      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : (row.skill_manage || 1)) : 0, cost: 0, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
