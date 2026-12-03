@@ -1172,8 +1172,8 @@ test('§E3 排行榜 + 邮件：4 榜排序/1224 并列/轮次结算发邮件/�
   // A、B 互为 VEXO 双向好友；C 无好友
   const lo = Math.min(A.uid, B.uid), hi = Math.max(A.uid, B.uid), t0 = Date.now();
   db().prepare("INSERT INTO friendships(user_lo,user_hi,status,created_at,updated_at) VALUES(?,?, 'accepted',?,?)").run(lo, hi, t0, t0);
-  const rank1 = {diamond: 500, vb: 100, materials: {lottery_ticket: 10, star_shard: 50, war_coin: 500, hire_notice: 3}, title: '商场之星'};
-  const rank23 = {diamond: 300, vb: 60, materials: {lottery_ticket: 5, star_shard: 30, war_coin: 300, hire_notice: 2}};
+  const rank1 = {diamond: 500, vb: 100, materials: {lottery_ticket: 10, star_shard: 50, war_coin: 500, hire_notice: 3, exp_card_large: 5, exp_card_small: 10}, title: '商场之星'};
+  const rank23 = {diamond: 300, vb: 60, materials: {lottery_ticket: 5, star_shard: 30, war_coin: 300, hire_notice: 2, exp_card_large: 3, exp_card_small: 5}};
 
   // 未登录 401；坏榜 400；无轮次时邮件为空
   assert.equal((await call('GET', '/api/game/leaderboard?board=mall')).s, 401);
@@ -1245,8 +1245,8 @@ test('§E3 排行榜 + 邮件：4 榜排序/1224 并列/轮次结算发邮件/�
   assert.equal(mailA.length, 4, 'A 4 榜全第 1，应得 4 封');
   assert.equal(mailB.length, 4);
   assert.equal(mailC.length, 3, 'C 好友榜只有自己，不发奖');
-  const frRank1 = {diamond: 100, vb: 100, materials: {lottery_ticket: 3, hire_notice: 3}};
-  const frRank23 = {diamond: 50, vb: 60, materials: {lottery_ticket: 2, hire_notice: 2}};
+  const frRank1 = {diamond: 100, vb: 100, materials: {lottery_ticket: 3, hire_notice: 3, exp_card_large: 5, exp_card_small: 10}};
+  const frRank23 = {diamond: 50, vb: 60, materials: {lottery_ticket: 2, hire_notice: 2, exp_card_large: 3, exp_card_small: 5}};
   assert.deepEqual(mailA.find(m => m.body.includes('好友榜')).reward_json, frRank1, 'A 好友榜第 1 名是好友榜奖励（无商战币/称号）');
   assert.ok(mailA.filter(m => !m.body.includes('好友榜')).every(m => JSON.stringify(m.reward_json) === JSON.stringify(rank1)), JSON.stringify(mailA.map(m => m.reward_json)));
   assert.deepEqual(mailB.find(m => m.body.includes('好友榜')).reward_json, frRank23);
@@ -2135,10 +2135,10 @@ test('管理端 #36 手动结算：按开轮快照发奖（不受 #43 事后改�
   assert.equal(legacyAll.j.rewards.income[0].diamond, 500);
 });
 
-test('背包 GET /api/game/backpack：50 项定表 + 实时数量 + 锁定格 + 盲盒/称号', async () => {
+test('背包 GET /api/game/backpack：52 项定表 + 实时数量 + 锁定格 + 盲盒/称号', async () => {
   const bp = await call('GET', '/api/game/backpack', null, tok);
   assert.equal(bp.s, 200, JSON.stringify(bp.j));
-  assert.equal(bp.j.materials.length, 50, '定表 50 项（21 旧 + 商城新增 V1 的 26 种：宴会币 + 24 种新材料 + 挑战卡 + P1 ② 香水典藏/至臻 2 种 + 差旅 V4 差旅券 1 种）');
+  assert.equal(bp.j.materials.length, 52, '定表 52 项（50 项 + 阅历卡 2 种 V3 §15）');
   const byKey = Object.fromEntries(bp.j.materials.map(m => [m.key, m]));
   for (const k of ['lottery_ticket', 'star_shard', 'freshness', 'partner_exp', 'aptitude_exp', 'war_coin']) assert.ok(byKey[k], k);
   for (const k of ['challenge_card', 'renovation_blueprint', 'hire_notice', 'film_roll', 'outfit_low', 'fish_small', 'gift_pack_small', 'banquet_coin']) assert.ok(byKey[k], '商城新增材料 ' + k);
@@ -2156,7 +2156,7 @@ test('背包 GET /api/game/backpack：50 项定表 + 实时数量 + 锁定格 + 
   grantMat(uid, 'starlight_card', 2); grantMat(uid, 'charm_card', 1);
   const bp2 = await call('GET', '/api/game/backpack', null, tok);
   assert.deepEqual(bp2.j.cards, {starlight_card: 2, charm_card: 1, hr_card: 0}, '发卡后 cards 同步');
-  assert.equal(bp2.j.materials.length, 50, '发卡不进定表，仍 50 项');
+  assert.equal(bp2.j.materials.length, 52, '发卡不进定表，仍 52 项');
 });
 
 test('TEST-006 星光碎片统一键：授 1 个 star_shard 后背包必须显示（旧键 starlight_fragment 曾导致背包看不见）', async () => {
