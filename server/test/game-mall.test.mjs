@@ -1,6 +1,6 @@
-// 商城新增 V1（2026-12-02 主聊派单）：钻石礼包 6 档 + 商战商城 12 件 + 会馆/宴会商城展示 + 限购
+// 商城新增 V1（2026-12-02 主聊派单）：钻石礼包 6 档 + 录用通知限量 1 件（2026-12-03 用户定，V3 §14 ④）+ 商战商城 12 件 + 会馆/宴会商城展示 + 限购
 // 跑法：NODE_TEST_CONTEXT=1 node test/game-mall.test.mjs（:memory: 库，不碰线上）
-// 覆盖：① store() 返四店 + 5 页签 + 三币余额；② 钻石礼包买成功/钻石不足/日限 1/5000 档 30 天称号；
+// 覆盖：① store() 返五店 + 5 页签 + 三币余额；② 钻石礼包买成功/钻石不足/日限 1/5000 档 30 天称号；
 // ③ 商战商城买成功/3 人才门/商战币不足/日限 5/周限 1/月限 1/称号；④ 会馆 sku 未加会馆 → NOT_IN_GUILD（会馆商城已随 item 4 会馆系统上线）/宴会 sku → LEVEL_LOW（宴会商城已随 item 4 宴会系统上线，30 级门）；
 // ⑤ 未知 sku → BAD_SKU；⑥ 幂等重放（钻石礼包 + 纯材料商战单）不双扣双发。
 import test from 'node:test';
@@ -34,14 +34,17 @@ const giveMat = (uid, key, n) => srv.db.prepare("INSERT INTO game_materials(user
 const buy = (tok, sku) => call('POST', '/api/game/store/buy', {sku, idem_key: idem()}, tok);
 const profile = (uid) => srv.db.prepare('SELECT * FROM game_profiles WHERE user_id=?').get(uid);
 
-test('store() 返四店 + 5 页签 + 三币余额（新号三币全 0）', async () => {
+test('store() 返七店 + 5 页签 + 三币余额（新号三币全 0）', async () => {
   const {tok} = await regUser(1);
   const r = await call('GET', '/api/game/store', null, tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
-  assert.equal(r.j.diamond_packs.length, 6, '钻石礼包 6 档');
-  assert.equal(r.j.war_shop.length, 12, '商战商城 12 件');
+  assert.equal(r.j.diamond_packs.length, 7, '钻石礼包 6 档 + 录用通知限量 1 件（V3 §14 ④）');
+  assert.equal(r.j.war_shop.length, 13, '商战商城 13 件（2.5 加拓展图纸 war_expand_blueprint_1）');
   assert.equal(r.j.guild_shop.length, 21, '会馆商城 21 件');
-  assert.equal(r.j.banquet_shop.length, 15, '宴会商城 15 件');
+  assert.equal(r.j.banquet_shop.length, 18, '宴会商城 18 件（原 15 + P1 ② 香水三档）');
+  assert.equal(r.j.perfume_shop.length, 3, '香水商城 3 件（P1 ②）');
+  assert.equal(r.j.film_city_shop.length, 1, '影视城商店胶卷 1 件（用户 2026-12-03 06:30 定⑥）');
+  assert.equal(r.j.film_diamond_shop.length, 1, '主商城钻石胶卷 1 件（用户 2026-12-03 06:30 定⑥）');
   assert.equal(r.j.mall_tabs.length, 5, '商城页签 5 个');
   assert.deepEqual(r.j.balances.war_coin, 0);
   assert.deepEqual(r.j.balances.guild_coin, 0);
@@ -51,6 +54,11 @@ test('store() 返四店 + 5 页签 + 三币余额（新号三币全 0）', async
   assert.equal(p100.contents.cash, 25000, '奸商价：小礼包钞票 50000→25000');
   assert.deepEqual(p100.contents.materials, {lottery_ticket: 2, star_shard: 5, random_material: 2});
   assert.deepEqual(p100.limit, {period: 'daily', count: 1});
+  const hn = r.j.diamond_packs.find(x => x.sku === 'mall_hire_notice_1');
+  assert.ok(hn, '主商城钻石页有录用通知（V3 §14 ④）');
+  assert.equal(hn.price_diamond, 100, '录用通知 100 钻石/张');
+  assert.deepEqual(hn.contents.materials, {hire_notice: 1});
+  assert.deepEqual(hn.limit, {period: 'weekly', count: 1}, '每周 1 张');
   // 奸商价 6 档全表（diamond-pack-merchant-price-v1.md，价格/限购不变，只减内容）
   const packContents = Object.fromEntries(r.j.diamond_packs.map(p => [p.sku, {price: p.price_diamond, cash: p.contents.cash, materials: p.contents.materials, title: p.contents.title ? p.contents.title.name : null}]));
   assert.deepEqual(packContents.diamond_pack_200, {price: 200, cash: 50000, materials: {lottery_ticket: 5, star_shard: 10, random_material: 5, starup_fragment: 2}, title: null});
@@ -204,4 +212,47 @@ test('幂等重放不双扣双发（钻石礼包 + 纯材料商战单）', async
   assert.equal(b2.j.idempotent, true, '重放应标 idempotent');
   assert.equal(matCount(uid, 'war_coin'), 950, '商战币只扣一次 1000→950');
   assert.equal(matCount(uid, 'challenge_card'), 1, '挑战卡只发一次');
+});
+
+test('反馈 #3 ①：store() 返 purchases（只含当前周期有行、现行五店配置的 sku）；storeBuy 回显新 count；过期/删档行不返', async () => {
+  const {tok, uid} = await regUser(50);
+  setProfile(uid, 'UPDATE game_profiles SET diamond=1000 WHERE user_id=?');
+  const store = async () => (await call('GET', '/api/game/store', null, tok)).j;
+  assert.deepEqual((await store()).purchases, {}, '新号 purchases 为空对象');
+  // 买 2 瓶普通香水：每次回显 count 递增 + period_key
+  let r = await buy(tok, 'perfume_common');
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal(r.j.purchases.perfume_common.count, 1);
+  const dayKey = r.j.purchases.perfume_common.period_key;
+  assert.ok(/^d:\d{4}-\d{2}-\d{2}$/.test(dayKey), dayKey);
+  r = await buy(tok, 'perfume_common');
+  assert.equal(r.j.purchases.perfume_common.count, 2);
+  assert.equal(r.j.purchases.perfume_common.period_key, dayKey);
+  // 钻石礼包 100 档：买 1 次，回显 count 1
+  r = await buy(tok, 'diamond_pack_100');
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal(r.j.purchases.diamond_pack_100.count, 1);
+  assert.equal(r.j.purchases.diamond_pack_100.period_key, dayKey);
+  // store() 的 purchases 与回显一致
+  let p = (await store()).purchases;
+  assert.equal(p.perfume_common.count, 2);
+  assert.equal(p.diamond_pack_100.count, 1);
+  assert.equal(Object.keys(p).length, 2, '只含买过的 2 个 sku');
+  // 删档商品的旧行 + 过期周期的行不返
+  srv.db.prepare("INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?)").run(uid, 'deleted_sku', dayKey, 3, Date.now());
+  srv.db.prepare("INSERT INTO game_store_purchases(user_id,sku,period_key,count,updated_at) VALUES(?,?,?,?,?)").run(uid, 'perfume_common', 'd:2000-01-01', 5, Date.now());
+  p = (await store()).purchases;
+  assert.equal(p.perfume_common.count, 2, '过期行不覆盖当前行');
+  assert.ok(!('deleted_sku' in p), '删档 sku 不返');
+  assert.equal(Object.keys(p).length, 2);
+  // 重放：同一 idem_key 返缓存，purchases 仍是买完后的数（不双计）
+  const k = idem();
+  r = await call('POST', '/api/game/store/buy', {sku: 'perfume_collection', idem_key: k}, tok);
+  assert.equal(r.s, 200, JSON.stringify(r.j));
+  assert.equal(r.j.purchases.perfume_collection.count, 1);
+  const r2 = await call('POST', '/api/game/store/buy', {sku: 'perfume_collection', idem_key: k}, tok);
+  assert.equal(r2.s, 200, JSON.stringify(r2.j));
+  assert.equal(r2.j.idempotent, true);
+  assert.equal(r2.j.purchases.perfume_collection.count, 1, '重放不双计');
+  assert.equal(matCount(uid, 'perfume_collection'), 1);
 });
