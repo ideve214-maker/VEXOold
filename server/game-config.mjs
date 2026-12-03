@@ -31,11 +31,11 @@ export const GAME_CONFIG = {
   maxLevel: 100,
   identityThresholds: {
     expSegments: [
-      {until: 10, cost: 120}, {until: 20, cost: 240}, {until: 30, cost: 360},
-      {until: 40, cost: 1200}, {until: 50, cost: 1440}, {until: 60, cost: 2400},
-      {until: 70, cost: 3600}, {until: 80, cost: 5400}, {until: 90, cost: 7800},
-      {until: 100, cost: 10800},
-    ],
+      {until: 10, cost: 90}, {until: 20, cost: 180}, {until: 30, cost: 270},
+      {until: 40, cost: 900}, {until: 50, cost: 1080}, {until: 60, cost: 1800},
+      {until: 70, cost: 2700}, {until: 80, cost: 4050}, {until: 90, cost: 5850},
+      {until: 100, cost: 8100},
+    ], // 段价 = 旧表 ×0.75（用户 2026-12-03 定；60/100/160 公式与第一/第二种方案全部作废）。累计到 100 级 250,110、到 90 级 169,110、到 30 级 5,310。
     // 解锁梯子（计划 V1.4 §5.2 表；每 5 级区间另 2 个小解锁未定级数，不进本表）
     unlocks: {
       1: '快餐店（初始店）', 5: '生鲜超市 + 自动经营', 10: '服装店',
