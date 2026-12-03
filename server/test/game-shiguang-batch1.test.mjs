@@ -49,8 +49,8 @@ test('① 店铺费用线性表：快餐 Lv.1/50/100/500/1000 = 1万/50万/100�
   const arc = st.j.shops.find(s => s.shop_key === 'arcade');
   assert.equal(arc.upgrade_cost, linearFee(1, 345876), `游戏厅 Lv.1 费 ${arc.upgrade_cost}`);
   assert.ok(arc.upgrade_cost > 670000 && arc.upgrade_cost < 675000, `游戏厅系数约 67.27，实际 ${arc.upgrade_cost}`);
-  // 实际扣费一致：快餐 Lv.1000 升 1001 扣 1000 万
-  db().prepare("UPDATE game_shops SET level=? WHERE user_id=? AND shop_key='fastfood'").run(1000, uid);
+  // 实际扣费一致：快餐 Lv.1000 升 1001 扣 1000 万（2.5 拓展：拓展等级置 20，上限 1050，否则 1000 级已超 50 上限、升级会被 SHOP_EXPAND_REQUIRED 拦住）
+  db().prepare("UPDATE game_shops SET level=?, expand_level=? WHERE user_id=? AND shop_key='fastfood'").run(1000, 20, uid);
   const before = db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash;
   const up = await call('POST', '/api/game/shop/upgrade', {shop_key: 'fastfood', target: 'shop', idem_key: idem()}, tok);
   assert.equal(up.s, 200, JSON.stringify(up.j));
