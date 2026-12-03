@@ -217,6 +217,19 @@ export const GAME_CONFIG = {
   staffManageRate: 0.0001,
   // 技能单独升级（伙伴 V2 §二，已批）：每条技能 1–10 级，初始 1 级；升级花资质经验，每升 1 级 = 10 × 当前技能等级
   skillUpgrade: {material: 'partner_exp', costPerLevel: 10, maxLevel: 10}, // 技能升级费用材料（用户 2026-12-03 定：资质经验 → 伙伴经验；公式 10×当前级不变）
+  // 人才升级（V1 稿 §二，用户 2026-12-03 定先建此系统再做晋升）：伙伴经验升人才等级 1–1000；每级费用 = 5 × 当前级（Lv.1→2 花 5、Lv.99→100 花 495；累计到 N 级 = 2.5×(N−1)×N，到 100 级 24,750、到 1000 级 2,497,500）；每级 +10 能力（abilityOf 已含）。
+  talentLevelUp: {material: 'partner_exp', costPerLevel: 5, maxLevel: 1000},
+  // 人才晋升（用户 2026-12-03 13:24 表，V3 §14；主聊 2026-12-03 转用户定：不卡人才等级，100/150/……/700 是步名不是门；700 不是终点，表先做到 700）：
+  // 每步耗衣服/裤子/鞋子碎片各 ×N（同档同数）；400 级那步起每步另要录用通知 ×1（共 7 张）+ 伙伴经验 5×步级（400 步 2,000、450 步 2,250、500 步 2,500、550 步 2,750、600 步 3,000、650 步 3,250、700 步 3,500——按 V1 升级口径“在该级升一级的价”定，主聊授权后端定）；每晋升 1 次 +500 能力（abilityOf 已含）。
+  talentPromote: {steps: [
+    {step: 100, tier: 'low', count: 1}, {step: 150, tier: 'low', count: 3}, {step: 200, tier: 'low', count: 10},
+    {step: 250, tier: 'mid', count: 1}, {step: 300, tier: 'mid', count: 3}, {step: 350, tier: 'mid', count: 10},
+    {step: 400, tier: 'high', count: 1, hireNotice: 1, partnerExp: 2000}, {step: 450, tier: 'high', count: 3, hireNotice: 1, partnerExp: 2250}, {step: 500, tier: 'high', count: 10, hireNotice: 1, partnerExp: 2500},
+    {step: 550, tier: 'elite', count: 1, hireNotice: 1, partnerExp: 2750}, {step: 600, tier: 'elite', count: 3, hireNotice: 1, partnerExp: 3000}, {step: 650, tier: 'elite', count: 10, hireNotice: 1, partnerExp: 3250},
+    {step: 700, tier: 'divine', count: 1, hireNotice: 1, partnerExp: 3500},
+  ]},
+  // 碎片兑换（20:1 只往上，拆解以后再出）：同件同档 20 个合 1 个上一档（低→中→高→特级→神级；神级无上档不可兑）。
+  fragmentSynthesize: {rate: 20, tiers: ['low', 'mid', 'high', 'elite', 'divine'], pieces: ['outfit', 'pants', 'shoes']},
   // 伙伴升星：星级 1-5；升星消耗 = 档位升星碎片 × 当前星（黑铁升满 5 星共 100、皇冠共 1,000）
   starMax: 5,
   // 工资：工资/天 = 派遣店当日收入 × 1% × 星级 × 工资系数
@@ -275,6 +288,13 @@ export const GAME_CONFIG = {
     {key: 'outfit_high', name: '高级衣服', kind: '材料', icon: 'mat_outfit_high.png', desc: '人才升级道具（衣服），高档。'},
     {key: 'pants_high', name: '高级裤子', kind: '材料', icon: 'mat_pants_high.png', desc: '人才升级道具（裤子），高档。'},
     {key: 'shoes_high', name: '高级鞋子', kind: '材料', icon: 'mat_shoes_high.png', desc: '人才升级道具（鞋子），高档。'},
+    // 特级/神级碎片（人才晋升 V1 §三 + 用户 2026-12-03 13:24 表；设计 ID 特级 101064–101066、神级 101067–101069；只升不降，只能 20:1 合成上来 + 榜单/邮件得，商城不卖）
+    {key: 'outfit_elite', name: '特级衣服', kind: '材料', icon: 'mat_outfit_elite.png', desc: '人才升级道具（衣服），特级。'},
+    {key: 'pants_elite', name: '特级裤子', kind: '材料', icon: 'mat_pants_elite.png', desc: '人才升级道具（裤子），特级。'},
+    {key: 'shoes_elite', name: '特级鞋子', kind: '材料', icon: 'mat_shoes_elite.png', desc: '人才升级道具（鞋子），特级。'},
+    {key: 'outfit_divine', name: '神级衣服', kind: '材料', icon: 'mat_outfit_divine.png', desc: '人才升级道具（衣服），神级。'},
+    {key: 'pants_divine', name: '神级裤子', kind: '材料', icon: 'mat_pants_divine.png', desc: '人才升级道具（裤子），神级。'},
+    {key: 'shoes_divine', name: '神级鞋子', kind: '材料', icon: 'mat_shoes_divine.png', desc: '人才升级道具（鞋子），神级。'},
     {key: 'fish_small', name: '清蒸鲈鱼', kind: '材料', icon: 'mat_fish_small.png', desc: '开小型宴会的鱼道具。'},
     {key: 'wine_small', name: '桂花米酒', kind: '材料', icon: 'mat_wine_small.png', desc: '开小型宴会的酒道具。'},
     {key: 'fish_medium', name: '香煎银鳕鱼', kind: '材料', icon: 'mat_fish_medium.png', desc: '开中型宴会的鱼道具。'},
@@ -926,6 +946,31 @@ export const GAME_CONFIG = {
     {sku: 'mall_exp_card_large_1', name: '大阅历卡 ×1', price_diamond: 200,
       contents: {materials: {exp_card_large: 1}},
       limit: {period: 'daily', count: 5}},
+    // 晋升碎片（用户 2026-12-03 13:28/13:46 定，V3 §14）：商城只卖低/中——低碎片 5 钻石/个、中碎片 15 钻石/个、低整套 50 钻石/套、中整套 150 钻石/套（整套 = 衣服+裤子+鞋子各 ×1）；高/特级/神级不卖（只能合成上来 + 榜单/邮件得）。日限按阅历卡口径仿（低碎片 20、中碎片 5、低套 5、中套 2，主聊未定限额，按此先行）。
+    {sku: 'mall_outfit_low_1', name: '低级衣服 ×1', price_diamond: 5,
+      contents: {materials: {outfit_low: 1}},
+      limit: {period: 'daily', count: 20}},
+    {sku: 'mall_pants_low_1', name: '低级裤子 ×1', price_diamond: 5,
+      contents: {materials: {pants_low: 1}},
+      limit: {period: 'daily', count: 20}},
+    {sku: 'mall_shoes_low_1', name: '低级鞋子 ×1', price_diamond: 5,
+      contents: {materials: {shoes_low: 1}},
+      limit: {period: 'daily', count: 20}},
+    {sku: 'mall_outfit_mid_1', name: '中级衣服 ×1', price_diamond: 15,
+      contents: {materials: {outfit_mid: 1}},
+      limit: {period: 'daily', count: 5}},
+    {sku: 'mall_pants_mid_1', name: '中级裤子 ×1', price_diamond: 15,
+      contents: {materials: {pants_mid: 1}},
+      limit: {period: 'daily', count: 5}},
+    {sku: 'mall_shoes_mid_1', name: '中级鞋子 ×1', price_diamond: 15,
+      contents: {materials: {shoes_mid: 1}},
+      limit: {period: 'daily', count: 5}},
+    {sku: 'mall_outfit_set_low_1', name: '低级整套 ×1', price_diamond: 50,
+      contents: {materials: {outfit_low: 1, pants_low: 1, shoes_low: 1}},
+      limit: {period: 'daily', count: 5}},
+    {sku: 'mall_outfit_set_mid_1', name: '中级整套 ×1', price_diamond: 150,
+      contents: {materials: {outfit_mid: 1, pants_mid: 1, shoes_mid: 1}},
+      limit: {period: 'daily', count: 2}},
   ],
   // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
   perfumeShop: [
