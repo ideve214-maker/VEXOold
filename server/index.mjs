@@ -405,6 +405,9 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     }
     // 福利在线时长服务端记（2026-12-02 主聊派单）：每次游戏接口调用累积一次在线时间
     game.touchOnline(s.user.id);
+    // 自动入账（用户 2026-12-03 定：不许手动收钱）——每次游戏接口调用先把 [last_seen_at, now] 的总收入结进钞票；
+    // 无档案时不建档、不结算（返回空明细）。结算明细挂在会话上，供 profile() 的欢迎回来弹窗用。
+    s.settled = game.settleIncome(s.user.id);
     return s;
   }
 
@@ -1985,7 +1988,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
       return verInfo;
     },
     // 时尚都市小游戏（契约 V1.1）：玩家端 16 + 管理端 1 = 17 个接口
-    'GET /api/game/profile'(req) { const {user} = gameAuth(req); return game.profile(user); },
+    'GET /api/game/profile'(req) { const s = gameAuth(req); return game.profile(s.user, s.settled); },
     'GET /api/game/state'(req) { const {user} = gameAuth(req); return game.state(user); },
     'GET /api/game/backpack'(req) { const {user} = gameAuth(req); return game.backpack(user); },
     'GET /api/game/levels'(req) { const {user} = gameAuth(req); return game.levels(user); },
@@ -2015,7 +2018,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/street/settings'(req, b) { const {user} = gameAuth(req); return game.streetSettings(user, b || {}); },
     'POST /api/game/street/redeem'(req, b) { const {user} = gameAuth(req); return game.giftRedeem(user, b || {}); },
     'POST /api/game/profile/avatar'(req, b) { const {user} = gameAuth(req); return game.setAvatar(user, b || {}); },
-    'POST /api/game/collect'(req, b) { const {user} = gameAuth(req); return game.collect(user, b || {}); },
+    'POST /api/game/collect'(req, b) { const s = gameAuth(req); return game.collect(s.user, b || {}, s.settled); },
     'POST /api/game/shop/upgrade'(req, b) { const {user} = gameAuth(req); return game.shopUpgrade(user, b || {}); },
     'POST /api/game/shop/unlock'(req, b) { const {user} = gameAuth(req); return game.shopUnlock(user, b || {}); },
     'GET /api/game/shop/expand'(req) { const {user} = gameAuth(req); return game.shopExpandRead(user); },
