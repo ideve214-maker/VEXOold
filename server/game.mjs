@@ -4756,8 +4756,12 @@ export function createGame(db, {now, audit}) {
       const stock = getStock(user.id, shopKey);
       if (stock.stock_hours >= CFG.shelfFullHours) fail(400, 'STOCK_FULL', '货架已满，无需进货');
       const perMin = (loadEconomy(user.id).epsByShop.find(e => e.shop_key === shopKey)?.eps || 0) * 60;
-      const maxCost = Math.ceil(perMin * CFG.restockCostMin * CFG.restockCostRate);
-      if (p.cash < maxCost) fail(400, 'INSUFFICIENT_CASH', '钞票不足，付不起满补进货价');
+      // 入口只验“实际要补的小时价”：货架只缺 2 小时时，玩家只需付得起这 2 小时的价就能开局
+      // （结算仍按实际补进的小时数收费，见 minigameFinish）。按满补价卡人会把高等级店挡死：
+      // Lv.100 超市满补 6.6 亿，而只缺 2 小时实际只要约 1.2 亿。
+      const needHours = CFG.shelfFullHours - stock.stock_hours;
+      const needCost = Math.ceil(perMin * CFG.restockCostMin * CFG.restockCostRate * (needHours / CFG.shelfFullHours));
+      if (p.cash < needCost) fail(400, 'INSUFFICIENT_CASH', '钞票不足，付不起本次进货价');
       const left = consumeRestock(user.id);
       purgeSessions();
       const sessionId = randomUUID();
