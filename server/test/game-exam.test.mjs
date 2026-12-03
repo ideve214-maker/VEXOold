@@ -71,7 +71,7 @@ test('锁未达：新号直接考第 1 章 → EXAM_LOCK_NOT_MET，报文点名�
   assert.equal(bad.j.error.code, 'EXAM_NOT_FOUND');
 });
 
-test('第 1 章考过：钞票 = 1 小时全店收入（≈eps×3600，±1）、阅历 = 下一级费用 60×10% = 6、券 +2、流水 exam_pass、过关行', async () => {
+test('第 1 章考过：钞票 = 1 小时全店收入（≈eps×3600，±1）、阅历 = 下一级费用 48×10% = 5（四舍五入）、券 +2、流水 exam_pass、过关行', async () => {
   const {tok, uid} = await regUser(3);
   setLevel(uid, 2, 0);
   setShop(uid, 'fastfood', 5);
@@ -85,7 +85,7 @@ test('第 1 章考过：钞票 = 1 小时全店收入（≈eps×3600，±1）、
   assert.equal(r.s, 200, JSON.stringify(r.j));
   assert.equal(r.j.passed, true);
   assert.ok(Math.abs(r.j.rewards.cash - Math.floor(eps * 3600)) <= 1, `钞票 ${r.j.rewards.cash} vs eps ${eps}×3600`);
-  assert.equal(r.j.rewards.exp, 6, '下一级费用 60 ×10%');
+  assert.equal(r.j.rewards.exp, 5, '下一级费用 48 ×10% 四舍五入');
   assert.equal(r.j.rewards.lottery_ticket, 2);
   assert.deepEqual(r.j.rewards.team, ['linxiaoman', 'sutang', 'guwanqing']);
   assert.equal(db().prepare('SELECT cash FROM game_profiles WHERE user_id=?').get(uid).cash - cashBefore, r.j.rewards.cash);
