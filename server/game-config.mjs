@@ -1136,17 +1136,17 @@ export const GAME_CONFIG = {
   ],
   // 商战商城：花商战币，身份 60 级开（storeBuy 校验 level >= 60，否则 LEVEL_LOW）。
   warShop: [
-    {sku: 'war_challenge_card', name: '挑战卡 ×1', price_war_coin: 50, contents: {materials: {challenge_card: 1}}, limit: {period: 'daily', count: 5}},
+    // 挑战卡下架（用户 V1.2 定：商战商店不卖挑战卡；来源只走活动、官方发、1,988 钻石礼包赠品 ×3——2026-12-04 核：pack_1988 内容里暂无挑战卡，见主聊报告，等定）。
     {sku: 'war_star_shard_10', name: '星光碎片 ×10', price_war_coin: 100, contents: {materials: {star_shard: 10}}, limit: {period: 'daily', count: 3}},
-    {sku: 'war_starup_shard_5', name: '升星碎片 ×5', price_war_coin: 200, contents: {materials: {starup_fragment: 5}}, limit: {period: 'daily', count: 2}},
-    {sku: 'war_partner_exp_50', name: '伙伴经验 ×50', price_war_coin: 150, contents: {materials: {partner_exp: 50}}, limit: {period: 'daily', count: 2}},
+    {sku: 'war_starup_shard_5', name: '升星碎片 ×5', price_war_coin: 150, contents: {materials: {starup_fragment: 5}}, limit: {period: 'daily', count: 2}},
+    {sku: 'war_partner_exp_50', name: '伙伴经验 ×50', price_war_coin: 100, contents: {materials: {partner_exp: 50}}, limit: {period: 'daily', count: 2}},
     {sku: 'war_aptitude_exp_20', name: '资质经验 ×20', price_war_coin: 150, contents: {materials: {aptitude_exp: 20}}, limit: {period: 'daily', count: 2}},
     {sku: 'war_lottery_ticket_1', name: '抽奖券 ×1', price_war_coin: 150, contents: {materials: {lottery_ticket: 1}}, limit: {period: 'daily', count: 1}},
     {sku: 'war_diamond_50', name: '钻石 ×50', price_war_coin: 500, contents: {diamond: 50}, limit: {period: 'weekly', count: 1}},
     {sku: 'war_diamond_200', name: '钻石 ×200', price_war_coin: 2000, contents: {diamond: 200}, limit: {period: 'monthly', count: 1}},
     {sku: 'war_toolbox_1', name: '工具箱 ×1', price_war_coin: 5000, contents: {materials: {toolbox: 1}}, limit: {period: 'weekly', count: 1}},
     {sku: 'war_blueprint_1', name: '改造图纸 ×1', price_war_coin: 1000, contents: {materials: {renovation_blueprint: 1}}, limit: {period: 'daily', count: 1}},
-    {sku: 'war_expand_blueprint_1', name: '拓展图纸 ×1', price_war_coin: 1000, contents: {materials: {blueprint: 1}}, limit: {period: 'daily', count: 1}},
+    {sku: 'war_expand_blueprint_1', name: '拓展图纸 ×1', price_war_coin: 300, contents: {materials: {blueprint: 1}}, limit: {period: 'daily', count: 1}},
     {sku: 'war_hire_notice_1', name: '录用通知 ×1', price_war_coin: 3000, contents: {materials: {hire_notice: 1}}, limit: {period: 'weekly', count: 1}},
     // 阅历卡（V3 §15）：小卡 1,000 商战币/张、日限 10；大卡 5,000 商战币/张、日限 2（同商战商店 3 人才门）。
     {sku: 'war_exp_card_small_1', name: '小阅历卡 ×1', price_war_coin: 1000, contents: {materials: {exp_card_small: 1}}, limit: {period: 'daily', count: 10}},
