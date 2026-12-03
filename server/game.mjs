@@ -1446,6 +1446,40 @@ export function createGame(db, {now, audit}) {
     if (!CFG.banquetShop.find(x => x.sku === sku)) fail(404, 'BAD_SKU', '商品不存在');
     return storeBuy(user, b);
   }
+  // ---- 宴会合成 #90（Banquet V3 §四 + 用户 2026-12-01 18:31 原话，写死）：10 低级→1 中级、30 中级→1 高级，
+  // 同类内合成、免费（不花钱、不花宴会币）。鱼/酒沿用同一比率：10 小→1 中、30 中→1 大；特级鱼/酒（luxury）
+  // 只能活动/排行榜拿，不可合成。衣服/裤子/鞋不在本口——它们走 #88 背包合成 20:1（已上线），不在此重复开 10:1/30:1。
+  const BANQUET_SYNTHESIZE = {
+    fish_small: {to: 'fish_medium', ratio: 10}, fish_medium: {to: 'fish_large', ratio: 30},
+    wine_small: {to: 'wine_medium', ratio: 10}, wine_medium: {to: 'wine_large', ratio: 30},
+  };
+  function banquetSynthesize(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const from = reqStr(b, 'from');
+      const rule = BANQUET_SYNTHESIZE[from];
+      if (!rule) fail(400, 'BAD_ITEM', '该材料不可合成');
+      const count = b.count == null ? 1 : b.count;
+      if (!Number.isInteger(count) || count < 1) fail(400, 'BAD_COUNT', '合成数量须为正整数');
+      const need = rule.ratio * count;
+      const have = q.material.get(user.id, from);
+      if (!have || have.count < need) fail(400, 'INSUFFICIENT_MATERIAL', '材料不足');
+      addMaterial(user.id, from, -need);
+      addMaterial(user.id, rule.to, count);
+      recordLedger(user.id, 'banquet_synthesize', rule.to, idemKey, `宴会合成 ${from}×${need}→${rule.to}×${count}`);
+      const left = q.material.get(user.id, from);
+      const got = q.material.get(user.id, rule.to);
+      return {from, to: rule.to, ratio: rule.ratio, consumed: need, gained: count,
+        from_left: left ? left.count : 0, to_count: got ? got.count : 0};
+    }, () => {
+      const rule = BANQUET_SYNTHESIZE[b.from];
+      const fromRow = q.material.get(user.id, b.from);
+      const toRow = rule ? q.material.get(user.id, rule.to) : null;
+      return {from: b.from, to: rule ? rule.to : null, ratio: rule ? rule.ratio : null,
+        consumed: 0, gained: 0, from_left: fromRow ? fromRow.count : 0, to_count: toRow ? toRow.count : 0};
+    });
+  }
   // ---- 宴会触发（Banquet V3 §五）：得新艺人或拍出 ≥8 星作品时，自动开 1 场小型宴会 ----
   // 不耗道具、不占每周 2 次名额；只在身份 ≥30 级且没有进行中宴会时触发（已有进行中宴会时跳过，
   // 不排队、不叠加收入加成）。在调用方的事务内跑（withTx 可重入），不单独开幂等——
@@ -3472,14 +3506,18 @@ export function createGame(db, {now, audit}) {
       const f = ensureFactory(user.id);
       const frt = CFG.factoryRecruitTrain;
       const used = factoryInspireUsedToday(user.id);
-      if (used >= frt.inspireDailyLimit) fail(400, 'DAILY_LIMIT', '今日鼓舞次数已用完（每天 3 次）');
+      if (used >= frt.inspireDailyLimit) fail(400, 'DAILY_LIMIT', `今日鼓舞次数已用完（每天 ${frt.inspireDailyLimit} 次）`);
+      // 鼓舞叠加（用户 2026-12-04 定）：每次 +10%、上限 +50%、5 次封顶；加成 1 次对决有效、用完清零。
+      const cur = f.inspire_boost || 0;
+      if (cur >= frt.inspireBoostMaxPct) fail(400, 'INSPIRE_MAXED', '鼓舞已到上限 +50%，先打一场对决再鼓舞');
       let p = q.profile.get(user.id);
       if (p.cash < frt.inspireCost) fail(400, 'CASH_SHORT', '钞票不足');
       const t = now();
       p = applyDelta(p, {cash: -frt.inspireCost}, 'factory_inspire', f.factory_key, idemKey);
       q.factoryDailyBump.run(user.id, dayKey(now()), 0, 1);
-      q.updFactoryBoost.run(frt.inspireBoostPct, t, user.id, f.factory_key);
-      return {ok: true, factory_key: f.factory_key, attack_boost: frt.inspireBoostPct, expires_at: null,
+      const boosted = Math.min(cur + frt.inspireBoostPct, frt.inspireBoostMaxPct);
+      q.updFactoryBoost.run(boosted, t, user.id, f.factory_key);
+      return {ok: true, factory_key: f.factory_key, attack_boost: boosted, expires_at: null,
         inspire_used_today: used + 1, inspire_left: frt.inspireDailyLimit - used - 1, cash: p.cash};
     }, () => {
       const f = ensureFactory(user.id);
@@ -7295,7 +7333,7 @@ export function createGame(db, {now, audit}) {
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
     guildManagers, settleGuildRanking,
     aiPilotStatus, aiPilotWrite, startAiScheduler, stopAiScheduler, aiPilotTick,
-    banquet, banquetHost, banquetGift, banquetShopBuy,
+    banquet, banquetHost, banquetGift, banquetShopBuy, banquetSynthesize,
     roundsList, roundsDetail, roundsSettle, grantsList, rewardsRead, rewardsWrite, dashboard,
     configRead, configWrite, grantItems, adminMailSend,
     announcementCreate, announcementUpdate, announcementRetract, announcementsList, announcementsPlayer,
