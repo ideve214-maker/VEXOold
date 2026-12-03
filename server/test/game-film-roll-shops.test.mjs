@@ -70,11 +70,11 @@ test('② 重标后宠物店实测 eps：Lv.1 无派驻 = (768 + 2.11)/60 ×（1
   assert.ok(Math.abs(pet.eps_per_sec - 13.181716166666666) < 1e-6, `宠物店 eps ${pet.eps_per_sec} 应为 13.1817161667`);
 });
 
-test('③ store() 含两路胶卷：film_city_shop / film_diamond_shop 各 1 件', async () => {
+test('③ store() 含两路胶卷：film_city_shop 3 件（胶卷 + 阅历卡 2 件 V3 §15）/ film_diamond_shop 1 件', async () => {
   const {tok} = await regUser(2);
   const r = await call('GET', '/api/game/store', null, tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
-  assert.equal(r.j.film_city_shop.length, 1, '影视城商店 1 件');
+  assert.equal(r.j.film_city_shop.length, 3, '影视城商店 3 件（胶卷 + 阅历卡 2 件 V3 §15）');
   assert.deepEqual(r.j.film_city_shop[0], {sku: 'film_city_film_roll', name: '胶卷', price_cash: 500, contents: {materials: {film_roll: 1}}, limit: {period: 'daily', count: 20}});
   assert.equal(r.j.film_diamond_shop.length, 1, '主商城钻石胶卷 1 件');
   assert.deepEqual(r.j.film_diamond_shop[0], {sku: 'film_mall_film_roll', name: '胶卷', price_diamond: 20, contents: {materials: {film_roll: 1}}, limit: {period: 'daily', count: 20}});
