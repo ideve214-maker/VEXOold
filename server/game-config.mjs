@@ -137,13 +137,13 @@ export const GAME_CONFIG = {
   dispatchLevelMax: 50,
   // 人才 7 档（契约 V1.4 §C，已批；档位获得时定死永不变）：资质 / 工资系数 / 升星碎片 /星 / 抽权重
   talentTiers: {
-    1: {name: '黑铁', aptitude: 70, wageCoef: 1.0, starupShards: 10, drawWeight: 7},
-    2: {name: '青铜', aptitude: 85, wageCoef: 1.2, starupShards: 15, drawWeight: 6},
-    3: {name: '白银', aptitude: 100, wageCoef: 1.5, starupShards: 20, drawWeight: 5},
-    4: {name: '黄金', aptitude: 115, wageCoef: 1.8, starupShards: 30, drawWeight: 4},
-    5: {name: '铂金', aptitude: 130, wageCoef: 2.2, starupShards: 40, drawWeight: 3},
-    6: {name: '钻石', aptitude: 145, wageCoef: 2.6, starupShards: 60, drawWeight: 2},
-    7: {name: '皇冠', aptitude: 165, wageCoef: 3.0, starupShards: 100, drawWeight: 1},
+    1: {name: '黑铁', aptitude: 70, wageCoef: 1.0, drawWeight: 7},
+    2: {name: '青铜', aptitude: 85, wageCoef: 1.2, drawWeight: 6},
+    3: {name: '白银', aptitude: 100, wageCoef: 1.5, drawWeight: 5},
+    4: {name: '黄金', aptitude: 115, wageCoef: 1.8, drawWeight: 4},
+    5: {name: '铂金', aptitude: 130, wageCoef: 2.2, drawWeight: 3},
+    6: {name: '钻石', aptitude: 145, wageCoef: 2.6, drawWeight: 2},
+    7: {name: '皇冠', aptitude: 165, wageCoef: 3.0, drawWeight: 1},
   },
   // 艺人 11 档（契约 §C2，艺人星级 V3，已批；档位决定拍戏收入档位序号 1–11 与店铺加成；
   // 晋升条件 4 项同时满足才升（魅力 + 作品 + 星光碎片 + 钞票），一步一级不可跳级，手动点“晋升”才升；
@@ -658,9 +658,6 @@ export const GAME_CONFIG = {
     starlightCard: {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 8, 7: 10}, // 人才：星光卡张数按档（黑铁→皇冠）
     charmCard: {1: 1, 2: 2, 3: 3, 4: 5, 5: 10}, // 艺人：魅力卡张数按档（1 档→5 档）
   },
-  // 人才碎片低阶升星（talent-card-exchange-v1.md §四）：1 星升 2 星人才碎片 ×50、2 星升 3 星 ×100；
-  // 3 星升 4 星、4 星升 5 星用升星碎片 ×15/次（设计只写了 4→5 用升星碎片，3→4 按 item-usage-v1.md“升星碎片 ×15/次”同价，后端推断，主聊可纠）。
-  fragmentStarup: {talentFragment: {1: 50, 2: 100}, starupFragment: 15},
   // 星光卡/魅力卡合成与分解（talent-card-exchange-v1.md §五）：50 星光碎片合 1 张星光卡、20 魅力碎片合 1 张魅力卡；分解同价返还。人资卡无合成/分解口。
   cardSynthesize: {
     starlight: {material: 'star_shard', cost: 50, cardKey: 'starlight_card'},
