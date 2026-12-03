@@ -1999,6 +1999,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'GET /api/game/boss'(req) { const {user} = gameAuth(req); return game.bossGet(user); },
     'POST /api/game/boss/attack'(req, b) { const {user} = gameAuth(req); return game.bossAttack(user, b || {}); },
     'POST /api/game/boss/enter'(req, b) { const {user} = gameAuth(req); return game.bossEnter(user, b || {}); },
+    'GET /api/game/factory/boss'(req) { const {user} = gameAuth(req); return game.factoryBoss(user); },
+    'POST /api/game/factory/duel'(req, b) { const {user} = gameAuth(req); return game.factoryDuel(user, b || {}); },
     'GET /api/game/travel'(req) { const {user} = gameAuth(req); return game.travelGet(user); },
     'POST /api/game/travel/go'(req, b) { const {user} = gameAuth(req); return game.travelGo(user, b || {}); },
     'POST /api/game/travel/confirm'(req, b) { const {user} = gameAuth(req); return game.travelConfirm(user, b || {}); },
