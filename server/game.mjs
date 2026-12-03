@@ -4046,6 +4046,11 @@ export function createGame(db, {now, audit}) {
   // ---- 人才升级（V1 稿 §二，用户 2026-12-03 定先建此系统再做晋升）：伙伴经验升人才等级 1–1000；
   // 每级费用 = 5 × 当前级（Lv.1→2 花 5、Lv.99→100 花 495；累计到 N 级 = 2.5×(N−1)×N）；每级 +10 能力（abilityOf 已含）。
   // 单次升 1 级（与身份升级同口径）。只对人才，不对艺人。
+  // ---- 人才升级（V1 稿 §二 + 用户 2026-12-03 13:24 表，V3 §14；主聊纠正：晋升就是升级，一个系统——里程碑并进升级口，不另做晋升口）：
+  // 伙伴经验升人才等级 1–1000，一级一级升；每级费用 = 5 × 当前级（Lv.1→2 花 5、Lv.99→100 花 495；累计到 N 级 = 2.5×(N−1)×N）；每级 +10 能力。
+  // 升到里程碑那一级本身就要碎片（99→100 就要低各 ×1，不是到了 100 级之后再要）：100/150/200 步低 ×1/×3/×10，250/300/350 步中 ×1/×3/×10，
+  // 400/450/500 步高 ×1/×3/×10，550/600/650 步特级 ×1/×3/×10，700 步神级 ×1；400 级那步起另要录用通知 ×1（共 7 张）。
+  // 每过一个里程碑能力 +500（正常 +10 之外；promotions 列计数里程碑数，abilityOf 已含 promotions×500）。只对人才，不对艺人。
   function talentLevelUp(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
@@ -4055,61 +4060,36 @@ export function createGame(db, {now, audit}) {
       if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
       const cur = row.talent_level || 1;
       if (cur >= CFG.talentLevelUp.maxLevel) fail(400, 'TALENT_MAXED', '人才等级已满级');
-      const cost = CFG.talentLevelUp.costPerLevel * cur;
-      addMaterial(user.id, CFG.talentLevelUp.material, -cost); // 不足 → 400 INSUFFICIENT_MATERIAL
       const next = cur + 1;
+      const milestone = CFG.talentMilestones.find(m => m.level === next) || null;
+      const cost = CFG.talentLevelUp.costPerLevel * cur;
+      const fragKeys = milestone ? CFG.fragmentSynthesize.pieces.map(p => `${p}_${milestone.tier}`) : [];
+      // 先校验里程碑费用（碎片/录用通知不足时不扣伙伴经验；写事务失败也会整体回滚）
+      if (milestone) {
+        for (const k of fragKeys) {
+          const m = q.material.get(user.id, k);
+          if (!m || m.count < milestone.count) fail(400, 'INSUFFICIENT_MATERIAL', `碎片不足（${k} 需要 ${milestone.count}）`);
+        }
+        if (milestone.hireNotice) {
+          const h = q.material.get(user.id, 'hire_notice');
+          if (!h || h.count < milestone.hireNotice) fail(400, 'HIRE_NOTICE_SHORT', '录用通知不足');
+        }
+      }
+      addMaterial(user.id, CFG.talentLevelUp.material, -cost); // 伙伴经验不足 → 400 INSUFFICIENT_MATERIAL
+      if (milestone) {
+        for (const k of fragKeys) addMaterial(user.id, k, -milestone.count);
+        if (milestone.hireNotice) addMaterial(user.id, 'hire_notice', -milestone.hireNotice);
+      }
       q.updStaffTalentLevel.run(next, user.id, staffKey);
+      if (milestone) q.updStaffPromotions.run((row.promotions || 0) + 1, user.id, staffKey);
       recordLedger(user.id, 'talent_level_up', `${staffKey}:${next}`, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
       const mat = q.material.get(user.id, CFG.talentLevelUp.material);
-      return {staff_key: staffKey, talent_level: next, cost, partner_exp_left: mat ? mat.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
+      return {staff_key: staffKey, talent_level: next, promotions: after.promotions || 0, cost, milestone: milestone ? {level: milestone.level, tier: milestone.tier, count: milestone.count, fragments: fragKeys, hire_notice: milestone.hireNotice || 0} : null, partner_exp_left: mat ? mat.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
       const mat = q.material.get(user.id, CFG.talentLevelUp.material);
-      return {staff_key: staffKey, talent_level: row ? (row.talent_level || 1) : 0, cost: 0, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
-    });
-  }
-
-  // ---- 人才晋升（用户 2026-12-03 13:24 表，V3 §14；主聊转用户定：不卡人才等级，100/150/……/700 是步名不是门；700 不是终点）：
-  // 13 步（promotions 0–13），每步耗衣服/裤子/鞋子碎片各 ×N；400 级那步起每步另要录用通知 ×1 + 伙伴经验 5×步级；每晋升 1 次 +500 能力（abilityOf 已含）。
-  // 只对人才，不对艺人。顺序晋升（第 N 步须先完成第 N−1 步）。
-  function talentPromote(user, b = {}) {
-    const idemKey = reqIdem(b);
-    const staffKey = reqStr(b, 'staff_key');
-    return writeOp(user.id, idemKey, () => {
-      ensureProfile(user.id);
-      const row = q.staffOne.get(user.id, staffKey);
-      if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
-      const done = row.promotions || 0;
-      const steps = CFG.talentPromote.steps;
-      if (done >= steps.length) fail(400, 'PROMOTION_MAXED', '晋升已满（已到 700 级那步）');
-      const step = steps[done];
-      const fragKeys = CFG.fragmentSynthesize.pieces.map(p => `${p}_${step.tier}`);
-      for (const k of fragKeys) {
-        const m = q.material.get(user.id, k);
-        if (!m || m.count < step.count) fail(400, 'INSUFFICIENT_MATERIAL', `碎片不足（${k} 需要 ${step.count}）`);
-      }
-      if (step.hireNotice) {
-        const h = q.material.get(user.id, 'hire_notice');
-        if (!h || h.count < step.hireNotice) fail(400, 'HIRE_NOTICE_SHORT', '录用通知不足');
-      }
-      if (step.partnerExp) {
-        const p = q.material.get(user.id, 'partner_exp');
-        if (!p || p.count < step.partnerExp) fail(400, 'PARTNER_EXP_SHORT', `伙伴经验不足（需要 ${step.partnerExp}）`);
-      }
-      for (const k of fragKeys) addMaterial(user.id, k, -step.count);
-      if (step.hireNotice) addMaterial(user.id, 'hire_notice', -step.hireNotice);
-      if (step.partnerExp) addMaterial(user.id, 'partner_exp', -step.partnerExp);
-      const next = done + 1;
-      q.updStaffPromotions.run(next, user.id, staffKey);
-      recordLedger(user.id, 'talent_promote', `${staffKey}:${step.step}`, idemKey);
-      const after = q.staffOne.get(user.id, staffKey);
-      const mat = q.material.get(user.id, 'partner_exp');
-      return {staff_key: staffKey, promotions: next, step: step.step, step_name: `${step.step} 级`, cost: {tier: step.tier, count: step.count, fragments: fragKeys, hire_notice: step.hireNotice || 0, partner_exp: step.partnerExp || 0}, partner_exp_left: mat ? mat.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
-    }, () => {
-      const row = q.staffOne.get(user.id, staffKey);
-      const mat = q.material.get(user.id, 'partner_exp');
-      return {staff_key: staffKey, promotions: row ? (row.promotions || 0) : 0, step: row ? CFG.talentPromote.steps[Math.min(row.promotions || 0, CFG.talentPromote.steps.length - 1)].step : 0, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
+      return {staff_key: staffKey, talent_level: row ? (row.talent_level || 1) : 0, promotions: row ? (row.promotions || 0) : 0, cost: 0, milestone: null, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
@@ -6842,7 +6822,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, factoryState, factoryRecruit, factoryTrain, factoryInspire, warChallenge, warChallengeCard, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw, talentLevelUp, talentPromote, fragmentSynthesize,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, factoryState, factoryRecruit, factoryTrain, factoryInspire, warChallenge, warChallengeCard, warRank, warSkillUpgrade, bondRead, bondUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw, talentLevelUp, fragmentSynthesize,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume, shopExpandRead, shopExpand,
     touchOnline,
