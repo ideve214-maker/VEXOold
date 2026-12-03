@@ -75,28 +75,31 @@ test('①小游戏双倍次数按卡区分：无卡 5 / 月卡 7 / 年卡 10 / �
   assert.equal(fin8.j.double_reward, false, '月卡第 8 次结算不应翻倍');
 });
 
-test('②气泡上限按卡区分：10 小时未收，快餐店 accrued_cash 之比 ≈ 2:3:4（无卡/月卡/年卡），双卡 = 年卡', async () => {
-  const cases = [['none', 2], ['monthly', 3], ['yearly', 4], ['both', 4]];
+test('②离线封顶按卡区分：30 小时未回，结算按 6/12/24h（年卡 +20%）封顶，双卡 = 年卡', async () => {
+  // 新号总 eps 2.5541650833/秒（快餐 0.5541650833 + 工厂 2）：无卡 6h=55169、月卡 12h=110339、
+  // 年卡 24h×1.2=264815、双卡 = 年卡（冻结时钟，精确数）
+  const cases = [['none', 55169, 'none', 6], ['monthly', 110339, 'monthly', 12], ['yearly', 264815, 'yearly', 24], ['both', 264815, 'yearly', 24]];
   const users = {};
   for (let i = 0; i < cases.length; i++) {
     const [type] = cases[i];
     const u = await regUser(30 + i);
     users[type] = u;
     if (type !== 'none') setCard(u.uid, type);
-    await call('GET', '/api/game/state', null, u.tok); // T0 读一次，accrue 锚定
   }
-  advance(10 * 3600 * 1000); // +10h，远超 4h 上限，未收全部顶到 cap
-  const caps = {};
-  for (const [type] of cases) {
-    const st = await call('GET', '/api/game/state', null, users[type].tok);
-    assert.equal(st.s, 200, JSON.stringify(st.j));
-    caps[type] = st.j.shops.find(s => s.shop_key === 'fastfood').accrued_cash;
+  advance(30 * 3600 * 1000); // +30h，远超 24h 上限
+  const got = {};
+  for (const [type, want, seg, hours] of cases) {
+    const p = await call('GET', '/api/game/profile', null, users[type].tok);
+    assert.equal(p.s, 200, JSON.stringify(p.j));
+    assert.equal(p.j.offline.cash, want, `${type} 离线 30h 应结算 ${want}，实得 ${p.j.offline.cash}`);
+    assert.equal(p.j.offline.segments.length, 1, JSON.stringify(p.j.offline));
+    assert.equal(p.j.offline.segments[0].segment, seg, JSON.stringify(p.j.offline));
+    assert.equal(p.j.offline.segments[0].hours_settled, hours, JSON.stringify(p.j.offline));
+    got[type] = p.j.offline.cash;
   }
-  assert.ok(caps.none > 3000, '无卡 2h 上限应 >3000，实得 ' + caps.none);
-  const rM = caps.monthly / caps.none, rY = caps.yearly / caps.none, rB = caps.both / caps.none;
-  assert.ok(Math.abs(rM - 1.5) < 0.01, `月卡/无卡应 ≈1.5，实得 ${rM}（${caps.monthly}/${caps.none}）`);
-  assert.ok(Math.abs(rY - 2.0) < 0.01, `年卡/无卡应 ≈2.0，实得 ${rY}（${caps.yearly}/${caps.none}）`);
-  assert.ok(Math.abs(rB - 2.0) < 0.01, `双卡/无卡应 ≈2.0，实得 ${rB}（${caps.both}/${caps.none}）`);
+  assert.ok(Math.abs(got.monthly / got.none - 2.0) < 0.01, `月卡/无卡应 =2.0，实得 ${got.monthly / got.none}`);
+  assert.ok(Math.abs(got.yearly / got.none - 4.8) < 0.01, `年卡/无卡应 ≈4.8，实得 ${got.yearly / got.none}`);
+  assert.ok(Math.abs(got.both / got.none - 4.8) < 0.01, `双卡/无卡应 ≈4.8，实得 ${got.both / got.none}`);
 });
 
 test('③年卡称号：买年卡当场得「时尚大亨」，买月卡不得', async () => {
