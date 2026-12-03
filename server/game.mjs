@@ -197,6 +197,10 @@ export function createGame(db, {now, audit}) {
     bossIns: db.prepare('INSERT INTO game_boss_fights(user_id,factory_key,level,boss_key,boss_hp,boss_hp_max,player_hp,status,last_boss_tick_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)'),
     bossUpd: db.prepare('UPDATE game_boss_fights SET boss_hp=?, player_hp=?, status=?, last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?'),
     bossEnter: db.prepare("UPDATE game_boss_fights SET player_hp=?, status='fighting', last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?"),
+    warGet: db.prepare('SELECT * FROM game_war WHERE user_id=?'),
+    warIns: db.prepare('INSERT INTO game_war(user_id,tier,stars,score,challenges,next_recover_at,last_daily_win,last_settle_week) VALUES(?,0,0,0,1,NULL,NULL,NULL)'),
+    warUpd: db.prepare('UPDATE game_war SET tier=?, stars=?, score=?, challenges=?, next_recover_at=?, last_daily_win=?, last_settle_week=? WHERE user_id=?'),
+    warSkillUpd: db.prepare('UPDATE game_staff SET war_skill_level=? WHERE user_id=? AND staff_key=?'),
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
     gachaFreeGet: db.prepare('SELECT * FROM game_gacha_free WHERE user_id=? AND day_key=?'),
     gachaFreeUse: db.prepare('INSERT INTO game_gacha_free(user_id,day_key,free_used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET free_used=free_used+1'),
@@ -3056,6 +3060,176 @@ export function createGame(db, {now, audit}) {
   function factoryBoss(user) { return bossGet(user); }
   function factoryDuel(user, b = {}) { return bossAttack(user, b); }
 
+  // 商战六人阵容 + 绝活（时光 V3 §2.2，第二批 2.2；用户 2026-12-03 13:10 定）。
+  // 对手 PvE 段位 ladder；出战 6 名人才比总能力 + 绝活；挑战机会上限 1 次，6 小时恢复 1 次，挑战卡可顶 1 次。
+  function warSkillOf(staffKey) {
+    const def = staffDef(staffKey) || {};
+    const type = CFG.war.skillDomainMap[def.domain] || 'score';
+    return CFG.war.skills[type];
+  }
+  function ensureWar(userId) {
+    let row = q.warGet.get(userId);
+    if (!row) { q.warIns.run(userId); row = q.warGet.get(userId); }
+    return row;
+  }
+  function warSave(row) {
+    q.warUpd.run(row.tier, row.stars, row.score, row.challenges, row.next_recover_at, row.last_daily_win, row.last_settle_week, row.user_id);
+  }
+  // 懒恢复 + 懒周结算（读战况/出战时跑；周结算一周一次，按段位发商战币，记流水 war_weekly）。
+  function warLazy(userId, row) {
+    const t = now();
+    if (row.challenges < CFG.war.challengesMax && row.next_recover_at && t >= row.next_recover_at) {
+      row.challenges = CFG.war.challengesMax; row.next_recover_at = null;
+    }
+    const week = weekStartKey(t);
+    if (row.last_settle_week !== week) {
+      const reward = CFG.war.weeklyRewardWarCoin[row.tier] || 0;
+      const wkIdem = `war_weekly:${userId}:${week}`;
+      // 幂等：本周已发过（流水里已有该周键）只补周标记，不重复发（防重放/标记被改回旧周）。
+      if (reward > 0 && !q.ledgerByIdem.get(wkIdem, userId)) {
+        addMaterial(userId, 'war_coin', reward);
+        recordLedger(userId, 'war_weekly', wkIdem, wkIdem, `商战周结算 ${CFG.war.tiers[row.tier].name} +${reward}商战币`);
+      }
+      row.last_settle_week = week;
+    }
+    warSave(row);
+    return row;
+  }
+  function warView(userId, row) {
+    const skills = q.staff.all(userId).map(r => {
+      const def = staffDef(r.staff_key) || {};
+      const sk = warSkillOf(r.staff_key);
+      const lvl = r.war_skill_level || 1;
+      return {staff_key: r.staff_key, name: def.name || r.staff_key, skill_key: sk.key, skill_name: sk.name,
+        skill_type: sk.type, skill_desc: sk.desc, skill_level: lvl,
+        upgrade_cost_next: lvl >= CFG.war.skillMaxLevel ? null : CFG.war.skillUpgradeCostPerLevel * (lvl + 1)};
+    });
+    const mat = q.material.get(userId, 'war_coin');
+    return {tier: row.tier, tier_key: CFG.war.tiers[row.tier].key, tier_name: CFG.war.tiers[row.tier].name,
+      stars: row.stars, stars_max: CFG.war.starsMax, score: row.score,
+      challenges: row.challenges, challenges_max: CFG.war.challengesMax, next_recover_at: row.next_recover_at,
+      war_coin: mat ? mat.count : 0, skills,
+      ladder: CFG.war.tiers.map((t, i) => ({key: t.key, name: t.name, weekly_reward: CFG.war.weeklyRewardWarCoin[i]}))};
+  }
+  function warRank(user) {
+    return withTx(() => {
+      ensureProfile(user.id);
+      const row = warLazy(user.id, ensureWar(user.id));
+      return warView(user.id, row);
+    });
+  }
+  function warOpponent(tier) {
+    // 6 名对手：名字从人才池里取（不重复），单人能力按段位定 ±10% 浮动。
+    const pool = [...CFG.staff];
+    const team = [];
+    for (let i = 0; i < CFG.war.teamSize; i++) {
+      const idx = Math.floor(Math.random() * pool.length);
+      const def = pool.splice(idx, 1)[0];
+      const base = CFG.war.opponentAbilityPerStaff[tier];
+      const ability = Math.round(base * (1 + (Math.random() * 2 - 1) * CFG.war.opponentAbilityJitter));
+      team.push({staff_key: def.key, name: def.name, ability});
+    }
+    return team;
+  }
+  function warChallenge(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const keys = b.staff_keys;
+      if (!Array.isArray(keys) || keys.length !== CFG.war.teamSize || new Set(keys).size !== keys.length) {
+        fail(400, 'WAR_TEAM_INVALID', `出战需 ${CFG.war.teamSize} 名不同人才`);
+      }
+      const owned = new Map(q.staff.all(user.id).map(r => [r.staff_key, r]));
+      for (const k of keys) if (!owned.has(k)) fail(400, 'WAR_STAFF_NOT_OWNED', '有未拥有的人才');
+      let row = warLazy(user.id, ensureWar(user.id));
+      const foughtTier = row.tier;
+      // 挑战机会：有则耗 1 次；没有则可用挑战卡顶 1 次（挑战卡不动恢复计时）。
+      if (row.challenges >= 1) {
+        row.challenges -= 1;
+        if (row.challenges <= 0) row.next_recover_at = now() + CFG.war.challengeRecoverHours * 3600 * 1000;
+      } else if (b.use_card === true) {
+        const card = q.material.get(user.id, 'challenge_card');
+        if (!card || card.count < 1) fail(400, 'WAR_CARD_SHORT', '挑战卡不足');
+        addMaterial(user.id, 'challenge_card', -1);
+      } else {
+        fail(400, 'WAR_NO_CHANCE', '暂无挑战机会，6 小时恢复 1 次或用挑战卡');
+      }
+      // 双方战力：己方 = 能力之和 × (1 + 10% × ③绝活总级数）；对手 = 能力之和 × max(0.5, 1 − 10% × ②绝活总级数）。
+      let mySum = 0, lvScore = 0, lvReduce = 0, lvPower = 0;
+      const myTeam = keys.map(k => {
+        const r = owned.get(k);
+        const ability = abilityOf(r).value;
+        const sk = warSkillOf(k);
+        const lvl = r.war_skill_level || 1;
+        if (sk.type === 'score') lvScore += lvl;
+        else if (sk.type === 'reduce') lvReduce += lvl;
+        else if (sk.type === 'power') lvPower += lvl;
+        mySum += ability;
+        return {staff_key: k, name: (staffDef(k) || {}).name || k, ability, skill_key: sk.key, skill_name: sk.name, skill_type: sk.type, skill_level: lvl};
+      });
+      const oppTeam = warOpponent(foughtTier);
+      const oppSum = oppTeam.reduce((a, s) => a + s.ability, 0);
+      const myPower = mySum * (1 + 0.10 * lvPower);
+      const oppPower = oppSum * Math.max(CFG.war.opponentReduceCap, 1 - 0.10 * lvReduce);
+      const win = myPower + 1e-9 >= oppPower; // 平局算玩家赢
+      const points = Math.round((win ? CFG.war.winPoints : CFG.war.losePoints) * (1 + 0.10 * lvScore));
+      let warCoin = win ? CFG.war.winWarCoin : CFG.war.loseWarCoin;
+      let dailyFirstWin = false;
+      if (win && row.last_daily_win !== dayKey(now())) {
+        warCoin += CFG.war.dailyFirstWinWarCoin; dailyFirstWin = true; row.last_daily_win = dayKey(now());
+      }
+      // 段位升降：赢 +1 星（3 星满升档，星归零；王者封顶）；输青铜不掉星，其余 −1 星（0 星掉档，掉档后 2 星）。
+      if (win) {
+        row.stars += 1;
+        if (row.stars >= CFG.war.starsMax) {
+          if (row.tier < CFG.war.tiers.length - 1) { row.tier += 1; row.stars = 0; }
+          else row.stars = CFG.war.starsMax;
+        }
+      } else if (row.tier > 0) {
+        row.stars -= 1;
+        if (row.stars < 0) { row.tier -= 1; row.stars = CFG.war.starsMax - 1; }
+      }
+      row.score += points;
+      addMaterial(user.id, 'war_coin', warCoin);
+      warSave(row);
+      recordLedger(user.id, 'war_challenge', win ? 'win' : 'lose', idemKey, `商战${win ? '胜' : '负'} +${points}分 +${warCoin}商战币`);
+      return {result: win ? 'win' : 'lose', my_power: round1(myPower), opp_power: round1(oppPower),
+        my_team: myTeam, opponent: {tier: foughtTier, tier_key: CFG.war.tiers[foughtTier].key, tier_name: CFG.war.tiers[foughtTier].name, team: oppTeam},
+        points_gained: points, war_coin_gained: warCoin, daily_first_win: dailyFirstWin,
+        tier: row.tier, tier_key: CFG.war.tiers[row.tier].key, tier_name: CFG.war.tiers[row.tier].name,
+        stars: row.stars, score: row.score, challenges: row.challenges, next_recover_at: row.next_recover_at};
+    }, () => {
+      const row = ensureWar(user.id);
+      return {...warView(user.id, row), result: 'replayed'};
+    });
+  }
+  function warSkillUpgrade(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const key = b.staff_key;
+      const row = q.staff.all(user.id).find(r => r.staff_key === key);
+      if (!row) fail(400, 'WAR_STAFF_NOT_OWNED', '未拥有该人才');
+      const lvl = row.war_skill_level || 1;
+      if (lvl >= CFG.war.skillMaxLevel) fail(400, 'WAR_SKILL_MAX', '绝活已满级');
+      const cost = CFG.war.skillUpgradeCostPerLevel * (lvl + 1);
+      const have = q.material.get(user.id, 'war_coin');
+      if (!have || have.count < cost) fail(400, 'WAR_COIN_SHORT', '商战币不足');
+      addMaterial(user.id, 'war_coin', -cost);
+      q.warSkillUpd.run(lvl + 1, user.id, key);
+      recordLedger(user.id, 'war_skill_upgrade', key, idemKey, `绝活升级 ${key} Lv.${lvl}→Lv.${lvl + 1} −${cost}商战币`);
+      const sk = warSkillOf(key);
+      return {staff_key: key, name: (staffDef(key) || {}).name || key, skill_key: sk.key, skill_name: sk.name,
+        skill_type: sk.type, skill_level: lvl + 1, war_coin: (q.material.get(user.id, 'war_coin') || {count: 0}).count};
+    }, () => {
+      const row = q.staff.all(user.id).find(r => r.staff_key === b.staff_key);
+      const lvl = row ? (row.war_skill_level || 1) : 1;
+      const sk = warSkillOf(b.staff_key);
+      return {staff_key: b.staff_key, skill_key: sk.key, skill_name: sk.name, skill_type: sk.type, skill_level: lvl,
+        war_coin: (q.material.get(user.id, 'war_coin') || {count: 0}).count};
+    });
+  }
+
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 重写版）：月卡/年卡都是一秒按一次；
   // 年卡只要在线就按（任意界面都按），月卡必须待在工厂界面才按（离开停）——懒结算：
   // levels()（工厂页读）两种卡都补算，state()（主界面读）只补算年卡；首次 tick 只锚定，不补算过往；
@@ -5867,7 +6041,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, warChallenge, warRank, warSkillUpgrade, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
