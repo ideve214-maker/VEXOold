@@ -216,6 +216,8 @@ export function createGame(db, {now, audit}) {
     deptAll: db.prepare('SELECT dept_key, level FROM game_film_departments WHERE user_id=?'), // 影视推广部门 2.4
     deptOne: db.prepare('SELECT level FROM game_film_departments WHERE user_id=? AND dept_key=?'),
     deptIns: db.prepare('INSERT INTO game_film_departments(user_id,dept_key,level) VALUES(?,?,?) ON CONFLICT(user_id,dept_key) DO UPDATE SET level=excluded.level'),
+    filmingOne: db.prepare('SELECT * FROM game_filming WHERE user_id=?'), // 拍摄槽位 12 个（拍戏 V1.2 §5.3）
+    filmingUpsert: db.prepare('INSERT INTO game_filming(user_id,slot_2_paid,slot_3_paid,slot_4_paid,slot_5_paid,slot_6_paid,slot_7_paid,slot_8_paid,slot_9_paid,slot_10_paid,lead_change_total,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET slot_2_paid=excluded.slot_2_paid,slot_3_paid=excluded.slot_3_paid,slot_4_paid=excluded.slot_4_paid,slot_5_paid=excluded.slot_5_paid,slot_6_paid=excluded.slot_6_paid,slot_7_paid=excluded.slot_7_paid,slot_8_paid=excluded.slot_8_paid,slot_9_paid=excluded.slot_9_paid,slot_10_paid=excluded.slot_10_paid,lead_change_total=excluded.lead_change_total,updated_at=excluded.updated_at'),
     updShopExpand: db.prepare('UPDATE game_shops SET expand_level=? WHERE user_id=? AND shop_key=?'), // 拓展等级 2.5
     warSkillUpd: db.prepare('UPDATE game_staff SET war_skill_level=? WHERE user_id=? AND staff_key=?'),
     // 幸运扭蛋 V3：每日免费次数（game_gacha_free；迁移 087）
@@ -368,7 +370,7 @@ export function createGame(db, {now, audit}) {
     insArtistSeed: db.prepare('INSERT OR IGNORE INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
     updArtistCharm: db.prepare('UPDATE game_artists SET charm=? WHERE user_id=? AND artist_key=?'),
     updArtistTier: db.prepare('UPDATE game_artists SET tier=? WHERE user_id=? AND artist_key=?'),
-    insWork: db.prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)'),
+    insWork: db.prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at,slot) VALUES(?,?,?,?,?,?,?,?,?,?)'),
     workByIdem: db.prepare('SELECT * FROM game_works WHERE user_id=? AND idem_key=?'),
     worksByUser: db.prepare('SELECT * FROM game_works WHERE user_id=? ORDER BY id DESC'),
     worksCountByArtist: db.prepare('SELECT COUNT(*) AS n FROM game_works WHERE user_id=? AND artist_key=?'),
@@ -5565,7 +5567,7 @@ export function createGame(db, {now, audit}) {
         charm: a.charm, stars: starsOf(a.charm), works_count: q.worksCountByArtist.get(user.id, a.artist_key).n};
     });
     const works = q.worksByUser.all(user.id).map(w => ({work_id: w.id, artist_key: w.artist_key, script_key: w.script_key,
-      stars: w.stars, income: w.income, supporting: JSON.parse(w.supporting_json || '[]')}));
+      stars: w.stars, income: w.income, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}));
     return {artists, works};
   }
   function filmShoot(user, b = {}) {
@@ -5575,9 +5577,15 @@ export function createGame(db, {now, audit}) {
     const scriptKey = b && typeof b.script_key === 'string' ? b.script_key.trim() : 'small';
     const script = CFG.film.scripts[scriptKey];
     if (!script) fail(400, 'BAD_SCRIPT', '剧本不存在');
+    // 槽位（拍戏 V1.2 §5.3）：不传默认 1 号；槽位号须为 1–12 的整数。
+    const slot = b && b.slot != null ? Number(b.slot) : 1;
+    if (!Number.isInteger(slot) || slot < 1 || slot > 12) fail(400, 'BAD_SLOT', '槽位不存在');
     return writeOp(user.id, idemKey, () => {
       const row = q.artistOne.get(user.id, artistKey);
       if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      // 未解锁的槽位不能拍（先于胶卷校验，失败不耗胶卷）。
+      const slotState = filmSlotsState(user.id).slots.find(s => s.slot === slot);
+      if (!slotState.unlocked) fail(400, 'SLOT_LOCKED', '该摄影棚尚未解锁');
       // 胶卷（P1 ③，item-usage-v1.md §一 + 拍戏机制 V1.2）：拍 1 部戏耗胶卷 ×1，无则 FILM_ROLL_SHORT。
       // 行为变更：此前 shoot 不耗胶卷；用户现 0 胶卷，拍戏会开始失败（来源：会馆店 ×5/100 会馆币、宴会店 ×1/5 宴会币；
       // 设计说的影视城商店 500 钞票那路代码里没有，缺口已报回主聊）。
@@ -5595,7 +5603,7 @@ export function createGame(db, {now, audit}) {
       // 魅力得数（建议值，主聊 2026-12-02 04:40 批为准数）：基础 +10、每星 +10；0 星艺人也 +10，不会卡死在 0 魅力。
       const charmGained = CFG.film.charmGainBase + CFG.film.charmGainPerStar * stars;
       const t = now();
-      const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t).lastInsertRowid;
+      const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t, slot).lastInsertRowid;
       q.updArtistCharm.run(row.charm + charmGained, user.id, artistKey);
       grantMaterials(user.id, {promo_exp: CFG.bond.promoExpPerFilm}); // 羁绊 2.3：每拍 1 部戏 +10 宣传经验
       // 拍戏收入进钞票、计入 total_earned（与店铺收钱同口径）；成本/冷却/胶卷按 V1.2 压点系统另批，本骨架 shoot 暂无成本。
@@ -5607,13 +5615,13 @@ export function createGame(db, {now, audit}) {
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
+        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), w.script_key);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]')}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
+        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct};
     });
   }
   function filmPromote(user, b = {}) {
@@ -5694,6 +5702,70 @@ export function createGame(db, {now, audit}) {
       return {dept_key: deptKey, name: def.name, level, bonus_pct: Math.round(def.rate * 100) * level,
         cash: p.cash, diamond: p.diamond,
         upgrade_cost_next: level >= cfg.maxLevel ? null : {cash: level * cfg.costCashPerLevel, diamond: level * cfg.costDiamondPerLevel}};
+    });
+  }
+
+  // ---- 拍摄槽位（拍戏 V1.2 §5.3，12 个槽位；2026-12-03 后端一号）----
+  // 注意：当前 shoot 是即时结算（按压系统未落地），槽位不占位——拍完即空闲；槽位只作解锁/选择校验。
+  // 按压系统落地后，槽位占用需另加进行中作品态（以 game_works.slot 为准）。
+  const filmSlotDef = n => CFG.filmSlots.slots.find(s => s.slot === n) || null;
+  const filmingPaidFlags = row => [2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (row && row['slot_' + n + '_paid']) ? 1 : 0);
+  function filmSlotsState(userId) {
+    const p = ensureProfile(userId);
+    const cards = activeCards(p);
+    const row = q.filmingOne.get(userId);
+    const paid = filmingPaidFlags(row);
+    const slots = CFG.filmSlots.slots.map(def => {
+      let unlocked;
+      if (def.unlock === 'free') unlocked = true;
+      else if (def.unlock === 'monthly') unlocked = !!cards.monthly;
+      else if (def.unlock === 'yearly') unlocked = !!cards.yearly;
+      else unlocked = p.level >= def.level && paid[def.slot - 2] === 1; // 身份到级 + 已付费才亮
+      return {slot: def.slot, name: def.name, unlock: def.unlock,
+        required_level: def.level || null,
+        cost: def.unlock === 'level' ? {cash: def.costCash, diamond: def.costDiamond} : null,
+        paid: def.unlock === 'level' ? paid[def.slot - 2] === 1 : null,
+        unlocked};
+    });
+    return {slots, identity_level: p.level,
+      unlocked_count: slots.filter(s => s.unlocked).length,
+      cards: {monthly: !!cards.monthly, yearly: !!cards.yearly}};
+  }
+  function filmSlotsRead(user) {
+    requireFeature('film');
+    return filmSlotsState(user.id);
+  }
+  function filmSlotsUnlock(user, b = {}) {
+    requireFeature('film');
+    const idemKey = reqIdem(b);
+    const slot = Number(b && b.slot);
+    const def = filmSlotDef(slot);
+    if (!def || !Number.isInteger(slot)) fail(400, 'BAD_SLOT', '槽位不存在');
+    if (def.unlock === 'free') fail(400, 'BAD_SLOT', '一号摄影棚初始免费，无需解锁');
+    if (def.unlock === 'monthly' || def.unlock === 'yearly') fail(400, 'BAD_SLOT', '月卡/年卡槽位靠卡生效，无需解锁');
+    return writeOp(user.id, idemKey, () => {
+      const p0 = ensureProfile(user.id);
+      if (p0.level < def.level) fail(400, 'LEVEL_NOT_REACHED', `身份未到 ${def.level} 级`);
+      const row = q.filmingOne.get(user.id);
+      if (filmingPaidFlags(row)[slot - 2] === 1) fail(400, 'SLOT_ALREADY_UNLOCKED', '该槽位已解锁');
+      const payWith = b.pay_with === 'diamond' ? 'diamond' : 'cash';
+      let p = p0;
+      if (payWith === 'diamond') {
+        if (p.diamond < def.costDiamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+        p = applyDelta(p, {diamond: -def.costDiamond}, 'film_slot_unlock', 'slot_' + slot, idemKey);
+      } else {
+        if (p.cash < def.costCash) fail(400, 'CASH_SHORT', '钞票不足');
+        p = applyDelta(p, {cash: -def.costCash}, 'film_slot_unlock', 'slot_' + slot, idemKey);
+      }
+      const flags = filmingPaidFlags(row);
+      flags[slot - 2] = 1;
+      q.filmingUpsert.run(user.id, ...flags, row ? row.lead_change_total : 0, now());
+      return {slot, name: def.name, unlocked: true, cash: p.cash, diamond: p.diamond,
+        slots: filmSlotsState(user.id).slots};
+    }, () => {
+      const p = q.profile.get(user.id);
+      return {slot, name: def.name, unlocked: true, cash: p.cash, diamond: p.diamond,
+        slots: filmSlotsState(user.id).slots};
     });
   }
 
@@ -6679,7 +6751,7 @@ export function createGame(db, {now, audit}) {
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
-    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
+    film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
