@@ -1349,7 +1349,7 @@ export const GAME_CONFIG = {
   // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：各榜各一套，不再共用一个）：
   // 5 榜默认值都是 V6 公共表 9 档的复制；beyond 五榜各钞票 10,000。
   // 录用通知只发能力榜（2026-12-03 用户定，从第 2 轮起）：能力榜前 3 档 hire_notice 3/2/1，其余四榜删掉。
-  // 能力榜/魅力榜暂无专属称号（不编名字）：两榜第 1 档不带 title（好友榜先例也是不带称号）；策划定了称号名再加。
+  // 能力榜第 1 档称号「能力之星」、魅力榜第 1 档称号「魅力之星」，7 天（策划 2026-12-03 定，跟商场之星成套；备选实力之星/风华之星未用）。
   // 各榜共用同一份字面表会互相牵连，所以先定义一份再深拷贝五份（每榜独立数组 + 独立档位对象，改一榜不影响其他榜）。
   leaderboardRewards: (() => {
     const pub = [
@@ -1367,13 +1367,13 @@ export const GAME_CONFIG = {
     ];
     const copy = () => pub.map(t => ({...t}));
     const noHire = a => { a.forEach(t => delete t.hire_notice); return a; };
-    const noTitle = a => { a.forEach(t => delete t.title); return a; };
+    const setTitle = (a, name) => { a[0].title = name; return a; }; // 第 1 档（maxRank 1）称号改名，其余档无称号
     return {
       mall: noHire(copy()),
       popularity: noHire(copy()),
       income: noHire(copy()),
-      ability: noTitle(copy()), // 只能力榜发录用通知：前 3 档 3/2/1，每轮 14 张
-      charm: noTitle(noHire(copy())),
+      ability: setTitle(copy(), '能力之星'), // 只能力榜发录用通知：前 3 档 3/2/1，每轮 14 张；第 1 档称号「能力之星」7 天
+      charm: setTitle(noHire(copy()), '魅力之星'), // 第 1 档称号「魅力之星」7 天
       mallBeyond: {cash: 10000},
       popularityBeyond: {cash: 10000},
       incomeBeyond: {cash: 10000},
