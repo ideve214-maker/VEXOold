@@ -38,12 +38,12 @@ test('store() 返七店 + 5 页签 + 三币余额（新号三币全 0）', async
   const {tok} = await regUser(1);
   const r = await call('GET', '/api/game/store', null, tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
-  assert.equal(r.j.diamond_packs.length, 7, '钻石礼包 6 档 + 录用通知限量 1 件（V3 §14 ④）');
-  assert.equal(r.j.war_shop.length, 13, '商战商城 13 件（2.5 加拓展图纸 war_expand_blueprint_1）');
-  assert.equal(r.j.guild_shop.length, 21, '会馆商城 21 件');
-  assert.equal(r.j.banquet_shop.length, 18, '宴会商城 18 件（原 15 + P1 ② 香水三档）');
+  assert.equal(r.j.diamond_packs.length, 9, '钻石礼包 6 档 + 录用通知限量 1 件（V3 §14 ④）+ 阅历卡 2 件（V3 §15）');
+  assert.equal(r.j.war_shop.length, 15, '商战商城 15 件（2.5 加拓展图纸 war_expand_blueprint_1 + 阅历卡 2 件 V3 §15）');
+  assert.equal(r.j.guild_shop.length, 23, '会馆商城 23 件（21 件 + 阅历卡 2 件 V3 §15）');
+  assert.equal(r.j.banquet_shop.length, 20, '宴会商城 20 件（原 15 + P1 ② 香水三档 + 阅历卡 2 件 V3 §15）');
   assert.equal(r.j.perfume_shop.length, 3, '香水商城 3 件（P1 ②）');
-  assert.equal(r.j.film_city_shop.length, 1, '影视城商店胶卷 1 件（用户 2026-12-03 06:30 定⑥）');
+  assert.equal(r.j.film_city_shop.length, 3, '影视城商店 3 件（胶卷 1 件 + 阅历卡 2 件 V3 §15）');
   assert.equal(r.j.film_diamond_shop.length, 1, '主商城钻石胶卷 1 件（用户 2026-12-03 06:30 定⑥）');
   assert.equal(r.j.mall_tabs.length, 5, '商城页签 5 个');
   assert.deepEqual(r.j.balances.war_coin, 0);
