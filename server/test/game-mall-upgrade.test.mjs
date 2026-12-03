@@ -34,7 +34,7 @@ const upgrade = (tok, key) => call('POST', '/api/game/mall/upgrade', {idem_key: 
 const epsFF = async (tok) => (await call('GET', '/api/game/state', null, tok)).j.shops.find(s => s.shop_key === 'fastfood').eps_per_sec;
 const epsTotal = async (tok) => (await call('GET', '/api/game/state', null, tok)).j.shops.reduce((a, s) => a + (s.eps_per_sec || 0), 0);
 
-test('mall() Lv.1：income_bonus_pct 1 + 人气 7000 + 升级费 1864 + 新号快餐 eps 0.51775', async () => {
+test('mall() Lv.1：income_bonus_pct 1 + 人气 7000 + 升级费 1995 + 新号快餐 eps 0.5541650833（2.3 羁绊 +100）', async () => {
   const {tok} = await regUser(1);
   const m = await mall(tok);
   assert.equal(m.s, 200, JSON.stringify(m.j));
@@ -44,12 +44,12 @@ test('mall() Lv.1：income_bonus_pct 1 + 人气 7000 + 升级费 1864 + 新号�
   assert.equal(m.j.shop_limit, 6);
   assert.equal(m.j.shop_limit_defined, 20, '已定义店 20 家（2026-12-03 20 店全上）');
   assert.equal(m.j.income_bonus_pct, 1, '商场等级 ×1%');
-  assert.equal(m.j.upgrade.cash_cost, 1864, '升级费 = 全店每分钟收益 ×60 分钟：0.51775/秒 ×60 ×60 = 1863.9 → 1864（设计算例 1846 是商场加成进 eps 之前的数，公式含商场加成，见设计 §2.2）');
+  assert.equal(m.j.upgrade.cash_cost, 1995, '升级费 = 全店每分钟收益 ×60 分钟：0.5541650833/秒 ×60 ×60 = 1994.99 → 1995（羁绊前 eps 0.55243925 时 1989）');
   assert.equal(m.j.upgrade.diamond_cost, 0, 'Lv.1–9 钻石 0');
   assert.equal(m.j.upgrade.popularity_required, 50000, '人气 ≥ 5 万 × 当前等级');
   assert.equal(m.j.upgrade.can_upgrade, false, '新号人气 7000 < 50000，不能升');
   const eps = await epsFF(tok);
-  assert.ok(Math.abs(eps - 30 / 60 * (1 + 0.0255 + 0.01)) < 1e-9, `新号快餐 eps ${eps}：林小满 2.55% + 商场 Lv.1 +1%，加法进池`);
+  assert.ok(Math.abs(eps - (30 + 2.11) / 60 * (1 + 0.0255 + 0.01)) < 1e-9, `新号快餐 eps ${eps}：林小满 2.55% + 商场 Lv.1 +1% + 人才总能力 2110/1000，加法进池（2.3 羁绊 +100）`);
 });
 
 test('升级门：人气不够 POPULARITY_LOW；人气够了钞票不够 CASH_SHORT', async () => {
@@ -88,7 +88,7 @@ test('成功 Lv.1→2：扣费精确、等级 +1、上限 20 万、income_bonus_
   assert.equal(m1.j.income_bonus_pct, 2, '商场等级 ×1%：Lv.2 返 2');
   const epsAfter = await epsFF(tok);
   assert.ok(epsAfter > epsBefore, `eps 跟涨：${epsBefore} → ${epsAfter}`);
-  assert.ok(Math.abs(epsAfter - 30 / 60 * 1.1 ** 24 * (1 + 0.0255 + 0.02)) < 1e-6, `Lv.25 快餐 eps ${epsAfter}：成长 ×1.1^24 + 林小满 2.55% + 商场 Lv.2 +2%`);
+  assert.ok(Math.abs(epsAfter - (30 * 1.1 ** 24 + 2.11) / 60 * (1 + 0.0255 + 0.02)) < 1e-6, `Lv.25 快餐 eps ${epsAfter}：成长 ×1.1^24 + 人才总能力 2110/1000 + 林小满 2.55% + 商场 Lv.2 +2%（2.3 羁绊 +100）`);
   // 升级费跟新 eps 走：Lv.2→3 = 全店每分钟 × (60 + 2) 分钟
   const total = await epsTotal(tok);
   assert.equal(m1.j.upgrade.cash_cost, Math.ceil(total * 60 * 62), '升级费含商场加成的每分钟总收益');
