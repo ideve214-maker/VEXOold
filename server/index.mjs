@@ -2084,6 +2084,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/cards/synthesize'(req, b) { const {user} = gameAuth(req); return game.cardSynthesize(user, b || {}); },
     'POST /api/game/cards/breakdown'(req, b) { const {user} = gameAuth(req); return game.cardBreakdown(user, b || {}); },
     'POST /api/admin/game/series/event'(req, b) { const {admin} = adminAuth(req); return game.seriesEventAdmin(admin, b || {}, ip(req)); },
+    'GET /api/admin/game/series/events'(req) { const {admin} = adminAuth(req); return game.seriesEventsList(admin); },
     // 时尚都市小游戏 · 管理端接口 #34–#59 + 礼包码 #37–#40（2026-12-02）
     'GET /api/admin/game/leaderboard/rounds'(req) { const {admin} = adminAuth(req); return game.roundsList(admin, req.query || {}); },
     'GET /api/admin/game/leaderboard/rounds/:id'(req) { const {admin} = adminAuth(req); return game.roundsDetail(admin, req.params.id); },
