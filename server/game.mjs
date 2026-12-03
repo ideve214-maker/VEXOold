@@ -374,6 +374,7 @@ export function createGame(db, {now, audit}) {
     insArtist: db.prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
     insArtistSeed: db.prepare('INSERT OR IGNORE INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
     updArtistCharm: db.prepare('UPDATE game_artists SET charm=? WHERE user_id=? AND artist_key=?'),
+    artistCharmTotal: db.prepare('SELECT COALESCE(SUM(charm),0) AS n FROM game_artists WHERE user_id=?'), // 魅力榜：艺人魅力总值（2026-12-03 能力榜/魅力榜）
     updArtistTier: db.prepare('UPDATE game_artists SET tier=? WHERE user_id=? AND artist_key=?'),
     insWork: db.prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at,slot) VALUES(?,?,?,?,?,?,?,?,?,?)'),
     workByIdem: db.prepare('SELECT * FROM game_works WHERE user_id=? AND idem_key=?'),
@@ -1439,7 +1440,7 @@ export function createGame(db, {now, audit}) {
     q.insShopSeed.run(userId, 'fastfood', 1, t, 0, t);
     for (const def of CFG.staff.filter(s => s.unlock === 'shop' && s.shop === 'fastfood')) {
       q.insStaffSeed.run(userId, def.key, 1, null, t, 'shop_unlock');
-      // 开局即派驻：派驻主场店、派驻 1 级（主聊 2026-12-02 03:2x 裁，表 V1 胜；开局能力值 2,010）
+      // 开局即派驻：派驻主场店、派驻 1 级（主聊 2026-12-02 03:2x 裁，表 V1 胜；开局能力值 2,110 = 2000 + 资质 10 + 安琪羁绊固定 100）
       // assigned_at 记种子当天，结算同日跳过 +1，首日派驻保持 1 级
       q.updStaffAssign.run(1, def.shop, t, userId, def.key);
       q.updStaffDispatch.run(1, userId, def.key);
@@ -1539,15 +1540,15 @@ export function createGame(db, {now, audit}) {
     q.cfgSet.run(key, JSON.stringify(value), adminId == null ? null : adminId, now());
     cfgCache.set(key, value);
   };
-  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：4 个榜各一套，不再共用一个）：
-  // 新形状 {mall, popularity, income, friends, beyond: {mall, popularity, income, friends}}；
-  // 默认值三榜各复制一份 V6 公共表 9 档，好友表不动，beyond 三榜各 10,000、好友 1,000。
-  const DEFAULT_REWARDS = () => ({mall: CFG.leaderboardRewards.mall, popularity: CFG.leaderboardRewards.popularity, income: CFG.leaderboardRewards.income, friends: CFG.leaderboardRewards.friends, beyond: {mall: CFG.leaderboardRewards.mallBeyond, popularity: CFG.leaderboardRewards.popularityBeyond, income: CFG.leaderboardRewards.incomeBeyond, friends: CFG.leaderboardRewards.friendsBeyond}});
-  // 归一化：新形状原样返回；旧形状（{public, friends, beyond: {public, friends}}，含已开轮次的旧快照）
-  // 把 public 展开成三榜；形状不对返回默认值。读口/快照都走这里，旧管理端和旧轮次不断。
+  // 冲榜奖励分开 V1（2026-12-02 23:3x 用户定：各榜各一套，不再共用一个）：
+  // 新形状 {mall, popularity, income, ability, charm, beyond: {mall, popularity, income, ability, charm}}；
+  // 默认值五榜各复制一份 V6 公共表 9 档（录用通知只在能力榜前 3 档），beyond 五榜各 10,000。
+  const DEFAULT_REWARDS = () => ({mall: CFG.leaderboardRewards.mall, popularity: CFG.leaderboardRewards.popularity, income: CFG.leaderboardRewards.income, ability: CFG.leaderboardRewards.ability, charm: CFG.leaderboardRewards.charm, beyond: {mall: CFG.leaderboardRewards.mallBeyond, popularity: CFG.leaderboardRewards.popularityBeyond, income: CFG.leaderboardRewards.incomeBeyond, ability: CFG.leaderboardRewards.abilityBeyond, charm: CFG.leaderboardRewards.charmBeyond}});
+  // 归一化：新形状（5 榜）原样返回；旧形状（{public, friends, beyond: {public, friends}}，含第 1 轮快照）
+  // 把 public 展开成三榜 + 保留 friends（只供第 1 轮结算用，新轮次不开好友榜）；形状不对返回默认值。读口/快照都走这里，旧管理端和旧轮次不断。
   function normalizeRewards(s) {
     if (s && typeof s === 'object' && !Array.isArray(s)) {
-      if (Array.isArray(s.mall) && Array.isArray(s.popularity) && Array.isArray(s.income) && Array.isArray(s.friends) && s.beyond && typeof s.beyond === 'object') return s;
+      if (Array.isArray(s.mall) && Array.isArray(s.popularity) && Array.isArray(s.income) && Array.isArray(s.ability) && Array.isArray(s.charm) && s.beyond && typeof s.beyond === 'object') return s;
       if (Array.isArray(s.public) && Array.isArray(s.friends)) {
         const pub = s.public, fr = s.friends;
         const b = (s.beyond && typeof s.beyond === 'object') ? s.beyond : {};
@@ -4992,7 +4993,7 @@ export function createGame(db, {now, audit}) {
     const nick = id => names.get(id) || ('用户' + id);
     // 增量口径（时光 V3 §2）：有快照 → 榜单积分 = 当前值 − 快照值；无快照 → 绝对值老口径（基线全 0，与现行值一字不差）。
     const snap = roundSnapshotMap();
-    const base = uid => (snap && snap[uid]) || {mall_level: 0, assets: 0, popularity: 0, eps: 0};
+    const base = uid => (snap && snap[uid]) || {mall_level: 0, assets: 0, popularity: 0, eps: 0, ability: 0, charm: 0};
     if (board === 'income') {
       const rows = [];
       for (const {user_id, level} of q.profileIds.all()) {
@@ -5001,7 +5002,27 @@ export function createGame(db, {now, audit}) {
       rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
       return assignRanks(rows, r => r.value);
     }
+    if (board === 'ability') {
+      // 能力榜（2026-12-03 用户定，从第 2 轮起）：人才总能力涨幅 = 当前总能力 − 开轮时总能力；
+      // 无快照（第 1 轮）→ 绝对值老口径。人才总能力 = 所有已获得人才的能力值之和（loadEconomy，含未派驻/休假中）。
+      const rows = [];
+      for (const {user_id, level} of q.profileIds.all()) {
+        rows.push({user_id, nickname: nick(user_id), value: loadEconomy(user_id).totalAbility - (base(user_id).ability || 0), level});
+      }
+      rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
+      return assignRanks(rows, r => r.value);
+    }
+    if (board === 'charm') {
+      // 魅力榜（2026-12-03 用户定，从第 2 轮起）：艺人魅力涨幅 = 当前艺人魅力总值 − 开轮时总值；无快照 → 绝对值老口径。
+      const rows = [];
+      for (const {user_id, level} of q.profileIds.all()) {
+        rows.push({user_id, nickname: nick(user_id), value: q.artistCharmTotal.get(user_id).n - (base(user_id).charm || 0), level});
+      }
+      rows.sort((a, b) => b.value - a.value || a.user_id - b.user_id);
+      return assignRanks(rows, r => r.value);
+    }
     if (board === 'friends') {
+      // 好友榜遗留：只供第 1 轮结算用（第 1 轮 boards 含 friends）；新轮次不开好友榜。
       // 好友榜是每人自己的朋友圈：自己 + 已接受的 VEXO 双向好友（拉黑的排除），只排玩过游戏的（有档案才有人气值）
       // value 口径 = 人气值（契约 §A17：好友排行只排好友、按人气值；与人气榜同一数，取自 boardMallAll 的实时人气公式）
       // 增量口径：每人的分数 = 自己当前人气 − 自己开轮时人气（快照按人记，不按圈记）。
@@ -5030,7 +5051,7 @@ export function createGame(db, {now, audit}) {
     return assignRanks(rows, r => r.value);
   }
   // 按名次取奖励档（档 = 第一个 maxRank >= 名次的档）；每榜读自己的表（分开 V1），
-  // 100 名外读该榜 beyond（公共三榜钞票 10,000，好友榜钞票 1,000）；未知榜名兜底读商场榜。
+  // 100 名外读该榜 beyond（五榜各钞票 10,000）；未知榜名兜底读商场榜。
   // 档位表：默认读当前生效档位（store #42–#43 优先、CFG V6 默认值兜底）；结算传轮次快照（#32 开轮时写进 rewards_json）。
   function rewardForRank(rank, board, rewards) {
     const r = rewards || effectiveRewards();
@@ -5071,14 +5092,16 @@ export function createGame(db, {now, audit}) {
     return parts.join('、');
   }
   // 开轮快照（时光 V3 §2，迁移 101）：记开轮时每人各榜指标的当前值，供纯增量计分用。
-  // 形状 {user_id: {mall_level, assets, popularity, eps}}（eps 存原始精度，读榜时再 round4）。
-  // 只在开轮时算一次（管理端动作，低频）；epsTotal 经 loadEconomy 现算。
+  // 形状 {user_id: {mall_level, assets, popularity, eps, ability, charm}}（eps 存原始精度，读榜时再 round4；
+  // ability = 人才总能力（loadEconomy.totalAbility），charm = 艺人魅力总值（game_artists.charm 之和）；2026-12-03 能力榜/魅力榜加）。
+  // 只在开轮时算一次（管理端动作，低频）；epsTotal/ability 经 loadEconomy 现算。
   function buildRoundSnapshot() {
     const snap = {};
     const mall = new Map(q.boardMallAll.all().map(r => [r.user_id, r]));
     for (const {user_id} of q.profileIds.all()) {
       const m = mall.get(user_id) || {mall_level: 1, assets: 0, popularity: 0};
-      snap[user_id] = {mall_level: m.mall_level, assets: m.assets, popularity: m.popularity, eps: loadEconomy(user_id).epsTotal};
+      const eco = loadEconomy(user_id);
+      snap[user_id] = {mall_level: m.mall_level, assets: m.assets, popularity: m.popularity, eps: eco.epsTotal, ability: eco.totalAbility, charm: q.artistCharmTotal.get(user_id).n};
     }
     return snap;
   }
@@ -5100,6 +5123,7 @@ export function createGame(db, {now, audit}) {
     for (const board of boards) {
       let ranked = 0, mailed = 0, vbIssued = 0, top = null;
       if (board === 'friends') {
+        // 遗留：第 1 轮结算用（第 1 轮 boards 含 friends）；新轮次不开好友榜。
         // 好友榜按每人自己的朋友圈结算：逐人算排名发奖
         // 好友榜没有全服统一的前 N 名——top 记 null（各人上轮名次见自己的结算邮件）
         for (const {user_id} of q.profileIds.all()) {
@@ -5167,7 +5191,7 @@ export function createGame(db, {now, audit}) {
   // ---- 20. 排行榜查询（契约 V1.4 #20）----
   function leaderboard(user, query = {}) {
     const board = String(query.board || 'mall');
-    if (!CFG.leaderboardBoards.includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 mall|popularity|income|friends');
+    if (!CFG.leaderboardBoards.includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 mall|popularity|income|ability|charm');
     maybeSettleRounds();
     ensureProfile(user.id);
     const rows = computeBoard(board, user.id);
@@ -5251,7 +5275,7 @@ export function createGame(db, {now, audit}) {
     });
   }
   // ---- 管理端：排行榜开轮（本批新设计，契约 V1.5 待策划正式写入口径）----
-  // 入参 boards（可选，默认 4 榜全上）+ 轮次时间（starts_at / ends_at / duration_days，可选，默认现在起 3 天，时光 V3 §1）。
+  // 入参 boards（可选，默认 5 榜全上）+ 轮次时间（starts_at / ends_at / duration_days，可选，默认现在起 3 天，时光 V3 §1）。
   // 同一时间只能有一轮进行中；开新轮前先把到期的旧轮结掉（同一轮只结一次）。
   // 开轮时写 start_snapshot（时光 V3 §2，迁移 101）：记每人各榜指标当前值，供纯增量计分；第 1 轮开轮时无此列，不回填。
   function leaderboardStartRound(admin, b = {}, ip = '') {
@@ -5260,7 +5284,7 @@ export function createGame(db, {now, audit}) {
     if (b.boards == null) boards = [...CFG.leaderboardBoards];
     else if (Array.isArray(b.boards)) boards = [...new Set(b.boards.map(String))];
     else fail(400, 'BAD_BOARD', 'boards 须为数组');
-    if (!boards.length || boards.some(x => !CFG.leaderboardBoards.includes(x))) fail(400, 'BAD_BOARD', 'boards 只能是 mall|popularity|income|friends 的子集');
+    if (!boards.length || boards.some(x => !CFG.leaderboardBoards.includes(x))) fail(400, 'BAD_BOARD', 'boards 只能是 mall|popularity|income|ability|charm 的子集');
     const durationDays = b.duration_days == null ? CFG.leaderboardRoundDays : Number(b.duration_days);
     if (!Number.isFinite(durationDays) || durationDays <= 0) fail(400, 'BAD_PARAM', 'duration_days 须为正数');
     const startsAt = b.starts_at == null ? now() : Number(b.starts_at);
@@ -6340,11 +6364,16 @@ export function createGame(db, {now, audit}) {
   function rewardsWrite(admin, b = {}, ip = '') {
     const idemKey = reqIdem(b);
     const board = b.board == null ? 'all' : String(b.board);
-    if (!['all', 'mall', 'popularity', 'income', 'friends'].includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 all/mall/popularity/income/friends');
+    if (!['all', 'mall', 'popularity', 'income', 'ability', 'charm'].includes(board)) fail(400, 'BAD_BOARD', 'board 只能是 all/mall/popularity/income/ability/charm');
     const cur = effectiveRewards();
-    const next = {mall: cur.mall, popularity: cur.popularity, income: cur.income, friends: cur.friends,
-      beyond: {mall: cur.beyond.mall, popularity: cur.beyond.popularity, income: cur.beyond.income, friends: cur.beyond.friends}};
-    const BOARDS = ['mall', 'popularity', 'income', 'friends'];
+    // next 从当前生效表抄 5 榜（旧形状的 cur 缺 ability/charm 时用默认值补，防止旧管理端存表把新榜写丢）。
+    const d = DEFAULT_REWARDS();
+    const next = {mall: cur.mall || d.mall, popularity: cur.popularity || d.popularity, income: cur.income || d.income,
+      ability: cur.ability || d.ability, charm: cur.charm || d.charm,
+      beyond: {mall: (cur.beyond && cur.beyond.mall) || d.beyond.mall, popularity: (cur.beyond && cur.beyond.popularity) || d.beyond.popularity,
+        income: (cur.beyond && cur.beyond.income) || d.beyond.income,
+        ability: (cur.beyond && cur.beyond.ability) || d.beyond.ability, charm: (cur.beyond && cur.beyond.charm) || d.beyond.charm}};
+    const BOARDS = ['mall', 'popularity', 'income', 'ability', 'charm'];
     if (board === 'all') {
       // 旧管理端兼容：public 一次写三榜（旧“改一个 = 三榜同步改”）；新管理端传各榜自己的键，优先于 public。
       if (b.public != null) { validateTierList(b.public); checkVbSize(b.public, b.confirm_over_limit); next.mall = next.popularity = next.income = b.public; }
@@ -6397,7 +6426,7 @@ export function createGame(db, {now, audit}) {
         active: active ? {id: active.id, boards: JSON.parse(active.boards || '[]'), ends_at: active.ends_at} : null,
         last_settled: last ? {id: last.id, settled_at: last.settled_at, mails_issued: q.mailCountByRound.get(last.id).n} : null,
       },
-      leaderboard: {mall: top('mall'), popularity: top('popularity'), income: top('income')},
+      leaderboard: {mall: top('mall'), popularity: top('popularity'), income: top('income'), ability: top('ability'), charm: top('charm')},
     };
   }
 
