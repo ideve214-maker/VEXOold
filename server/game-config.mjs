@@ -395,6 +395,9 @@ export const GAME_CONFIG = {
     skillDomainMap: {商贸: 'score', 时尚: 'reduce', 潮玩: 'power', 餐饮: 'score'},
     skillMaxLevel: 5,
     skillUpgradeCostPerLevel: 100, // 升到 L 级花费 100×L 商战币（1→2 花 200，4→5 花 500）
+    // 商战鼓舞 V1.2 §2.4（用户定，2026-12-04）：每场最多 5 次，每次 +10% 伤害（加法叠加，5 次 +50%），
+    // 只对本场有效；第 n 次花费 5,000×n 钞票（满 5 次共 75,000）。鼓舞乘在己方战力（伤害）上，不加积分；与星级制并行。
+    inspireMaxCount: 5, inspireDamagePerCount: 0.10, inspireCostPerCount: 5000,
   },
   // 艺人羁绊（时光机制第二批 2.3，V3 §2.2）：45 名艺人各配 1 名羁绊人才（配对表见 bonds；
   // 规则：同性别优先、同档位优先，林小满—安琪固定；苏棠是人才不是艺人，林小满—苏棠那对作废。
@@ -533,7 +536,10 @@ export const GAME_CONFIG = {
   // L31–40 +2,000、L41–50 +5,000、L51–60 +10,000、L61–70 +20,000、L71–80 +50,000、
   // L81–90 +100,000、L91–100 +200,000、L101–150 +500,000、L151–200 +1,000,000、L201–300 +2,000,000；
   // 300 关以上按最后一档 +2,000,000。每天 120 次上限内都给（超上限的按压不存在，硬上限拦住）。
-  partnerExpByLevel: [[10, 10], [20, 100], [30, 1000], [40, 2000], [50, 5000], [60, 10000], [70, 20000], [80, 50000], [90, 100000], [100, 200000], [150, 500000], [200, 1000000], [300, 2000000]],
+  // 工厂研发伙伴经验按百分比（factory-partner-exp-percent-v2，用户 2026-12-01 23:24 定 Q1；审计 9 项⑨，2026-12-04 落地）：
+  // 每次按压 max(1, min(2, floor(当次钞票 × 0.01%)))；特训翻倍 max(2, min(4, floor(当次钞票 × 0.02%)))；每按一次都给，无每日上限（用户 2026-12-02 23:44 决定⑥）。
+  // 随关卡表 partnerExpByLevel 已作废删除。
+  partnerExpPercent: {rate: 0.0001, min: 1, max: 2, trainingRate: 0.0002, trainingMin: 2, trainingMax: 4},
 
   // 6 家店：基础收益 = 1 级每分钟钞票；每升 1 级 +10%（用户已确认）；
   // 升级费 = 当前每分钟收益 × (5 + 0.05×当前等级) 分钟
@@ -1140,7 +1146,6 @@ export const GAME_CONFIG = {
     {sku: 'war_star_shard_10', name: '星光碎片 ×10', price_war_coin: 100, contents: {materials: {star_shard: 10}}, limit: {period: 'daily', count: 3}},
     {sku: 'war_starup_shard_5', name: '升星碎片 ×5', price_war_coin: 150, contents: {materials: {starup_fragment: 5}}, limit: {period: 'daily', count: 2}},
     {sku: 'war_partner_exp_50', name: '伙伴经验 ×50', price_war_coin: 100, contents: {materials: {partner_exp: 50}}, limit: {period: 'daily', count: 2}},
-    {sku: 'war_aptitude_exp_20', name: '资质经验 ×20', price_war_coin: 150, contents: {materials: {aptitude_exp: 20}}, limit: {period: 'daily', count: 2}},
     {sku: 'war_lottery_ticket_1', name: '抽奖券 ×1', price_war_coin: 150, contents: {materials: {lottery_ticket: 1}}, limit: {period: 'daily', count: 1}},
     {sku: 'war_diamond_50', name: '钻石 ×50', price_war_coin: 500, contents: {diamond: 50}, limit: {period: 'weekly', count: 1}},
     {sku: 'war_diamond_200', name: '钻石 ×200', price_war_coin: 2000, contents: {diamond: 200}, limit: {period: 'monthly', count: 1}},
