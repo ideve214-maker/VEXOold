@@ -2463,18 +2463,38 @@ export function createGame(db, {now, audit}) {
     for (const [max, xp] of CFG.partnerExpByLevel) if (level <= max) return xp;
     return CFG.partnerExpByLevel[CFG.partnerExpByLevel.length - 1][1];
   }
-  // ---- Boss 战 V1（boss-battle-v1.md + numbers-v1.md + boss-hp-fix-v1.md (b)，主聊 2026-12-03 00:37 定 (b)）----
-  // 满 120 次按压进 Boss 战（applyOnePress 拦截，不直接升关）；Boss 血归零才升关（+20 阅历）；
+  // ---- Boss 战 = 奸商对决 V2（时光 V3 §3，用户 2026-12-03 13:10 定；V1 的门/血/技能/玩家血循环保留）----
+  // 满 120 次按压进对决（applyOnePress 拦截，不直接升关）；Boss 血归零才升关（+20 阅历）；
   // 玩家血归零卡住，Boss 血不重置；再打一次（enter）只回满玩家血。Boss 每 10 秒攻击一次，懒结算。
-  // “等级”口径：工厂关卡等级（主聊 2026-12-03 01:00 定；派单的“身份等级”是写错了——
-  // 设计文件 + 模拟器 + mock 全是工厂等级，只有工厂等级才自洽：Boss 是工厂进度的门，攻击力随工厂等级涨、
-  // Boss 血也按工厂等级分档，(b) 的验算才成立；身份等级在 L51 时远低于 51，(b) 的血要重验）。
+  // V2 改动：①攻击力 = 玩家最高单人才能力 / 200（不再是 1 + 工厂等级×0.1）；
+  // ②Boss 血量 = 预期最高能力 / 20（打 10 下，锚点间线性插值，见 CFG.boss.abilityAnchors）；
+  // ③门槛 = 血量 / 10（攻击力），不够打不动（DUEL_THRESHOLD），回去提升人才能力再来；鼓舞（batch 3 §8）未出前无临时增益。
+  // 最高单人、不用总能力：5 人满队总能力 342,500 会让 Lv.100 的 Boss 形同虚设，单人满级 68,500 才是锚点单位。
   function bossBandFor(level) {
     for (const b of CFG.boss.bands) if (level <= b.maxLevel) return b;
     return CFG.boss.bands[CFG.boss.bands.length - 1];
   }
-  function bossPlayerAttack(factoryLevel) {
-    return CFG.boss.attackBase + factoryLevel * CFG.boss.attackPerLevel;
+  // 预期最高单人才能力（锚点线性插值；低于首锚按首锚、高于末锚按末锚）
+  function bossExpectedAbility(level) {
+    const a = CFG.boss.abilityAnchors;
+    if (level <= a[0][0]) return a[0][1];
+    for (let i = 1; i < a.length; i++) {
+      if (level <= a[i][0]) {
+        const [l0, v0] = a[i - 1], [l1, v1] = a[i];
+        return v0 + (v1 - v0) * (level - l0) / (l1 - l0);
+      }
+    }
+    return a[a.length - 1][1];
+  }
+  function bossHpFor(level) { return Math.ceil(bossExpectedAbility(level) / 20); }
+  function bossAttackThreshold(level) { return bossHpFor(level) / 10; }
+  function maxStaffAbility(userId) {
+    let m = 0;
+    for (const r of q.staffAll.all(userId)) m = Math.max(m, abilityOf(r).value);
+    return m;
+  }
+  function bossPlayerAttack(userId) {
+    return maxStaffAbility(userId) / CFG.boss.attackDivisor;
   }
   function bossPlayerHpMax(factoryLevel) {
     return CFG.boss.playerHpBase + factoryLevel * CFG.boss.playerHpPerLevel;
@@ -2486,7 +2506,8 @@ export function createGame(db, {now, audit}) {
     if (row) return row;
     const band = bossBandFor(f.level);
     const t = now();
-    q.bossIns.run(userId, CFG.factory.key, f.level, band.key, band.hp, band.hp, bossPlayerHpMax(f.level), 'fighting', t, t, t);
+    const hp = bossHpFor(f.level);
+    q.bossIns.run(userId, CFG.factory.key, f.level, band.key, hp, hp, bossPlayerHpMax(f.level), 'fighting', t, t, t);
     return q.bossGet.get(userId, CFG.factory.key, f.level);
   }
   // 懒结算 Boss 攻击：按 last_boss_tick_at 起每 10 秒一次，扣技能伤害；玩家血归零 → stuck（停表）。
@@ -2500,16 +2521,22 @@ export function createGame(db, {now, audit}) {
     q.bossUpd.run(row.boss_hp, playerHp, status, row.last_boss_tick_at + ticks * CFG.boss.attackIntervalSec * 1000, now(), userId, CFG.factory.key, f.level);
     return q.bossGet.get(userId, CFG.factory.key, f.level);
   }
-  // Boss 视图（前端 Boss 战界面用；攻击/血上限按工厂关卡等级算，Boss 血按行里剩的）。
+  // Boss 视图（前端 Boss 战界面用；Boss 血按行里剩的，攻击/门槛按最高单人才能力算）。
   function bossView(userId, f, row) {
     if (!row) return null;
     const band = bossBandFor(f.level);
+    const maxAbility = maxStaffAbility(userId);
+    const attack = maxAbility / CFG.boss.attackDivisor;
+    const threshold = bossAttackThreshold(f.level);
     return {
       factory_level: f.level, boss_key: band.key, boss_name: band.name, skill: band.skill,
       skill_damage: band.skillDamage, boss_image: band.image,
       boss_hp: round1(row.boss_hp), boss_hp_max: row.boss_hp_max,
       player_hp: row.player_hp, player_hp_max: bossPlayerHpMax(f.level),
-      player_attack: round1(bossPlayerAttack(f.level)), status: row.status,
+      player_attack: round1(attack), status: row.status,
+      // 奸商对决 V2：门槛（攻击力）+ 玩家最高单人才能力 + 是否达标
+      attack_threshold: round1(threshold), max_ability: Math.round(maxAbility),
+      threshold_met: attack + 1e-9 >= threshold,
     };
   }
   // 特训每日计数（迁移 095，用户 23:44 决定⑦：每人每天 5 次；按上海日记数；mock 同口径——
@@ -2977,7 +3004,9 @@ export function createGame(db, {now, audit}) {
       row = settleBoss(user.id, f, row);
       if (row.status === 'stuck') fail(400, 'BOSS_STUCK', '打不过 Boss，卡住了，先回去升级再回来打');
       if (row.status === 'won') fail(400, 'BOSS_WON', 'Boss 已打败');
-      const damage = bossPlayerAttack(f.level);
+      // 奸商对决 V2 门槛：最高单人才能力不够，打不动（不扣血、不耗次数，回去提升能力再来）
+      if (bossPlayerAttack(user.id) + 1e-9 < bossAttackThreshold(f.level)) fail(400, 'DUEL_THRESHOLD', '人才能力不足，未达到奸商对决门槛');
+      const damage = bossPlayerAttack(user.id);
       const bossHp = Math.max(0, row.boss_hp - damage);
       const t = now();
       if (bossHp <= 0) {
@@ -3021,6 +3050,11 @@ export function createGame(db, {now, audit}) {
       return v ? {...v, reentered: false} : {boss: null, factory_level: f.level, presses: f.presses};
     });
   }
+
+  // 奸商对决新端点（V3 §3）：GET /api/game/factory/boss（查对决态）与 POST /api/game/factory/duel（出战一次）。
+  // 与旧 Boss 端点同一套 handler（老端点保留，前端现行调用不断）；duel = attack 一次（含门槛检查）。
+  function factoryBoss(user) { return bossGet(user); }
+  function factoryDuel(user, b = {}) { return bossAttack(user, b); }
 
   // 自动研发 V1（用户 2026-12-02 23:18 原话为准，auto-rd-v1.md 重写版）：月卡/年卡都是一秒按一次；
   // 年卡只要在线就按（任意界面都按），月卡必须待在工厂界面才按（离开停）——懒结算：
@@ -5791,7 +5825,7 @@ export function createGame(db, {now, audit}) {
   }
 
   return {
-    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
+    profile, state, backpack, levels, levelsPress, autoRdSwitch, bossGet, bossAttack, bossEnter, factoryBoss, factoryDuel, identityLevelUp, examsList, examTake, mall, mallUpgrade, collect, shopUpgrade, shopUnlock, staffAssign, staffStarup, staffSkillUpgrade, staffDraw,
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
