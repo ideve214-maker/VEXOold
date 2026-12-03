@@ -1,6 +1,6 @@
 // 宴会系统 V3（2026-12-02 主聊派单，item 4 宴会后；Banquet V3 已批）
 // 跑法：NODE_TEST_CONTEXT=1 node server/test/game-banquet.test.mjs（:memory: 库，不碰线上）
-// 覆盖：① banquet() 未解锁（<30 级）/已解锁（tiers 4 档/shop 15 件/周限 2）；
+// 覆盖：① banquet() 未解锁（<30 级）/已解锁（tiers 4 档/shop 20 件/周限 2）；
 // ② host 门（档位错/等级门/道具不足/成功扣道具/已有进行中宴会/周限 2 次/幂等重放不双扣）；
 // ③ gift（钻石随礼主客 +100、主人 +50 阅历；礼包随礼 +50；档位错/宴会不存在/自己宴会/
 //    已随过礼/钻石不足/满员 5 客）；④ 懒结算（6h 后：保底 +100 币、抽奖券 +1、人气按到场比例、
@@ -65,7 +65,7 @@ const hostReady = async (n, diamond = 0) => {
   return u;
 };
 
-test('banquet() 未解锁：<30 级 unlocked false、tiers 4 档、shop 15 件、周限 2', async () => {
+test('banquet() 未解锁：<30 级 unlocked false、tiers 4 档、shop 20 件、周限 2', async () => {
   const {tok} = await regUser(1);
   const r = await banquet(tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
@@ -76,7 +76,7 @@ test('banquet() 未解锁：<30 级 unlocked false、tiers 4 档、shop 15 件�
   assert.equal(r.j.tiers[0].guests, 6);
   assert.equal(r.j.tiers[3].tier, 'luxury');
   assert.equal(r.j.tiers[3].diamond, 50);
-  assert.equal(r.j.shop.length, 15);
+  assert.equal(r.j.shop.length, 20, '宴会店 20 件（原 15 + P1 ② 香水三档 + 阅历卡 2 件 V3 §15）');
   assert.equal(r.j.myBanquet, null);
   assert.deepEqual(r.j.banquets, []);
   assert.equal(r.j.coins.banquet_coin, 0);
@@ -301,6 +301,7 @@ test('宴会商店：宴会币买胶卷 + 日限 20、钻石买小鱼、30 级�
 test('触发：8 星拍戏自动开小型宴（is_auto、不占周次）；<30 级不触发；已有进行中宴会不重复触发', async () => {
   // <30 级：拍 8 星也不触发
   const low = await regUser(40);
+  giveMat(low.uid, 'film_roll', 5); // P1 ③ 起拍戏耗胶卷 ×1
   db().prepare('UPDATE game_artists SET charm=10000 WHERE user_id=? AND artist_key=?').run(low.uid, 'anqi');
   let r = await call('POST', '/api/game/film/shoot', {artist_key: 'anqi', script_key: 'small', idem_key: idem()}, low.tok);
   assert.equal(r.s, 200, JSON.stringify(r.j));
@@ -309,6 +310,7 @@ test('触发：8 星拍戏自动开小型宴（is_auto、不占周次）；<30 �
   assert.equal(b.j.myBanquet, null, '<30 级不触发宴会');
   // ≥30 级：拍 8 星触发小型宴，is_auto，不占周次
   const u = await regUser(41);
+  giveMat(u.uid, 'film_roll', 5); // P1 ③ 起拍戏耗胶卷 ×1（本测拍 2 次）
   setProfile(u.uid, {level: 30});
   db().prepare('UPDATE game_artists SET charm=10000 WHERE user_id=? AND artist_key=?').run(u.uid, 'anqi');
   r = await call('POST', '/api/game/film/shoot', {artist_key: 'anqi', script_key: 'small', idem_key: idem()}, u.tok);
