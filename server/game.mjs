@@ -82,6 +82,7 @@ export function createGame(db, {now, audit}) {
     updEvent: db.prepare("UPDATE game_events SET status='resolved',resolved_at=?,reward_json=? WHERE id=?"),
     ledgerByIdem: db.prepare('SELECT * FROM game_ledger WHERE idem_key=? AND user_id=?'),
     insLedger: db.prepare('INSERT INTO game_ledger(user_id,delta_cash,delta_diamond,delta_vb,delta_reputation,reason,ref_id,idem_key,created_at,note) VALUES(?,?,?,?,?,?,?,?,?,?)'),
+    upsertAutoCreditLedger: db.prepare("INSERT INTO game_ledger(user_id,delta_cash,delta_diamond,delta_vb,delta_reputation,reason,ref_id,idem_key,created_at,note) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(idem_key) DO UPDATE SET delta_cash=game_ledger.delta_cash+excluded.delta_cash"),
     cashEarnedTotal: db.prepare('SELECT COALESCE(SUM(delta_cash),0) AS n FROM game_ledger WHERE user_id=? AND delta_cash>0'),
     shopsMaxed: db.prepare('SELECT COUNT(*) AS n FROM game_shops WHERE user_id=? AND level>=?'),
     staffCount: db.prepare('SELECT COUNT(*) AS n FROM game_staff WHERE user_id=?'),
@@ -124,8 +125,8 @@ export function createGame(db, {now, audit}) {
     lastSettlement: db.prepare('SELECT MAX(day_key) AS d FROM game_settlements WHERE user_id=?'),
     insSettlement: db.prepare('INSERT INTO game_settlements(user_id,day_key,income,restock_cost,wages,rent,tax,net_profit,cash_after,loss_days,status,detail_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)'),
     settlementsAll: db.prepare('SELECT * FROM game_settlements WHERE user_id=? ORDER BY day_key DESC LIMIT 30'),
-    incomeByShopDay: db.prepare("SELECT ref_id AS shop_key, SUM(delta_cash) AS n FROM game_ledger WHERE user_id=? AND reason IN ('collect','offline') AND delta_cash>0 AND created_at>=? AND created_at<? GROUP BY ref_id"),
-    incomeTotalDay: db.prepare("SELECT COALESCE(SUM(delta_cash),0) AS n FROM game_ledger WHERE user_id=? AND reason IN ('collect','offline','minigame','event','task_claim') AND delta_cash>0 AND created_at>=? AND created_at<?"),
+    incomeByShopDay: db.prepare("SELECT ref_id AS shop_key, SUM(delta_cash) AS n FROM game_ledger WHERE user_id=? AND reason IN ('collect','offline','auto_credit') AND delta_cash>0 AND created_at>=? AND created_at<? GROUP BY ref_id"),
+    incomeTotalDay: db.prepare("SELECT COALESCE(SUM(delta_cash),0) AS n FROM game_ledger WHERE user_id=? AND reason IN ('collect','offline','auto_credit','minigame','event','task_claim') AND delta_cash>0 AND created_at>=? AND created_at<?"),
     restockCostDay: db.prepare("SELECT COALESCE(SUM(-delta_cash),0) AS n FROM game_ledger WHERE user_id=? AND reason='restock' AND delta_cash<0 AND created_at>=? AND created_at<?"),
     delShop: db.prepare('DELETE FROM game_shops WHERE user_id=? AND shop_key=?'),
     delShopItems: db.prepare('DELETE FROM game_shop_items WHERE user_id=? AND shop_key=?'),
@@ -1413,8 +1414,9 @@ export function createGame(db, {now, audit}) {
   // ---- 档案 ----
   // 新档种子（建档时一次写全）：档案 + 快餐店 + 开快餐店解锁的伙伴 + 40 个主线任务
   function seedNewProfile(userId, t) {
-    q.insProfile.run(userId, 1, 0, CFG.initialCash, 0, 0, 0, 0, 'default', null, null, 1, 1, t, t);
-    q.insShop.run(userId, 'fastfood', 1, t, CFG.initialAccruedCash, t);
+    // 自动入账（用户 2026-12-03 定：不许手动收钱）——开局 10 钞票直接进现金，不再放气泡池里等收。
+    q.insProfile.run(userId, 1, 0, CFG.initialCash + CFG.initialAccruedCash, 0, 0, 0, 0, 'default', null, null, 1, 1, t, t);
+    q.insShop.run(userId, 'fastfood', 1, t, 0, t);
     for (const def of CFG.staff.filter(s => s.unlock === 'shop' && s.shop === 'fastfood')) {
       q.insStaff.run(userId, def.key, 1, null, t, 'shop_unlock');
       // 开局即派驻：派驻主场店、派驻 1 级（主聊 2026-12-02 03:2x 裁，表 V1 胜；开局能力值 2,010）
@@ -1576,9 +1578,6 @@ export function createGame(db, {now, audit}) {
     return q.boostsAll.all(userId, t).map(r => ({boost_key: r.boost_key, expires_at: r.expires_at, data: JSON.parse(r.data_json || '{}')}));
   }
   // 收益 ×2 倍率（加速卡生效时 2，否则 1；只乘收入，不进 eps、不影响进货/升级定价）
-  function incomeMult(userId, t = now()) {
-    return activeBoost(userId, 'income_x2', t) ? 2 : 1;
-  }
   function getMall(userId) {
     let row = q.mallOne.get(userId);
     if (!row) {
@@ -1863,7 +1862,7 @@ export function createGame(db, {now, audit}) {
   // 设备加成（每级 +20%/3）+ 派工两技能（伙伴 V2 §二；时光 V3 §7：委派改名“委任”，键名 delegate 不变）：委任 = 资质 × 星级 × 0.02% × 委任等级（已派驻的人才，全店都吃）；
   // 打理 = 资质 × 星级 × 0.01% × 打理等级（只加派驻的那家店）；休假伙伴两项都不加。旧“对口全额/不对口一半”口径随两技能作废。
   // 每日收益加成上限（资质 × 星级 × 店等级 × 1,000 钞票/天）按费率折算进 eps：上限 ÷ 86400 秒，逐人每店封顶（委任+打理合计封顶）。
-  // 年卡离线 +20% 与收益 ×2 都不进这个池：离线结算时单独乘系数，见 settleOffline；进货成本按本函数的基础收益算（OQ-16）。
+  // 年卡离线 +20% 与收益 ×2 都不进这个池：离线结算时单独乘系数，见 settleIncome；进货成本按本函数的基础收益算（OQ-16）。
   // 时光 V3 §5：店铺收入 = (基础每级收入 × 店铺等级 + 人才总能力/1000) × (1 + 其他加成)；人才总能力 = 所有已获得人才的能力值之和
   // （abilityOf，含差旅 24h 临时加成——能力值以 abilityOf 为准，V3 引的公式是摘要，未列临时项）。
   // “基础每级收入 × 店铺等级”在我们实现里就是现行分段成长底数 baseCashPerMin × growthMultiplier(level)（§D 分段倍率，
@@ -1978,7 +1977,7 @@ export function createGame(db, {now, audit}) {
     return {shops, epsByShop, epsTotal, factoryEps, totalEps: epsTotal + factoryEps, totalAbility, talentBonusPerMin: totalAbility / 1000};
   }
   // 卡特权读取：双卡并行，各取生效卡里最大的（离线上限 / 双倍次数 / 气泡上限均取两卡中高的）。
-  // 未配置或无卡时回落到基础值。离线 +20% 不走这里（它是离线结算时单独乘的系数，见 settleOffline）。
+  // 未配置或无卡时回落到基础值。离线 +20% 不走这里（它是离线结算时单独乘的系数，见 settleIncome）。
   function cardPerk(userId, key, fallback) {
     const p = q.profile.get(userId);
     if (!p) return fallback;
@@ -1992,35 +1991,23 @@ export function createGame(db, {now, audit}) {
     return v;
   }
   // 在线累积：按流逝时间补气泡，上限为该店若干小时产出（基础 2h，持卡特权可改）。
-  // 收益 ×2 生效时按双倍累积；进货框架店按货架余量卖（余量是还能卖几小时，空了这段时间不产；其余店常满）。
-  function accrueShops(userId) {
-    const {shops, epsByShop} = loadEconomy(userId);
-    const t = now();
-    const epsMap = Object.fromEntries(epsByShop.map(e => [e.shop_key, e.eps]));
-    const mult = incomeMult(userId, t);
-    for (const s of shops) {
-      const elapsed = Math.max(0, (t - s.accrued_updated_at) / 1000);
-      if (elapsed <= 0) continue;
-      let sellSec = elapsed;
-      if (CFG.stockFrameworkShops.includes(s.shop_key)) {
-        const stock = getStock(userId, s.shop_key);
-        sellSec = Math.min(elapsed, stock.stock_hours * 3600);
-        if (sellSec > 0) setStock(userId, s.shop_key, stock.stock_hours - sellSec / 3600, t);
-      }
-      const eps = epsMap[s.shop_key] * mult;
-      const add = Math.floor(eps * sellSec);
-      const cap = Math.floor(eps * cardPerk(userId, 'bubbleCapHours', CFG.bubbleCapHours) * 3600);
-      q.updShop.run(s.level, Math.min(s.accrued_cash + add, cap), t, userId, s.shop_key);
-    }
-  }
-  // 离线结算（契约 V1.3 §3.2：分段算）。只在 profile() 触发；以服务器时间为准。
-  // 双卡分段：离线窗口 [last_seen_at, now] 按两张卡的过期时刻切分；每段按段内生效卡取上限
-  // （年卡 24h > 月卡 12h > 无卡 6h）。年卡离线 +20% 不进店铺每秒收益：每段收益 = 段内时长 × eps × 离线系数，
+  // 自动入账（用户 2026-12-03 定：游戏里不许有手动收钱——收入每秒自动进钞票，不再经过“攒起来等收”的池子）。
+  // 统一懒结算：每次游戏接口调用（gameAuth）按 [last_seen_at, now] 把总收入/秒（店铺 + 工厂）结进钞票；
+  // 在线/离线同一口径，只是窗口长短不同、离线按卡封顶（无卡 6h / 月卡 12h / 年卡 24h；双卡分段算，见下）。
+  // 年卡离线 +20% 不进店铺每秒收益：每段收益 = 段内时长 × eps × 离线系数，
   // 离线系数 = 1 + 月卡加成 + 年卡加成（卡方案 V1.1 §3；当前月卡 0、年卡 +20%，双卡同开仍 +20%）。
-  function settleOffline(p) {
+  // 旧气泡迁移：首次结算把各店残留 accrued_cash + 工厂待收（按 last_collect_at 现算，2h 封顶）一次性并入钞票、
+  // 池子清零；此后 accrued_cash 恒为 0（state() 仍返 0 字段供过渡期前端读）。
+  // 流水：一户一天一行 'auto_credit'（按上海 day_key upsert，ref 为空，日结按 eps 占比分摊到各店）；
+  // 小于 1 秒的窗口不结算（毫秒抖动不产生流水）；到账即 bump 收钱任务（collect_3 / guild_collect 各 +1，
+  // 任务本身保留，触发从“点收钱”改成“收入到账”，否则每日宝箱会因 collect_3 永远完不成而断掉）。
+  // 无档案时不建档、不结算（返回空明细），由调用方照常建档。
+  function settleIncome(userId) {
+    const p = q.profile.get(userId);
+    const empty = {hours_settled: 0, cash: 0, segments: [], per_shop: [], migrated_cash: 0};
+    if (!p) return empty;
     const t0 = p.last_seen_at, t1 = now();
-    const empty = {hours_settled: 0, cash: 0, segments: [], per_shop: []};
-    if (t1 <= t0) return empty;
+    if (t1 - t0 < 1000) return empty;
     const offlineBonus = type => (CFG.cards.find(c => c.sku === (type === 'monthly' ? 'card_monthly' : 'card_yearly')) || {}).perks?.offlineBonus || 0;
     const econ = loadEconomy(p.user_id);
     if (econ.epsTotal <= 0) {
@@ -2041,9 +2028,9 @@ export function createGame(db, {now, audit}) {
       const mult = 1 + (yearlyActive ? offlineBonus('yearly') : 0) + (monthlyActive ? offlineBonus('monthly') : 0);
       segments.push({segment, seconds: (b - a) / 1000, capSec: capSec(segment), mult, startMs: a});
     }
-    const epsFor = shopKey => econ.epsByShop.find(e => e.shop_key === shopKey)?.eps || 0;
-    // 收益 ×2 加速卡：只对与卡有效期重叠的离线时段双倍（OQ-16：与年卡 +20% 叠乘 ×2.4）。
-    // 进货框架店：离线可卖秒数不超货架余量（stock_hours × 3600），卖掉的部分从货架扣。
+    const epsFor = shopKey => shopKey === CFG.factory.key ? econ.factoryEps : (econ.epsByShop.find(e => e.shop_key === shopKey)?.eps || 0);
+    // 收益 ×2 加速卡：只对与卡有效期重叠的时段双倍（OQ-16：与年卡 +20% 叠乘 ×2.4）。
+    // 进货框架店：可卖秒数不超货架余量（stock_hours × 3600），卖掉的部分从货架扣。
     const x2Rows = q.boostsByKey.all(p.user_id, 'income_x2');
     const x2OverlapSec = (aMs, bMs) => {
       let s = 0;
@@ -2055,7 +2042,8 @@ export function createGame(db, {now, audit}) {
     };
     const segCash = segments.map(() => 0);
     const settledByShop = {};
-    const perShop = econ.epsByShop.map(({shop_key}) => {
+    const entries = [...econ.epsByShop.map(e => e.shop_key), CFG.factory.key];
+    const perShop = entries.map((shop_key) => {
       // 每家店先把各段精确收益加总再取整（一段一取整会在毫秒边界丢 1 钞票）
       let exact = 0, settledSec = 0;
       const stockCapSec = isStockShop(shop_key) ? getStock(p.user_id, shop_key).stock_hours * 3600 : Infinity;
@@ -2064,7 +2052,9 @@ export function createGame(db, {now, audit}) {
         const take = Math.min(segSec, Math.max(0, stockCapSec - settledSec));
         if (take <= 0) return;
         const overlap = x2OverlapSec(s.startMs, s.startMs + take * 1000);
-        const c = take * epsFor(shop_key) * s.mult + overlap * epsFor(shop_key) * s.mult;
+        // 收益×2 只翻店铺收入（旧口径：accrueShops/settleOffline 都只对店铺用 incomeMult，工厂从来不翻倍）；
+        // 年卡 +20% 的段 mult 对工厂照常（总 eps 口径）。
+        const c = take * epsFor(shop_key) * s.mult + (shop_key === CFG.factory.key ? 0 : overlap * epsFor(shop_key) * s.mult);
         exact += c; segCash[i] += c; settledSec += take;
       });
       settledByShop[shop_key] = settledSec;
@@ -2076,19 +2066,42 @@ export function createGame(db, {now, audit}) {
         setStock(p.user_id, k, st.stock_hours - sec / 3600, t1);
       }
     }
-    const totalCash = perShop.reduce((a, b) => a + b.cash, 0);
+    // 旧气泡迁移（只在残留 > 0 时写店行；此后恒为 0，不再碰店行）
+    let migratedCash = 0;
+    for (const s of q.shops.all(p.user_id)) {
+      if (s.accrued_cash > 0) {
+        migratedCash += s.accrued_cash;
+        q.updShop.run(s.level, 0, t1, p.user_id, s.shop_key);
+      }
+    }
+    // 工厂待收只迁窗口起点 t0 之前的部分（[last_collect_at, t0]，2h 封顶）：[t0, t1] 的工厂收入已在上面
+    // 按总 eps 结过，再迁就重复发了。迁完把 last_collect_at 抬到 t1，此后恒为 0。
+    const f = ensureFactory(p.user_id);
+    if (f.last_collect_at < t0) {
+      const fSecs = Math.min(Math.max(0, (t0 - f.last_collect_at) / 1000), CFG.factory.bubbleCapSec);
+      const fCash = Math.floor(factoryIncomePerSec(f.level) * fSecs);
+      if (fCash > 0) migratedCash += fCash;
+    }
+    // 标记必须每结一次就抬到 t1：只在迁移触发时才抬，下一次结算会把 [last_collect_at, t0]
+    //（上次窗口已结过的工厂收入）再迁一遍、双算。实测：1s + 4s 两次结算多出 2 钞（第二次迁移 2）。
+    q.updFactoryCollect.run(t1, t1, p.user_id, f.factory_key);
+    const totalCash = perShop.reduce((a, b) => a + b.cash, 0) + migratedCash;
     const detail = {
       hours_settled: Math.round(segments.reduce((a, s) => a + Math.min(s.seconds, s.capSec), 0) / 3600 * 100) / 100,
       cash: totalCash,
       segments: segments.map((s, i) => ({segment: s.segment, hours_settled: Math.round(Math.min(s.seconds, s.capSec) / 3600 * 100) / 100, cash: Math.floor(segCash[i])})),
       per_shop: perShop,
+      migrated_cash: migratedCash,
     };
-    // 入账 + 更新 last_seen_at；各店气泡计时重置到 t1（离线窗口已按离线钞票结算，不再重复计入气泡）
+    // 入账 + 更新 last_seen_at
     const np = {...p, cash: p.cash + totalCash, last_seen_at: t1};
     q.updProfile.run(np.level, np.exp, np.cash, np.diamond, np.vb, np.reputation_total, np.reputation_avail, np.monthly_expires_at, np.yearly_expires_at, t1, p.user_id);
-    for (const s of q.shops.all(p.user_id)) q.updShop.run(s.level, s.accrued_cash, t1, p.user_id, s.shop_key);
-    if (totalCash > 0) q.insLedger.run(p.user_id, totalCash, 0, 0, 0, 'offline', null, `offline:${p.user_id}:${t0}`, t1);
-    if (totalCash > 0) addEarned(p.user_id, totalCash);
+    if (totalCash > 0) {
+      q.upsertAutoCreditLedger.run(p.user_id, totalCash, 0, 0, 0, 'auto_credit', null, `auto_credit:${p.user_id}:${dayKey(t1)}`, t1, null);
+      addEarned(p.user_id, totalCash);
+      bumpDaily(p.user_id, 'collect_3');
+      advanceGuildTask(p.user_id, 'guild_collect', 1);
+    }
     return detail;
   }
 
@@ -2265,10 +2278,11 @@ export function createGame(db, {now, audit}) {
     return best;
   }
 
-  function profile(user) {
+  function profile(user, preSettled) {
     return withTx(() => {
       const p = ensureProfile(user.id);
-      const offline = settleOffline(p);
+      // gameAuth 已结算过时直接用它的明细（再结一次窗口只剩毫秒，offline.cash 会是 0，欢迎回来弹窗收不到数）。
+      const offline = preSettled || settleIncome(user.id);
       maybeGenerateEvent(user.id);
       const st = restockState(user.id);
       const lastSet = q.settlementsAll.all(user.id)[0];
@@ -2329,18 +2343,16 @@ export function createGame(db, {now, audit}) {
     return withTx(() => {
       ensureProfile(user.id);
       const tick = tickAutoRd(user.id, 'state');
-      accrueShops(user.id);
       const {epsByShop, factoryEps, totalEps, totalAbility, talentBonusPerMin} = loadEconomy(user.id);
       const epsMap = Object.fromEntries(epsByShop.map(e => [e.shop_key, e.eps]));
       const shopRows = q.shops.all(user.id);
-      // 工厂收入进总收入（2026-12-02 用户定）：工厂待收按 last_collect_at 现算（2 小时气泡上限），
-      // 和各店待收一起构成主界面一键收取的总数；total_eps_per_sec 是顶栏应显示的每秒总收入（店铺 + 工厂）。
-      const factoryAccruedCash = factoryAccrued(ensureFactory(user.id));
+      // 自动入账（用户 2026-12-03 定：不许手动收钱）——收入已由 gameAuth 按秒结进钞票，无待收池；
+      // total_eps_per_sec 是顶栏应显示的每秒总收入（店铺 + 工厂），就是每秒实际加的数。
       // 总资产（§E3 公式，角色信息页直用）：钞票余额 + Σ total_upgrade_spent；不计钻石/VB/材料/残值折扣
       const total_assets = (q.profile.get(user.id).cash || 0) + shopRows.reduce((a, s) => a + (s.total_upgrade_spent || 0), 0);
       const shops = shopRows.map(s => ({
         shop_key: s.shop_key, name: CFG.shops[s.shop_key].name, floor: CFG.shops[s.shop_key].floor,
-        level: s.level, unlocked_at: s.unlocked_at, accrued_cash: s.accrued_cash, eps_per_sec: epsMap[s.shop_key],
+        level: s.level, unlocked_at: s.unlocked_at, accrued_cash: 0, eps_per_sec: epsMap[s.shop_key],
         // 拓展等级（时光 V3 §12/§2.2，2.5 批）：拓展等级/等级上限/拓展加成百分比（进 (1+B) 池）
         expand_level: s.expand_level || 0, level_cap: shopLevelCap(s.expand_level || 0),
         expand_bonus_pct: Math.round(shopExpandBonusFrac(s) * 10000) / 100,
@@ -2413,7 +2425,7 @@ export function createGame(db, {now, audit}) {
         return {item_key: r.item_key, series: def.series || null, series_name: def.series_name || null, name: def.name || r.item_key, rarity: def.rarity || null, obtained_at: r.obtained_at};
       });
       const onlineSeconds = onlineToday(user.id, now());
-      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: factoryAccruedCash, total_eps_per_sec: totalEps, auto_rd: autoRdStatus(user.id, tick)};
+      return {total_assets, total_ability: totalAbility, shops, shop_items, staff, materials, tasks, blindbox_items, gacha, online_seconds_today: onlineSeconds, online_minutes_today: Math.floor(onlineSeconds / 60), events_pending: pubEvent(q.pendingEvent.get(user.id)) ? [pubEvent(q.pendingEvent.get(user.id))] : [], restock: (() => { const st = restockState(user.id); return {left: st.left, recover_at: st.recoverAt, free_per_day: CFG.restockFreePerDay}; })(), boosts: activeBoosts(user.id), factory_eps_per_sec: factoryEps, factory_accrued_cash: 0, total_eps_per_sec: totalEps, auto_rd: autoRdStatus(user.id, tick)};
     });
   }
 
@@ -2455,10 +2467,6 @@ export function createGame(db, {now, audit}) {
   function factoryNextPressCost(level, presses) { return factoryBaseCost(level) + 0.1 * presses; }
   function factoryLevelTotal(level) { return 120 * factoryBaseCost(level) + 714; }
   function factoryIncomePerSec(level) { return CFG.factory.incomePerSec * level; }
-  function factoryAccrued(f) {
-    const secs = Math.min(Math.max(0, (now() - f.last_collect_at) / 1000), CFG.factory.bubbleCapSec);
-    return Math.floor(factoryIncomePerSec(f.level) * secs);
-  }
   function ensureFactory(userId) {
     let f = q.factoryGet.get(userId, CFG.factory.key);
     if (!f) {
@@ -3513,44 +3521,31 @@ export function createGame(db, {now, audit}) {
 
   // ---- 3. 收钱 ----
   // 主界面一键收取（唯一拿钞票的地方，2026-12-02 用户定）：店铺待收 + 工厂待收一次全收走。
-  // 工厂收入进总收入——工厂产量 2/秒 × 级别按 last_collect_at 现算（2 小时气泡上限），
-  // 只在 shop_key='all'（一键收取）时并入；单店收钱只收该店，不碰工厂。工厂单独的
-  // 待收池与 levels/collect 口已去掉，工厂不再单独收钱。按压（研发进度/伙伴经验）不受影响。
-  function collect(user, b = {}) {
+  // 收钱口已退役（用户 2026-12-03 定：不许手动收钱）——收入由 gameAuth 每次调用自动结算进钞票，
+  // 本口只剩过渡兼容：不碰任何池子（池子已没有），返回本次调用 gameAuth 刚结算的金额；
+  // 收钱任务按旧 collect() 口径（主聊 2026-12-03 派单）：每日 collect_3 只在本次有收入到账时 +1
+  //（gameAuth 的结算已 bump 时不再重复 bump）；结算没到账时点本口，会馆 guild_collect 仍 +1
+  //（旧口径：每次收钱都算 1 次，与收多少无关），每日任务不动（旧口径：0 元不涨）。前端停用本口后删除。
+  function collect(user, b = {}, settled) {
     const idemKey = reqIdem(b);
     const shopKey = b.shop_key ? String(b.shop_key) : 'all';
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
-      accrueShops(user.id);
       const targets = shopKey === 'all' ? q.shops.all(user.id) : [q.shop.get(user.id, shopKey)].filter(Boolean);
       if (!targets.length) fail(400, 'BAD_SHOP', '店铺不存在或未解锁');
-      const t = now();
-      let collected = 0;
-      const perShop = targets.map(s => {
-        collected += s.accrued_cash;
-        q.updShop.run(s.level, 0, t, user.id, s.shop_key);
-        return {shop_key: s.shop_key, cash: s.accrued_cash};
-      });
-      let factoryCash = 0;
-      if (shopKey === 'all') {
-        const f = ensureFactory(user.id);
-        factoryCash = factoryAccrued(f);
-        if (factoryCash > 0) q.updFactoryCollect.run(t, t, user.id, f.factory_key);
-        collected += factoryCash;
-      }
-      let p = q.profile.get(user.id);
-      if (collected > 0) {
-        p = applyDelta(p, {cash: collected}, 'collect', shopKey, idemKey);
-        addEarned(user.id, collected);
-        bumpDaily(user.id, 'collect_3');
-      } else {
-        recordLedger(user.id, 'collect', shopKey, idemKey);
+      const justSettled = (settled && settled.cash) || 0;
+      // 0 元点按：每日任务不涨（旧口径：0 元不涨）；会馆任务 +1（旧口径：每次收钱都算 1 次，与收多少无关）。
+      if (justSettled <= 0) {
+        advanceGuildTask(user.id, 'guild_collect', 1);
       }
       maybeGenerateEvent(user.id);
-      // 会馆任务：收钱 1 次（Guild V1.2 §四，每次收钱都算 1 次，与收多少无关）。
-      advanceGuildTask(user.id, 'guild_collect', 1);
-      return {collected_cash: collected, per_shop: perShop, factory_cash: factoryCash, cash: p.cash};
-    }, () => ({collected_cash: 0, per_shop: [], factory_cash: 0, cash: q.profile.get(user.id).cash}));
+      // 退役口仍须写一行零流水：writeOp 靠 ledgerByIdem 识别重放，而结算本身的 auto_credit 行用的是另一把 idem 键；
+      // 不写这行，同一 idem_key 的重放会被当成新请求（集结算 0 元、任务多 bump 一次）。
+      recordLedger(user.id, 'collect', null, idemKey, 'collect 已退役：自动入账的幂等标记');
+      const p = q.profile.get(user.id);
+      const factoryCash = (settled && settled.per_shop ? (settled.per_shop.find(x => x.shop_key === CFG.factory.key) || {}).cash : 0) || 0;
+      return {collected_cash: justSettled, per_shop: (settled && settled.per_shop) || [], factory_cash: factoryCash, cash: p.cash, deprecated: true};
+    }, () => ({collected_cash: 0, per_shop: [], factory_cash: 0, cash: q.profile.get(user.id).cash, deprecated: true}));
   }
 
   // ---- 4. 升级店铺 / 设备 ----
@@ -6400,6 +6395,7 @@ export function createGame(db, {now, audit}) {
     minigameStart, minigameFinish, eventTrigger, eventResolve, taskClaim, store, storeBuy,
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume, shopExpandRead, shopExpand,
     touchOnline,
+    settleIncome,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
