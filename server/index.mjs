@@ -2004,6 +2004,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/war/challenge'(req, b) { const {user} = gameAuth(req); return game.warChallenge(user, b || {}); },
     'GET /api/game/war/rank'(req) { const {user} = gameAuth(req); return game.warRank(user); },
     'POST /api/game/war/skill/upgrade'(req, b) { const {user} = gameAuth(req); return game.warSkillUpgrade(user, b || {}); },
+    'GET /api/game/artist/bond'(req) { const {user} = gameAuth(req); return game.bondRead(user); },
+    'POST /api/game/artist/bond/upgrade'(req, b) { const {user} = gameAuth(req); return game.bondUpgrade(user, b || {}); },
     'GET /api/game/travel'(req) { const {user} = gameAuth(req); return game.travelGet(user); },
     'POST /api/game/travel/go'(req, b) { const {user} = gameAuth(req); return game.travelGo(user, b || {}); },
     'POST /api/game/travel/confirm'(req, b) { const {user} = gameAuth(req); return game.travelConfirm(user, b || {}); },
@@ -2112,6 +2114,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/admin/game/gift-codes/:code/invalidate'(req, b) { const {admin} = adminAuth(req); return game.giftCodeInvalidate(admin, req.params.code, b || {}, ip(req)); },
     'GET /api/game/announcements'(req) { const {user} = gameAuth(req); return game.announcementsPlayer(user); },
     'GET /api/game/records'(req) { const {user} = gameAuth(req); return game.records(user); },
+    'GET /api/game/ledger'(req) { const {user} = gameAuth(req); return game.ledger(user, req.query || {}); },
     async 'GET /api/tldr'(req) {
       auth(req);
       try { return await tldr.handle(req.query || {}); }
