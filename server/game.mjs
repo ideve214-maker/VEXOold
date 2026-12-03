@@ -55,7 +55,13 @@ export function createGame(db, {now, audit}) {
     updTask: db.prepare('UPDATE game_tasks SET progress=?,status=? WHERE user_id=? AND task_key=? AND day_key=?'),
     records: db.prepare('SELECT * FROM game_minigame_records WHERE user_id=? ORDER BY played_at DESC LIMIT 100'),
     insRecord: db.prepare('INSERT INTO game_minigame_records(user_id,game_key,shop_key,score,stars,cash_earned,played_at) VALUES(?,?,?,?,?,?,?)'),
-    bestScore: db.prepare('SELECT score, stars FROM game_minigame_records WHERE user_id=? AND game_key=? ORDER BY score DESC LIMIT 1'),
+    // best_score 按 (shop_key, game_key) 计（主聊 2026-12-03 07:57 派单：结算和双倍都按店算，最佳也按店算，
+    // 快餐店 cook 3600 不再出现在甜品店结算页的历史最佳里）；写侧 insRecord 早已记 shop_key（迁移 098）。
+    bestScore: db.prepare('SELECT score, stars FROM game_minigame_records WHERE user_id=? AND shop_key=? AND game_key=? ORDER BY score DESC LIMIT 1'),
+    // 我的纪录：各店各款的最佳（只列有过对局的组合）；stars 随 score 单调，MAX(stars) 即最高分那局的星。
+    bestByShop: db.prepare('SELECT shop_key, game_key, MAX(score) AS score, MAX(stars) AS stars FROM game_minigame_records WHERE user_id=? GROUP BY shop_key, game_key ORDER BY shop_key, game_key'),
+    // 主线「小游戏拿到三星」仍按款算（任务定义只有 game_key，任意店三星都算），与展示的最佳分开。
+    bestStarsByGame: db.prepare('SELECT MAX(stars) AS stars FROM game_minigame_records WHERE user_id=? AND game_key=?'),
     // 小游戏结算 V1：双倍次数按店算（无卡 5/月卡 7/年卡 10，双卡取高）——当日按店计数，旧行 shop_key 为 NULL 不计入
     todayCountByShop: db.prepare('SELECT COUNT(*) AS n FROM game_minigame_records WHERE user_id=? AND shop_key=? AND played_at>=?'),
     totals: db.prepare('SELECT COUNT(*) AS games, COALESCE(SUM(cash_earned),0) AS cash FROM game_minigame_records WHERE user_id=?'),
@@ -2138,7 +2144,7 @@ export function createGame(db, {now, audit}) {
       else if (tg.type === 'shop_level') progress = shops[tg.shop_key] ? shops[tg.shop_key].level : 0;
       else if (tg.type === 'level') progress = p.level;
       else if (tg.type === 'staff_count') progress = staffN;
-      else if (tg.type === 'minigame_stars') progress = (q.bestScore.get(userId, tg.game_key) || {stars: 0}).stars;
+      else if (tg.type === 'minigame_stars') progress = (q.bestStarsByGame.get(userId, tg.game_key) || {}).stars || 0; // 主线三星按款算，任意店都算
       else if (tg.type === 'cash_total') progress = cashTotal;
       else if (tg.type === 'draw_count') progress = draws;
       const target = tg.level || tg.count || tg.stars || tg.amount || 1;
@@ -3464,7 +3470,7 @@ export function createGame(db, {now, audit}) {
       p = grantExp(p, expGained); // 阅历按星给（TEST-004：1★ 10 / 2★ 15 / 3★ 20 / 0★ 0）
       bumpDaily(user.id, 'minigame_2');
       refreshMainTasks(user.id);
-      const best = q.bestScore.get(user.id, s.gameKey);
+      const best = q.bestScore.get(user.id, s.shopKey, s.gameKey); // 最佳按本店本款
       return {score: computed, stars, cash_earned: cashEarned, reputation_gained: repGain, random_material_gained: randomMatGained, freshness_gained: freshnessGained, best_score: best ? best.score : computed, exp_gained: expGained, cash: p.cash, exp: p.exp, level: p.level, double_reward: doubleReward, double_reward_left: doubleLeftAfter, quit};
     }, () => {
       const p = q.profile.get(user.id);
@@ -4919,13 +4925,10 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // ---- 22. 我的纪录 ----
+  // ---- 22. 我的纪录（best 按店算：只列有过对局的 (店, 款)，各列各店的最佳）----
   function records(user) {
     ensureProfile(user.id);
-    const best = ['cook', 'stock', 'outfit'].map(gameKey => {
-      const r = q.bestScore.get(user.id, gameKey);
-      return {game_key: gameKey, score: r ? r.score : 0, stars: r ? r.stars : 0};
-    });
+    const best = q.bestByShop.all(user.id).map(r => ({shop_key: r.shop_key, game_key: r.game_key, score: r.score, stars: r.stars}));
     const t = q.totals.get(user.id);
     return {
       best,
