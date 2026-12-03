@@ -480,8 +480,9 @@ export const GAME_CONFIG = {
     trainPartnerExpPerLevel: 10, // 培训产出伙伴经验 = 培训等级 × 10（工作值）
     trainDailyLimit: 5, // 培训每天 5 次（已批数，与现行特训 5 次/天同值，不同计数器）
     inspireCost: 1000, // 鼓舞 1,000 钞票/次（工作值）
-    inspireBoostPct: 10, // 鼓舞 +10% 攻击力，1 次对决有效（工作值）
-    inspireDailyLimit: 3, // 鼓舞每天 3 次（工作值）
+    inspireBoostPct: 10, // 鼓舞每次 +10% 攻击力，叠加、1 次对决有效（用户 2026-12-04 定）
+    inspireBoostMaxPct: 50, // 鼓舞叠加上限 +50%（5 次封顶，用户 2026-12-04 定）
+    inspireDailyLimit: 5, // 鼓舞每天 5 次（用户 2026-12-04 定，原工作值 3 次）
   },
   // 活动系统 + 活跃宝箱（设计 files/event-system-activity-chest-design-v1.md；总指挥 2026-12-03 18:04 定）：
   // 活跃度 7 个来源（每来源给数 + 日上限；主线任务无日上限）；差旅的数与开关仍以 CFG.travel 为准
