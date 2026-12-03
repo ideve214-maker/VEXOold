@@ -341,6 +341,7 @@ export function createGame(db, {now, audit}) {
     markSeriesCard: db.prepare('INSERT INTO game_series(user_id,series_id,fragments,card_obtained,completed,bonus_active,updated_at) VALUES(?,?,0,1,1,1,?) ON CONFLICT(user_id,series_id) DO UPDATE SET card_obtained=1, completed=1, bonus_active=1, updated_at=excluded.updated_at'),
     eventOne: db.prepare('SELECT * FROM game_series_events WHERE series_id=?'),
     eventAll: db.prepare('SELECT * FROM game_series_events ORDER BY series_id'),
+    eventAllByCreated: db.prepare('SELECT * FROM game_series_events ORDER BY created_at DESC'), // 管理端系列活动列表（2026-12-03 派单）
     eventUpsert: db.prepare('INSERT INTO game_series_events(series_id,status,starts_at,ends_at,daily_cap,created_at,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET status=excluded.status, starts_at=excluded.starts_at, ends_at=excluded.ends_at, daily_cap=excluded.daily_cap, updated_at=excluded.updated_at'),
     artistOne: db.prepare('SELECT * FROM game_artists WHERE user_id=? AND artist_key=?'),
     artistsAll: db.prepare('SELECT * FROM game_artists WHERE user_id=? ORDER BY obtained_at'),
@@ -5150,6 +5151,13 @@ export function createGame(db, {now, audit}) {
     return {series_id: seriesId, status, starts_at: startsAt, ends_at: endsAt, daily_cap: cap};
   }
 
+  // ---- 21a3. 系列活动列表（管理端，主聊 2026-12-03 15:11 派单：管理端没有系列活动列表页，补 GET 口）----
+  // 只返回已配置的活动行（未配置的系列无行）；按 created_at 倒序。字段与派单一致，不多加。
+  function seriesEventsList(admin) {
+    const rows = q.eventAllByCreated.all();
+    return {events: rows.map(r => ({series_id: r.series_id, status: r.status, starts_at: r.starts_at, ends_at: r.ends_at, daily_cap: r.daily_cap, created_at: r.created_at, updated_at: r.updated_at})), total: rows.length};
+  }
+
   // ---- 21b. 影视城拍戏（契约 §J 骨架 + 拍戏 V1.2 + 艺人 V3，2026-12-02，主聊派单）----
   // 星级只看魅力自动升（§C2 V3 §一）：阈值表 artistStars，魅力 < 100 → 0 星。
   function starsOf(charm) {
@@ -6218,7 +6226,7 @@ export function createGame(db, {now, audit}) {
     openBlindbox, gachaDraw, street, streetSettings, giftRedeem, setAvatar, vbGrant, records, ledger, shopRestock, settlementRead, shopSell, staffResume,
     touchOnline,
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
-    seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin,
+    seriesList, seriesExchange, seriesEventClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     talentExchange, fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp,
