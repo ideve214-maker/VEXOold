@@ -8,6 +8,10 @@
 export const GAME_CONFIG = {
   // 离线收益上限（小时）：无卡 / 月卡 / 年卡（策划书 §2.3）
   offlineCaps: {none: 6, monthly: 12, yearly: 24},
+  // 自动入账任务节流（主聊 2026-12-03 定）：每次读路径都结算，收钱任务 bump 不能跟结算走；
+  // 同一玩家两次 bump 之间至少隔 bumpBucketMs（10 分钟），目标 3/5 不变；collect_3 完成至少
+  // 20 分钟跨度、guild_collect 至少 40 分钟——正常玩一天能完成，几秒刷不出来。
+  autoCredit: {bumpBucketMs: 10 * 60 * 1000},
   // 新手建档（主聊已批）：cash = 0，快餐店 accrued = 10（1 级 1 分钟产出）
   initialCash: 0,
   initialAccruedCash: 10,
