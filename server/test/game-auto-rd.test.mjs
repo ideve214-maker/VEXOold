@@ -52,10 +52,10 @@ const giveMonthly = uid => setProfile(uid, {monthly_expires_at: nowMs + 30 * DAY
 const giveYearly = uid => setProfile(uid, {yearly_expires_at: nowMs + 365 * DAY});
 const giveCash = (uid, n) => setProfile(uid, {cash: n});
 const pressesOf = async tok => (await levels(tok)).j.factories[0].presses;
-// Boss 战 V1：打赢当前 Boss（攻击 = 1 + 工厂关卡等级×0.1；主聊 2026-12-03 01:00 定工厂等级口径）
+// 奸商对决 V2：打赢当前 Boss（攻击 = 最高单人才能力 / 200，从 boss 视图读）
 const killBoss = async (tok, uid) => {
   const fac = (await levels(tok)).j.factories[0];
-  const n = Math.ceil(fac.boss.boss_hp_max / (1 + fac.level * 0.1));
+  const n = Math.ceil(fac.boss.boss_hp_max / fac.boss.player_attack);
   let last;
   for (let i = 0; i < n; i++) {
     last = await call('POST', '/api/game/boss/attack', {idem_key: idem()}, tok);
@@ -79,7 +79,7 @@ test('无卡：auto_rd.available=false，拨时间也不按压', async () => {
   advance(60 * 60 * 1000);
   const l2 = await levels(tok);
   assert.equal(l2.j.factories[0].presses, 0, '无卡不自动按压');
-  assert.equal(prof(uid).cash, 100000);
+  assert.equal(prof(uid).cash, 109194, '1h 自动入账 9194（店铺 1994 + 工厂 7200）');
 });
 
 test('月卡 1 秒/次：首次锚定不补算，1 秒 1 次；scope=factory', async () => {
@@ -98,7 +98,8 @@ test('月卡 1 秒/次：首次锚定不补算，1 秒 1 次；scope=factory', a
   assert.equal(l2.j.factories[0].presses, 5, '再 4 秒补 4 次');
   assert.equal(l2.j.auto_rd.presses_today, 5);
   assert.equal(matCount(uid, 'partner_exp'), 50, 'L1–10 每次 +10，5 次 = 50');
-  assert.ok(prof(uid).cash < 100000, '扣了按压费');
+  // 5 秒结算 12（1s 窗 2 + 4s 窗 10）− 按压费 6.0（1+1.1+1.2+1.3+1.4，费随次数递增）= 100006；钞票为浮点，容差
+  assert.ok(Math.abs(prof(uid).cash - 100006) < 0.01, '5 秒结算 12 − 按压 6.0 = 100006，实得 ' + prof(uid).cash);
 });
 
 test('月卡只在工厂界面按：state() 读不补算，levels() 读才补算', async () => {
@@ -163,18 +164,20 @@ test('断卡后重开不补算：年卡过期清锚点，再开卡从当前起�
   assert.equal(await pressesOf(tok), 8, '重开卡后从当前起算');
 });
 
-test('钞票不够：自动停，不透支；有钱后恢复', async () => {
+test('0 钞票起步：结算收入供按压，不透支；有钱后恢复', async () => {
   const {tok, uid} = await regUser(6);
   giveMonthly(uid);
   giveCash(uid, 0);
   await levels(tok); // 锚定
   advance(15000);
   const l1 = await levels(tok);
-  assert.equal(l1.j.factories[0].presses, 0, '0 钞票 0 次');
-  assert.equal(prof(uid).cash, 0, '不透支');
+  // 自动入账：0 钞票起步，15 秒结算 38（店铺 floor(0.5542×15)=8 + 工厂 30），够按 15 次
+  // （费递增 1+1.1+…+2.4=25.5），余 12.5，不透支
+  assert.equal(l1.j.factories[0].presses, 15, '15 秒结算 38 够按 15 次');
+  assert.ok(Math.abs(prof(uid).cash - 12.5) < 0.01, '收入 38 − 按压 25.5 = 12.5，实得 ' + prof(uid).cash);
   giveCash(uid, 100000);
   advance(1000);
-  assert.equal(await pressesOf(tok), 1, '有钱后恢复按压');
+  assert.equal(await pressesOf(tok), 16, '有钱后恢复按压：15 + 1');
 });
 
 test('无每日上限：手动 120 到 Boss 门（不升关）、打赢升关后自动继续补算', async () => {
