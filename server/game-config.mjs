@@ -499,8 +499,10 @@ export const GAME_CONFIG = {
     // floor/domain/unlockCash/设备名照前端 mock.js SHOPS + SHOP_EQUIPMENT 原样抄——mock 是镜像源；
     // 每分钟收益：用户 2026-12-03 06:30 定按策划重标表（pet-shop-gap-analysis-v1.md §二，×1.6 从美妆 480 起：
     // 宠物 768……游戏厅 345,876），2026-12-03 06:31 后端改；解锁阶梯与开店费不动。
-    // 注意：unlockCash 是布局稿/mock 的建议值，计划 V1.4 F11 已标明 14–20 店超开店费铁律
-    // （≤该级玩家 3 天日收入），阶段 4 按 F2 统一口径后下调，本批只求与 mock 一致，不自算新价；
+    // 注意：unlockCash 原是布局稿/mock 的建议值，计划 V1.4 F11 已标明 14–20 店超开店费铁律
+    // （≤该级玩家 3 天日收入）；2026-12-04 用户批模拟器 unlock-fee-cut-v1（口径 F2 提案口径 B）下调 13–20 店：
+    // 母婴 2.5 亿→2.25 亿（3 天上限 ×0.9，留 10% 余量）、电器 8 亿→4.34 亿、文具 24 亿→7.49 亿、箱包 72 亿→12.8 亿、
+    // 健身房 216 亿→22 亿、电影院 648 亿→37.5 亿、美发 1944 亿→63.8 亿、游戏厅 5832 亿→108 亿（14–20 店新价约 3.00 天回本）；1–12 店不动；
     // 新店开店不送人才（每店 1 名对口人才名字待美术提案，计划 V1.4 §5.1），staff_unlocked 为空。
     pet: {name: '宠物店', floor: 3, domain: '商贸', unlockLevel: 35, unlockCash: 250000, baseCashPerMin: 768,
       items: ['宠物笼', '洗澡台', '美容台', '收银台', '寄养区']},
@@ -514,21 +516,21 @@ export const GAME_CONFIG = {
       items: ['货架', '展示区', '试穿区', '收银台', '器材区']},
     home: {name: '家居生活馆', floor: 4, domain: '商贸', unlockLevel: 60, unlockCash: 80000000, baseCashPerMin: 8053,
       items: ['样板间', '货架', '收银台', '展示柜', '定制台']},
-    baby: {name: '母婴店', floor: 5, domain: '商贸', unlockLevel: 65, unlockCash: 250000000, baseCashPerMin: 12885,
+    baby: {name: '母婴店', floor: 5, domain: '商贸', unlockLevel: 65, unlockCash: 225000000, baseCashPerMin: 12885,
       items: ['货架', '试用区', '收银台', '展示柜', '课堂区']},
-    appliance: {name: '电器店', floor: 5, domain: '商贸', unlockLevel: 70, unlockCash: 800000000, baseCashPerMin: 20616,
+    appliance: {name: '电器店', floor: 5, domain: '商贸', unlockLevel: 70, unlockCash: 434000000, baseCashPerMin: 20616,
       items: ['货架', '展示区', '维修台', '收银台', '体验区']},
-    stationery: {name: '文具店', floor: 6, domain: '商贸', unlockLevel: 75, unlockCash: 2400000000, baseCashPerMin: 32985,
+    stationery: {name: '文具店', floor: 6, domain: '商贸', unlockLevel: 75, unlockCash: 749000000, baseCashPerMin: 32985,
       items: ['货架', '展示柜', '收银台', '定制台', '书写区']},
-    bag: {name: '箱包店', floor: 6, domain: '时尚', unlockLevel: 80, unlockCash: 7200000000, baseCashPerMin: 52777,
+    bag: {name: '箱包店', floor: 6, domain: '时尚', unlockLevel: 80, unlockCash: 1280000000, baseCashPerMin: 52777,
       items: ['展示柜', '货架', '收银台', '修复台', '橱窗']},
-    gym: {name: '健身房', floor: 6, domain: '潮玩', unlockLevel: 85, unlockCash: 21600000000, baseCashPerMin: 84442,
+    gym: {name: '健身房', floor: 6, domain: '潮玩', unlockLevel: 85, unlockCash: 2200000000, baseCashPerMin: 84442,
       items: ['器械区', '瑜伽室', '更衣室', '前台', '淋浴区']},
-    cinema: {name: '电影院', floor: 7, domain: '潮玩', unlockLevel: 90, unlockCash: 64800000000, baseCashPerMin: 135108,
+    cinema: {name: '电影院', floor: 7, domain: '潮玩', unlockLevel: 90, unlockCash: 3750000000, baseCashPerMin: 135108,
       items: ['放映厅', '售票处', '零食柜', '座椅区', '海报墙']},
-    salon: {name: '美发沙龙', floor: 7, domain: '时尚', unlockLevel: 95, unlockCash: 194400000000, baseCashPerMin: 216173,
+    salon: {name: '美发沙龙', floor: 7, domain: '时尚', unlockLevel: 95, unlockCash: 6380000000, baseCashPerMin: 216173,
       items: ['洗发区', '剪发椅', '染发区', '美甲台', '前台']},
-    arcade: {name: '游戏厅', floor: 7, domain: '潮玩', unlockLevel: 100, unlockCash: 583200000000, baseCashPerMin: 345876,
+    arcade: {name: '游戏厅', floor: 7, domain: '潮玩', unlockLevel: 100, unlockCash: 10800000000, baseCashPerMin: 345876,
       items: ['娃娃机区', '赛车区', '跳舞机', 'VR 区', '兑币机']},
   },
   // 每家店的设备名按 items 顺序编号：item_key = `item_${index + 1}`
