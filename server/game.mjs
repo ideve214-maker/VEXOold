@@ -33,6 +33,9 @@ export function createGame(db, {now, audit}) {
   const idemCache = new Map(); // idem_key -> 首次响应（进程内精确重放；重启后退化为现状汇总 + idempotent:true）
   const idemPut = (key, val) => { idemCache.set(key, val); if (idemCache.size > 1000) idemCache.delete(idemCache.keys().next().value); };
 
+  // 第三技能②人气引流（设计 V1.1 §三）：人气 = 店等级×2000 + 人数×5000 + ②类人才每人另加 600×级 + 艺人总魅力；
+  // 人气 SQL 字面量与配置同值是既有做法（5000 本就是 SQL 里的字面量）；②类键表与费率取启动时配置，G1 改费率后重启才进 SQL。
+  const specialType2Keys = CFG.staff.filter(x => x.special && x.special.type === 2).map(x => `'${x.key}'`).join(',');
   const q = {
     profile: db.prepare('SELECT * FROM game_profiles WHERE user_id=?'),
     insProfile: db.prepare('INSERT OR IGNORE INTO game_profiles(user_id,level,exp,cash,diamond,vb,reputation_total,reputation_avail,outfit_id,monthly_expires_at,yearly_expires_at,music_on,sfx_on,last_seen_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'), // 建档容错（2026-12-03：预插行不再砖号；只在 seedNewProfile 用）
@@ -141,6 +144,7 @@ export function createGame(db, {now, audit}) {
     updStaffLeave: db.prepare('UPDATE game_staff SET on_leave=?,leave_wage=? WHERE user_id=? AND staff_key=?'),
     updStaffDispatch: db.prepare('UPDATE game_staff SET dispatch_level=? WHERE user_id=? AND staff_key=?'),
     updSkill: db.prepare('UPDATE game_staff SET skill_delegate=?, skill_manage=? WHERE user_id=? AND staff_key=?'),
+    updSkillSpecial: db.prepare('UPDATE game_staff SET skill_special=? WHERE user_id=? AND staff_key=?'),
     updStaffTalentLevel: db.prepare('UPDATE game_staff SET talent_level=? WHERE user_id=? AND staff_key=?'), // 人才升级（V1 §二）
     updStaffPromotions: db.prepare('UPDATE game_staff SET promotions=? WHERE user_id=? AND staff_key=?'), // 人才晋升（V3 §14）
     // §E3 排行榜 + 邮件（契约 V1.4 §A2/§A3）
@@ -373,14 +377,14 @@ export function createGame(db, {now, audit}) {
     updProfileAvatar: db.prepare('UPDATE game_profiles SET avatar_id=? WHERE user_id=?'),
     updProfileSettings: db.prepare('UPDATE game_profiles SET music_on=?, sfx_on=?, auto_restock_on=? WHERE user_id=?'),
     // 商场（#19）：单人实时人气，与 boardMallAll 同口径（Σ店等级×2000 + 人才数×5000 + 艺人总魅力）
-    popularityOf: db.prepare('SELECT (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=?) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=?) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=?) AS popularity'),
+    popularityOf: db.prepare(`SELECT (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=?) + (SELECT COUNT(*)*${CFG.specialSkill.popularityBase} FROM game_staff WHERE user_id=?) + (SELECT COALESCE(SUM(skill_special),0)*${CFG.specialSkill.popularityPerLevel} FROM game_staff WHERE user_id=? AND staff_key IN (${specialType2Keys})) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=?) AS popularity`),
     // 排行榜聚合：昵称（profiles.display_name 优先，缺省用 users.username）与 VEXO 双向好友/拉黑
     nicknameAll: db.prepare("SELECT u.id AS user_id, COALESCE(NULLIF(p.display_name, ''), u.username) AS nickname FROM users u LEFT JOIN profiles p ON p.user_id=u.id"),
     friendIds: db.prepare("SELECT CASE WHEN user_lo=? THEN user_hi ELSE user_lo END AS fid FROM friendships WHERE status='accepted' AND (user_lo=? OR user_hi=?)"),
     blockIds: db.prepare('SELECT CASE WHEN blocker_id=? THEN blocked_id ELSE blocker_id END AS bid FROM blocks WHERE blocker_id=? OR blocked_id=?'),
     // TEST-005：人气不再读 game_mall.popularity——该列插入写 0 后无任何路径更新，榜上恒 0。
     // 人气实时算，口径 = 商场等级提案 §二：Σ店等级×2000 + 人才数×5000 + 艺人总魅力。
-    boardMallAll: db.prepare('SELECT p.user_id, p.level, COALESCE(m.mall_level,1) AS mall_level, (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=p.user_id) + (SELECT COUNT(*)*5000 FROM game_staff WHERE user_id=p.user_id) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=p.user_id) AS popularity, p.cash + COALESCE(s.spent,0) AS assets FROM game_profiles p LEFT JOIN game_mall m ON m.user_id=p.user_id LEFT JOIN (SELECT user_id, COALESCE(SUM(total_upgrade_spent),0) AS spent FROM game_shops GROUP BY user_id) s ON s.user_id=p.user_id'),
+    boardMallAll: db.prepare(`SELECT p.user_id, p.level, COALESCE(m.mall_level,1) AS mall_level, (SELECT COALESCE(SUM(level),0)*2000 FROM game_shops WHERE user_id=p.user_id) + (SELECT COUNT(*)*${CFG.specialSkill.popularityBase} FROM game_staff WHERE user_id=p.user_id) + (SELECT COALESCE(SUM(skill_special),0)*${CFG.specialSkill.popularityPerLevel} FROM game_staff WHERE user_id=p.user_id AND staff_key IN (${specialType2Keys})) + (SELECT COALESCE(SUM(charm),0) FROM game_artists WHERE user_id=p.user_id) AS popularity, p.cash + COALESCE(s.spent,0) AS assets FROM game_profiles p LEFT JOIN game_mall m ON m.user_id=p.user_id LEFT JOIN (SELECT user_id, COALESCE(SUM(total_upgrade_spent),0) AS spent FROM game_shops GROUP BY user_id) s ON s.user_id=p.user_id`),
     profileIds: db.prepare('SELECT user_id, level FROM game_profiles'),
     // 系列系统 V1.5（#28–#31）：碎片数以 game_materials 为准，game_series 只记卡/集齐/加成旗标
     seriesOne: db.prepare('SELECT * FROM game_series WHERE user_id=? AND series_id=?'),
@@ -1957,7 +1961,13 @@ export function createGame(db, {now, audit}) {
     bonus += shopExpandBonusFrac(shopRow);
     bonus += artistShopBonusFrac + guildBonusFrac + banquetBonusFrac + mallBonusFrac;
     bonus = Math.min(bonus, CFG.bonusCap);
-    return base * (1 + bonus);
+    // 第三技能①本店精通（设计 V1.1 §三）：派驻本店的①类人才，每级 +2% 本店收入，单独乘项、不进 +300% 池；同店多人加算（等级之和 ×2%）。
+    let special1Levels = 0;
+    for (const x of (dispatchedStaff || []).filter(y => !y.on_leave && y.assigned_shop_key === shopRow.shop_key)) {
+      const d = CFG.staff.find(z => z.key === x.staff_key);
+      if (d && d.special && d.special.type === 1) special1Levels += x.skill_special || 1;
+    }
+    return base * (1 + bonus) * (1 + CFG.specialSkill.shopMasteryPerLevel * special1Levels);
   }
   // 能力值（人才升级 V1 §五 + 伙伴 V2 §六）：(派驻等级 + 星级) × 1,000 + 人才等级 × 10 + 晋升次数 × 500 + 服装 + 缘分；
   // 服装/缘分系统未落地（伙伴 V2 §三/§四），两项暂 0，系统落地后接真值。人才等级/晋升的升级口随人才升级 V1 另批，本批只落公式。
@@ -2479,6 +2489,7 @@ export function createGame(db, {now, audit}) {
           promotions: r.promotions || 0,
           skill_delegate: r.skill_delegate || 1,
           skill_manage: r.skill_manage || 1,
+          special_skill: def.special ? {name: def.special.name, type: def.special.type, icon: def.special.icon, level: r.skill_special || 1, max_level: CFG.skillUpgrade.maxLevel, next_cost: (r.skill_special || 1) >= CFG.skillUpgrade.maxLevel ? null : CFG.skillUpgrade.costPerLevel * (r.skill_special || 1)} : null,
           sales_ability: abilityOf(r, bonds).value,
           ability_breakdown: abilityOf(r, bonds).breakdown,
           on_leave: !!r.on_leave, leave_wage: r.leave_wage || 0,
@@ -2929,11 +2940,14 @@ export function createGame(db, {now, audit}) {
       const p0 = q.profile.get(user.id);
       const cash = Math.floor(loadEconomy(user.id).epsTotal * 3600);
       const nextLevel = p0.level >= CFG.maxLevel ? null : p0.level + 1;
-      const exp = nextLevel ? Math.round(levelCost(nextLevel) * 0.1) : 0; // 四舍五入（用户 2026-12-03 14:24 定）；×0.75 下费用全是 10 的倍数，×10% 恒为整数，round == floor
+      // 第三技能⑤阅历精进（设计 V1.1 §三）：考试阅历 ×(1+3%×已拥有⑤类人才最高级)，向下取整；只加考试与每日任务两路。
+      const expLv5 = specialExpLevel(user.id);
+      const expBonusPct = Math.round(CFG.specialSkill.expPerLevel * expLv5 * 100);
+      const exp = nextLevel ? Math.floor(Math.round(levelCost(nextLevel) * 0.1) * (1 + CFG.specialSkill.expPerLevel * expLv5)) : 0; // 四舍五入（用户 2026-12-03 14:24 定）；×0.75 下费用全是 10 的倍数，×10% 恒为整数，round == floor
       let p = applyDelta(p0, {cash}, 'exam_pass', examId, idemKey);
       if (exp > 0) p = grantExp(p, exp);
       grantMaterials(user.id, {lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1});
-      const rewards = {cash, exp, lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1, team: team.map(t => t.staff_key)};
+      const rewards = {cash, exp, exp_bonus_pct: expBonusPct, lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1, team: team.map(t => t.staff_key)};
       if (exam.title) { grantTitle(user.id, exam.title); rewards.title = exam.title; }
       if (exam.outfit) { addMaterial(user.id, `outfit:${exam.outfit}`, 1); rewards.outfit = exam.outfit; }
       q.examPassIns.run(user.id, examId, now(), JSON.stringify(rewards));
@@ -3408,14 +3422,26 @@ export function createGame(db, {now, audit}) {
       const cost = f.level * frt.trainCostPerLevel;
       let p = q.profile.get(user.id);
       if (p.cash < cost) fail(400, 'CASH_SHORT', '钞票不足');
+      // 第三技能④工厂增产（设计 V1.1 §三）：传 staff_key 指定培训对象，该人才是④类时培训产出 ×(1+3%×级)；不指定则无加成。
+      let trainTarget = null, special4Pct = 0;
+      if (b.staff_key) {
+        const trow = q.staffOne.get(user.id, b.staff_key);
+        if (!trow) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+        const tdef = staffDef(b.staff_key);
+        trainTarget = b.staff_key;
+        if (tdef && tdef.special && tdef.special.type === 4) special4Pct = CFG.specialSkill.factoryPerLevel * (trow.skill_special || 1);
+      }
       const t = now();
       p = applyDelta(p, {cash: -cost}, 'factory_train', f.factory_key, idemKey);
       q.factoryDailyBump.run(user.id, dayKey(now()), 1, 0);
       const partnerExp = f.level * frt.trainPartnerExpPerLevel;
       addMaterial(user.id, 'partner_exp', partnerExp);
-      addMaterial(user.id, 'school_exp', 1);
-      addMaterial(user.id, 'insight_exp', 1);
-      addMaterial(user.id, 'train_coin', 1);
+      // ④只加培训产出（心得经验/培训经验/培训币），不加培训给的伙伴经验（按压给的也不加）；产出为整数时向下取整。
+      // 注：三产出基数目前都是 1，×1.03–1.30 向下取整恒为 1——加成按公式算但暂时看不见，见契约 §A20。
+      const trainGain = (n) => Math.floor(n * (1 + special4Pct));
+      addMaterial(user.id, 'school_exp', trainGain(1));
+      addMaterial(user.id, 'insight_exp', trainGain(1));
+      addMaterial(user.id, 'train_coin', trainGain(1));
       const progress = Math.min(frt.progressPerLevel, (f.progress || 0) + (f.workers || 0));
       q.updFactoryProgress.run(progress, t, user.id, f.factory_key);
       let bossGate = false;
@@ -3425,7 +3451,8 @@ export function createGame(db, {now, audit}) {
         bossGate = true;
       }
       return {ok: true, factory_key: f.factory_key, level: f.level, progress, progress_per_level: frt.progressPerLevel,
-        workers: f.workers || 0, partner_exp_gained: partnerExp, school_exp_gained: 1, insight_exp_gained: 1, train_coin_gained: 1,
+        workers: f.workers || 0, partner_exp_gained: partnerExp, school_exp_gained: trainGain(1), insight_exp_gained: trainGain(1), train_coin_gained: trainGain(1),
+        train_target: trainTarget, special_bonus_pct: Math.round(special4Pct * 100),
         train_used_today: used + 1, train_left: frt.trainDailyLimit - used - 1, boss_gate: bossGate, cash: p.cash};
     }, () => {
       const f = ensureFactory(user.id);
@@ -3433,6 +3460,7 @@ export function createGame(db, {now, audit}) {
       const used = factoryTrainUsedToday(user.id);
       return {factory_key: f.factory_key, level: f.level, progress: f.progress || 0, progress_per_level: CFG.factoryRecruitTrain.progressPerLevel,
         workers: f.workers || 0, partner_exp_gained: 0, school_exp_gained: 0, insight_exp_gained: 0, train_coin_gained: 0,
+        train_target: null, special_bonus_pct: 0,
         train_used_today: used, train_left: CFG.factoryRecruitTrain.trainDailyLimit - used, boss_gate: (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel, cash: p.cash};
     });
   }
@@ -3567,8 +3595,11 @@ export function createGame(db, {now, audit}) {
         if (sk.type === 'score') lvScore += lvl;
         else if (sk.type === 'reduce') lvReduce += lvl;
         else if (sk.type === 'power') lvPower += lvl;
-        mySum += ability;
-        return {staff_key: k, name: (staffDef(k) || {}).name || k, ability, skill_key: sk.key, skill_name: sk.name, skill_type: sk.type, skill_level: lvl};
+        // 第三技能③商战战力（设计 V1.1 §三）：出战单人战力 ×(1+3%×级)，先算单人再求和，再乘绝活整队乘项；平时能力值、收入不变。
+        const sp = staffDef(k) || {};
+        const specialPower = sp.special && sp.special.type === 3 ? ability * (1 + CFG.specialSkill.warPerLevel * (r.skill_special || 1)) : ability;
+        mySum += specialPower;
+        return {staff_key: k, name: sp.name || k, ability, special_power: round1(specialPower), special_name: sp.special ? sp.special.name : null, special_level: sp.special ? (r.skill_special || 1) : null, skill_key: sk.key, skill_name: sk.name, skill_type: sk.type, skill_level: lvl};
       });
       const oppTeam = warOpponent(foughtTier);
       const oppSum = oppTeam.reduce((a, s) => a + s.ability, 0);
@@ -3849,7 +3880,7 @@ export function createGame(db, {now, audit}) {
     return withTx(() => {
       const p = ensureProfile(user.id);
       const lvl = getMall(user.id).mall_level;
-      const pop = q.popularityOf.get(user.id, user.id, user.id).popularity;
+      const pop = q.popularityOf.get(user.id, user.id, user.id, user.id).popularity;
       const cap = 100000 * lvl;
       const formulaLimit = 6 + Math.floor((lvl - 1) / 5);
       const defined = Object.keys(CFG.shops).length;
@@ -3875,7 +3906,7 @@ export function createGame(db, {now, audit}) {
       const p = ensureProfile(user.id);
       const lvl = getMall(user.id).mall_level;
       if (lvl >= 100) fail(400, 'MALL_MAX_LEVEL', '商场已满级');
-      const pop = q.popularityOf.get(user.id, user.id, user.id).popularity;
+      const pop = q.popularityOf.get(user.id, user.id, user.id, user.id).popularity;
       const cap = 100000 * lvl;
       const popRequired = 50000 * lvl;
       if (Math.min(pop, cap) < popRequired) fail(400, 'POPULARITY_LOW', '商场人气不够');
@@ -3893,7 +3924,7 @@ export function createGame(db, {now, audit}) {
     }, () => {
       const lvl = getMall(user.id).mall_level;
       const p = q.profile.get(user.id);
-      const pop = q.popularityOf.get(user.id, user.id, user.id).popularity;
+      const pop = q.popularityOf.get(user.id, user.id, user.id, user.id).popularity;
       return {mall_level: lvl, popularity: pop, popularity_cap: 100000 * lvl,
         shop_limit: Math.min(6 + Math.floor((lvl - 1) / 5), Object.keys(CFG.shops).length),
         cash: p.cash, diamond: p.diamond};
@@ -4151,21 +4182,41 @@ export function createGame(db, {now, audit}) {
   // ---- 7b. 伙伴技能升级（伙伴 V2 §二，已批）：每条技能 1–10 级，初始 1 级；升级花资质经验，每升 1 级 = 10 × 当前技能等级；
   // 技能等级与派驻等级脱钩；效果 = 基础 × 技能等级（委任 0.02% / 打理 0.01%，见 epsOf）。资质经验来源（挑战/学校）随各自系统落地，
   // 未落地前管理端 #47 可发（任意材料键）；升星碎片/星光碎片不参与技能升级。
+  // 第三技能⑤阅历精进（设计 V1.1 §三）：取已拥有⑤类人才的最高等级（单人头口径——设计例 5 按单人 Lv.10 算 ×1.30，总量按 +30% 封顶；见契约 §A20 注）。
+  function specialExpLevel(userId) {
+    let m = 0;
+    for (const r of q.staffAll.all(userId)) {
+      const def = CFG.staff.find(x => x.key === r.staff_key);
+      if (def && def.special && def.special.type === 5) m = Math.max(m, r.skill_special || 1);
+    }
+    return m;
+  }
+  // 第三技能⑥才艺熏陶（设计 V1.1 §三）：主演艺人的羁绊人才是⑥类时，拍戏收入 ×(1+2%×级)；返回加成小数（无则 0）。人才须已拥有（羁绊只在双方都拥有时生效）。
+  function specialFilmBonusFrac(userId, artistKey) {
+    const b = CFG.bonds[artistKey];
+    if (!b) return 0;
+    const row = q.staffOne.get(userId, b.staff_key);
+    if (!row) return 0;
+    const def = CFG.staff.find(x => x.key === b.staff_key);
+    if (!def || !def.special || def.special.type !== 6) return 0;
+    return CFG.specialSkill.filmPerLevel * (row.skill_special || 1);
+  }
   function staffSkillUpgrade(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
     const skill = reqStr(b, 'skill');
-    if (skill !== 'delegate' && skill !== 'manage') fail(400, 'BAD_PARAM', 'skill 须为 delegate（委任）或 manage（打理）');
+    if (skill !== 'delegate' && skill !== 'manage' && skill !== 'special') fail(400, 'BAD_PARAM', 'skill 须为 delegate（委任）/manage（打理）/special（第三技能）');
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const row = q.staffOne.get(user.id, staffKey);
       if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
-      const cur = skill === 'delegate' ? (row.skill_delegate || 1) : (row.skill_manage || 1);
+      const cur = skill === 'delegate' ? (row.skill_delegate || 1) : skill === 'manage' ? (row.skill_manage || 1) : (row.skill_special || 1);
       if (cur >= CFG.skillUpgrade.maxLevel) fail(400, 'SKILL_MAXED', '技能已满级');
       const cost = CFG.skillUpgrade.costPerLevel * cur;
       addMaterial(user.id, CFG.skillUpgrade.material, -cost); // 不足 → 400 INSUFFICIENT_MATERIAL
       const next = cur + 1;
-      q.updSkill.run(skill === 'delegate' ? next : (row.skill_delegate || 1), skill === 'manage' ? next : (row.skill_manage || 1), user.id, staffKey);
+      if (skill === 'special') q.updSkillSpecial.run(next, user.id, staffKey);
+      else q.updSkill.run(skill === 'delegate' ? next : (row.skill_delegate || 1), skill === 'manage' ? next : (row.skill_manage || 1), user.id, staffKey);
       recordLedger(user.id, 'staff_skill_upgrade', `${staffKey}:${skill}`, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
       const mat = q.material.get(user.id, CFG.skillUpgrade.material);
@@ -4173,7 +4224,7 @@ export function createGame(db, {now, audit}) {
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
       const mat = q.material.get(user.id, CFG.skillUpgrade.material);
-      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : (row.skill_manage || 1)) : 0, cost: 0, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
+      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : skill === 'manage' ? (row.skill_manage || 1) : (row.skill_special || 1)) : 0, cost: 0, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
@@ -4507,7 +4558,12 @@ export function createGame(db, {now, audit}) {
       }
       if (reward.materials) grantMaterials(user.id, reward.materials);
       // 任务阅历：每日任务每个 10（主聊 2026-12-02 03:2x 定）；主线任务按 §E8 准表 20–50（03:4x 补；配置里没 exp 字段是同一个毛病）
-      if (reward.exp) p = grantExp(p, reward.exp);
+      // 第三技能⑤阅历精进（设计 V1.1 §三）：每日任务阅历 ×(1+3%×已拥有⑤类人才最高级)，向下取整；主线任务不加。
+      let expGranted = 0;
+      if (reward.exp) {
+        expGranted = isDaily ? Math.floor(reward.exp * (1 + CFG.specialSkill.expPerLevel * specialExpLevel(user.id))) : reward.exp;
+        p = grantExp(p, expGranted);
+      }
       q.updTask.run(row.progress, 'claimed', user.id, taskKey, day);
       // 活跃度钩子（活动系统 V1.2 §九第 2 条）：每日任务 +20（日 cap 100）、签到 +10（日 cap 10）、主线任务 +10（无日上限）；
       // 补签不给（早退分支已 return）、在线档不给（在线时长不是活跃度来源）、daily_chest/card_daily 不给。
@@ -4515,7 +4571,7 @@ export function createGame(db, {now, audit}) {
       if (CFG.dailyTasks.some(t => t.key === taskKey)) actGained = activityHook(user.id, 'daily_tasks');
       else if (wkind === 'checkin') actGained = activityHook(user.id, 'checkin');
       else if (CFG.mainTasks.some(t => t.key === taskKey)) actGained = activityHook(user.id, 'main');
-      return {reward, cash: p.cash, diamond: p.diamond, activity_gained: actGained};
+      return {reward: expGranted ? {...reward, exp: expGranted} : reward, cash: p.cash, diamond: p.diamond, activity_gained: actGained};
     }, () => {
       const p = q.profile.get(user.id);
       return {reward: {}, cash: p.cash, diamond: p.diamond, activity_gained: 0};
@@ -5890,7 +5946,11 @@ export function createGame(db, {now, audit}) {
         }
       }
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), scriptKey);
-      const {income, stars} = filmIncome(row, script.mult, supporting.length, 0, deptPct);
+      // 第三技能⑥才艺熏陶（设计 V1.1 §三）：主演艺人的羁绊人才是⑥类时，拍戏收入 ×(1+2%×级)，在部门加成之后乘；配角不生效、无羁绊人才不分⑥。
+      const special6Frac = specialFilmBonusFrac(user.id, artistKey);
+      const special6Pct = Math.round(special6Frac * 100);
+      const {income: incomeBase, stars} = filmIncome(row, script.mult, supporting.length, 0, deptPct);
+      const income = Math.round(incomeBase * (1 + special6Frac));
       // 魅力得数（建议值，主聊 2026-12-02 04:40 批为准数）：基础 +10、每星 +10；0 星艺人也 +10，不会卡死在 0 魅力。
       const charmGained = CFG.film.charmGainBase + CFG.film.charmGainPerStar * stars;
       const t = now();
@@ -5912,13 +5972,14 @@ export function createGame(db, {now, audit}) {
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, activity_gained: actGained};
+        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: actGained};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), w.script_key);
+      const special6Pct = Math.round(specialFilmBonusFrac(user.id, w.artist_key) * 100);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, activity_gained: 0};
+        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: 0};
     });
   }
   function filmPromote(user, b = {}) {
@@ -6790,6 +6851,19 @@ export function createGame(db, {now, audit}) {
           }
         }
       },
+    },
+    // 第三技能费率（设计 V1.1 §九）：6 类每级数值走管理端配置；人气 ② 的 SQL 拼值取启动时配置，改费率后重启才进人气 SQL。
+    special_skill: {
+      defaults: () => ({...CFG.specialSkill}),
+      validate: (key, value) => {
+        const num = (k, v, lo, hi) => { if (typeof v !== 'number' || v < lo || v > hi) fail(400, 'BAD_CONFIG', `${k} 须为 ${lo}–${hi} 的数字`); };
+        if (key === 'shopMasteryPerLevel') num(key, value, 0, 0.5);
+        else if (key === 'popularityBase') { if (!Number.isInteger(value) || value < 0) fail(400, 'BAD_CONFIG', 'popularityBase 须为非负整数'); }
+        else if (key === 'popularityPerLevel') { if (!Number.isInteger(value) || value < 0) fail(400, 'BAD_CONFIG', 'popularityPerLevel 须为非负整数'); }
+        else if (key === 'warPerLevel' || key === 'factoryPerLevel' || key === 'expPerLevel' || key === 'filmPerLevel') num(key, value, 0, 0.5);
+        else fail(400, 'BAD_CONFIG', `special_skill 段未知键 ${key}`);
+      },
+      apply: (key, value) => { CFG.specialSkill[key] = value; },
     },
   };
   function configSectionView(section) {
