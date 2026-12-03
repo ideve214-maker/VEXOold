@@ -35,7 +35,7 @@ export function createGame(db, {now, audit}) {
 
   const q = {
     profile: db.prepare('SELECT * FROM game_profiles WHERE user_id=?'),
-    insProfile: db.prepare('INSERT INTO game_profiles(user_id,level,exp,cash,diamond,vb,reputation_total,reputation_avail,outfit_id,monthly_expires_at,yearly_expires_at,music_on,sfx_on,last_seen_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'),
+    insProfile: db.prepare('INSERT OR IGNORE INTO game_profiles(user_id,level,exp,cash,diamond,vb,reputation_total,reputation_avail,outfit_id,monthly_expires_at,yearly_expires_at,music_on,sfx_on,last_seen_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'), // 建档容错（2026-12-03：预插行不再砖号；只在 seedNewProfile 用）
     updProfile: db.prepare('UPDATE game_profiles SET level=?,exp=?,cash=?,diamond=?,vb=?,reputation_total=?,reputation_avail=?,monthly_expires_at=?,yearly_expires_at=?,last_seen_at=? WHERE user_id=?'),
     updBumpAt: db.prepare('UPDATE game_profiles SET auto_credit_bump_at=? WHERE user_id=?'),
     updCardMonthly: db.prepare('UPDATE game_profiles SET monthly_expires_at=? WHERE user_id=?'),
@@ -46,6 +46,8 @@ export function createGame(db, {now, audit}) {
     shops: db.prepare('SELECT * FROM game_shops WHERE user_id=? ORDER BY shop_key'),
     shop: db.prepare('SELECT * FROM game_shops WHERE user_id=? AND shop_key=?'),
     insShop: db.prepare('INSERT INTO game_shops(user_id,shop_key,level,unlocked_at,accrued_cash,accrued_updated_at) VALUES(?,?,?,?,?,?)'),
+    // 建档专用 OR IGNORE 变体（2026-12-03：预插店行/人才行/艺人行不再砖号；共享 insShop/insStaff/insArtist 不动——抽卡/开店/系列发人依赖冲突报错，改全局会改行为）
+    insShopSeed: db.prepare('INSERT OR IGNORE INTO game_shops(user_id,shop_key,level,unlocked_at,accrued_cash,accrued_updated_at) VALUES(?,?,?,?,?,?)'),
     updShop: db.prepare('UPDATE game_shops SET level=?,accrued_cash=?,accrued_updated_at=? WHERE user_id=? AND shop_key=?'),
     items: db.prepare('SELECT * FROM game_shop_items WHERE user_id=?'),
     item: db.prepare('SELECT * FROM game_shop_items WHERE user_id=? AND shop_key=? AND item_key=?'),
@@ -53,6 +55,7 @@ export function createGame(db, {now, audit}) {
     staff: db.prepare('SELECT * FROM game_staff WHERE user_id=? ORDER BY obtained_at'),
     staffOne: db.prepare('SELECT * FROM game_staff WHERE user_id=? AND staff_key=?'),
     insStaff: db.prepare('INSERT INTO game_staff(user_id,staff_key,star,assigned_shop_key,obtained_at,obtained_via) VALUES(?,?,?,?,?,?)'),
+    insStaffSeed: db.prepare('INSERT OR IGNORE INTO game_staff(user_id,staff_key,star,assigned_shop_key,obtained_at,obtained_via) VALUES(?,?,?,?,?,?)'),
     updStaff: db.prepare('UPDATE game_staff SET star=?,assigned_shop_key=? WHERE user_id=? AND staff_key=?'),
     staffInShop: db.prepare('SELECT * FROM game_staff WHERE user_id=? AND assigned_shop_key=?'),
     materials: db.prepare('SELECT * FROM game_materials WHERE user_id=?'),
@@ -362,6 +365,7 @@ export function createGame(db, {now, audit}) {
     updArtistBond: db.prepare('UPDATE game_artists SET bond_level=? WHERE user_id=? AND artist_key=?'),
     cheerFirstToday: db.prepare("SELECT idem_key FROM game_ledger WHERE user_id=? AND reason='artist_cheer' AND ref_id=? AND created_at>=? ORDER BY created_at ASC, id ASC LIMIT 1"),
     insArtist: db.prepare('INSERT INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
+    insArtistSeed: db.prepare('INSERT OR IGNORE INTO game_artists(user_id,artist_key,tier,charm,obtained_via,obtained_at) VALUES(?,?,?,?,?,?)'),
     updArtistCharm: db.prepare('UPDATE game_artists SET charm=? WHERE user_id=? AND artist_key=?'),
     updArtistTier: db.prepare('UPDATE game_artists SET tier=? WHERE user_id=? AND artist_key=?'),
     insWork: db.prepare('INSERT INTO game_works(user_id,artist_key,script_key,stars,income,charm_gained,supporting_json,idem_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)'),
@@ -1423,10 +1427,11 @@ export function createGame(db, {now, audit}) {
   // 新档种子（建档时一次写全）：档案 + 快餐店 + 开快餐店解锁的伙伴 + 40 个主线任务
   function seedNewProfile(userId, t) {
     // 自动入账（用户 2026-12-03 定：不许手动收钱）——开局 10 钞票直接进现金，不再放气泡池里等收。
+    // 建档容错（2026-12-03：预插行不再砖号）：建档前若已有店行/人才行/艺人行/档案行（如脚本预插 20 家店），普通 INSERT 会 UNIQUE 冲突 → 整个 seed 事务回滚 → 该号全部游戏口永久 500；改用 OR IGNORE 变体，已存在的行跳过、缺的行补上。
     q.insProfile.run(userId, 1, 0, CFG.initialCash + CFG.initialAccruedCash, 0, 0, 0, 0, 'default', null, null, 1, 1, t, t);
-    q.insShop.run(userId, 'fastfood', 1, t, 0, t);
+    q.insShopSeed.run(userId, 'fastfood', 1, t, 0, t);
     for (const def of CFG.staff.filter(s => s.unlock === 'shop' && s.shop === 'fastfood')) {
-      q.insStaff.run(userId, def.key, 1, null, t, 'shop_unlock');
+      q.insStaffSeed.run(userId, def.key, 1, null, t, 'shop_unlock');
       // 开局即派驻：派驻主场店、派驻 1 级（主聊 2026-12-02 03:2x 裁，表 V1 胜；开局能力值 2,010）
       // assigned_at 记种子当天，结算同日跳过 +1，首日派驻保持 1 级
       q.updStaffAssign.run(1, def.shop, t, userId, def.key);
@@ -1434,7 +1439,7 @@ export function createGame(db, {now, audit}) {
     }
     // 开局送安琪（艺人名 V2：1 档新人，魅力 0；2026-12-02 后端补口——之前 seed 没插，live 上
     // getFilm() 返回 artists:[]、shoot 报 ARTIST_NOT_OWNED；已有空艺人档案由迁移 086 补发）
-    q.insArtist.run(userId, 'anqi', 1, CFG.artistCharmAtTier[1], 'opening_gift', t);
+    q.insArtistSeed.run(userId, 'anqi', 1, CFG.artistCharmAtTier[1], 'opening_gift', t);
     for (const task of CFG.mainTasks) q.insTask.run(userId, task.key, 0, 'active', 'main');
   }
   // 双卡并行：两张卡各自独立的过期时刻（null = 从未购买）；是否生效只看过期时刻是否在未来。
