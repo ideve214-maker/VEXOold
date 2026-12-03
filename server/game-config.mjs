@@ -30,12 +30,11 @@ export const GAME_CONFIG = {
   identityShopUnlockLevels: [1, 5, 10, 15, 20, 25, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100],
   maxLevel: 100,
   identityThresholds: {
-    expSegments: [
-      {until: 10, cost: 90}, {until: 20, cost: 180}, {until: 30, cost: 270},
-      {until: 40, cost: 900}, {until: 50, cost: 1080}, {until: 60, cost: 1800},
-      {until: 70, cost: 2700}, {until: 80, cost: 4050}, {until: 90, cost: 5850},
-      {until: 100, cost: 8100},
-    ], // 段价 = 旧表 ×0.75（用户 2026-12-03 定；60/100/160 公式与第一/第二种方案全部作废）。累计到 100 级 250,110、到 90 级 169,110、到 30 级 5,310。
+    // 阅历费用公式（用户 2026-12-03 定，第一种；分段表 expSegments 作废，×0.75 作废）：
+    // 升到 level 级的单级费用 = 60 + 10×(level−2)×(level−3)（level ≥ 2；level ≤ 1 费用 0）。
+    // 例：L2 60、L3 60、L4 80、L11 780、L21 3480、L100 95,120；累计到 100 级 3,142,920、到 90 级 2,276,620
+    // （派单写 2,275,820，差 800——公式逐项算得 2,276,620，已报主聊核对）。
+    // 公式在 game.mjs levelCost() 里算；identityThresholds 不再有 expSegments（管理端配置 identity 段的同名键一并移除）。
     // 解锁梯子（计划 V1.4 §5.2 表；每 5 级区间另 2 个小解锁未定级数，不进本表）
     unlocks: {
       1: '快餐店（初始店）', 5: '生鲜超市 + 自动经营', 10: '服装店',
