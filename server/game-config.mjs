@@ -191,6 +191,25 @@ export const GAME_CONFIG = {
       editing: {name: '剪辑部', script: null, rate: 0.02},
     },
   },
+  // 拍摄槽位（拍戏 V1.2 §5.3，Q3 已决，2026-12-03 后端一号）：12 个槽位；1 号免费；2–10 号身份 Lv.15/30/40/50/60/70/80/90/100
+  // + 钞票或钻石（二选一，一次性，钻石价 = 钞票价 ÷ 10,000）；11 号月卡、12 号年卡（卡本身就是费用，不另收费；卡过期槽位关闭，
+  // 槽位里进行中的作品继续拍完，不能开新剧本）。月卡/年卡槽位独立于身份槽位：有卡的玩家 15 级前就能用 11/12 号（提前解锁）。
+  filmSlots: {
+    slots: [
+      {slot: 1, name: '一号摄影棚', unlock: 'free'},
+      {slot: 2, name: '二号摄影棚', unlock: 'level', level: 15, costCash: 500000, costDiamond: 50},
+      {slot: 3, name: '三号摄影棚', unlock: 'level', level: 30, costCash: 5000000, costDiamond: 500},
+      {slot: 4, name: '四号摄影棚', unlock: 'level', level: 40, costCash: 10000000, costDiamond: 1000},
+      {slot: 5, name: '五号摄影棚', unlock: 'level', level: 50, costCash: 20000000, costDiamond: 2000},
+      {slot: 6, name: '六号摄影棚', unlock: 'level', level: 60, costCash: 50000000, costDiamond: 5000},
+      {slot: 7, name: '七号摄影棚', unlock: 'level', level: 70, costCash: 100000000, costDiamond: 10000},
+      {slot: 8, name: '八号摄影棚', unlock: 'level', level: 80, costCash: 200000000, costDiamond: 20000},
+      {slot: 9, name: '九号摄影棚', unlock: 'level', level: 90, costCash: 500000000, costDiamond: 50000},
+      {slot: 10, name: '十号摄影棚', unlock: 'level', level: 100, costCash: 1000000000, costDiamond: 100000},
+      {slot: 11, name: '十一号摄影棚', unlock: 'monthly'},
+      {slot: 12, name: '十二号摄影棚', unlock: 'yearly'},
+    ],
+  },
   // 专精两技能（伙伴 V2 §二；时光 V3 §7：委派改名“委任”，打理不变）：委任 = 资质 × 星级 × 0.02% × 委任等级（派驻后全店都吃）；
   // 打理 = 资质 × 星级 × 0.01% × 打理等级（只加派驻的那家店）；加法进 +300% 池；
   // 每日收益加成上限 = 资质 × 星级 × 店铺等级 × 1,000 钞票（逐人每店封顶；实现时按费率折算进 eps：上限 ÷ 86400 秒）
