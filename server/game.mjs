@@ -2678,12 +2678,15 @@ export function createGame(db, {now, audit}) {
     return q.pressesToday.get(userId, dayStartMs(dayKey(now()))).n;
   }
   // 单次按压（手动/自动共用，费用/奖励/升线/升关完全一致；调用方包在 writeOp 或 withTx 里）：
-  // 成本 = a(L) + 0.1×已按压；伙伴经验随关卡走（partner-exp-recalc-v1.md §二表，L1–10 +10 … L201–300 +2,000,000，
-  // 300 关以上按最后一档）；特训（training=true）耗特训感悟 ×1，本次伙伴经验翻倍（自动按压不用特训）；
+  // 成本 = a(L) + 0.1×已按压；伙伴经验按百分比（factory-partner-exp-percent-v2，用户 2026-12-01 23:24 定 Q1；
+  // 审计 9 项⑨，2026-12-04 落地，取代随关卡表）：每次按压 max(1, min(2, floor(当次钞票 × 0.01%)))；
+  // 特训（training=true）耗特训感悟 ×1，本次伙伴经验翻倍 max(2, min(4, floor(当次钞票 × 0.02%)))（自动按压不用特训）；
+  // 每按一次都给，无每日上限（用户 2026-12-02 23:44 决定⑥）。
   // 每 20 次阅历 +10；满 120 次升 1 级、按压清零。钞票/特训感悟不足返回 {ok:false, code}（不扣费、不记数）。
-  function factoryPartnerExp(level) {
-    for (const [max, xp] of CFG.partnerExpByLevel) if (level <= max) return xp;
-    return CFG.partnerExpByLevel[CFG.partnerExpByLevel.length - 1][1];
+  function factoryPartnerExp(cost, training) {
+    const c = CFG.partnerExpPercent;
+    if (training) return Math.max(c.trainingMin, Math.min(c.trainingMax, Math.floor(cost * c.trainingRate)));
+    return Math.max(c.min, Math.min(c.max, Math.floor(cost * c.rate)));
   }
   // ---- Boss 战 = 奸商对决 V2（时光 V3 §3，用户 2026-12-03 13:10 定；V1 的门/血/技能/玩家血循环保留）----
   // 满 120 次按压进对决（applyOnePress 拦截，不直接升关）；Boss 血归零才升关（+20 阅历）；
@@ -2794,13 +2797,13 @@ export function createGame(db, {now, audit}) {
     const cost = factoryNextPressCost(f.level, f.presses);
     let p = q.profile.get(userId);
     if (p.cash < cost) return {ok: false, code: 'CASH_SHORT', cost};
-    let xp = factoryPartnerExp(f.level);
+    let xp = factoryPartnerExp(cost, training);
     if (training) {
       const have = q.material.get(userId, 'training_insight');
       if (!have || have.count < 1) return {ok: false, code: 'TRAINING_INSIGHT_SHORT', cost};
       addMaterial(userId, 'training_insight', -1);
       q.trainingBump.run(userId, dayKey(now())); // 在 writeOp 事务内：成功按压才计数，重放不双计
-      xp *= 2;
+      // 特训翻倍已含在 factoryPartnerExp 的 training 口径里（0.02%，封顶 4），此处不再 ×2。
     }
     p = applyDelta(p, {cash: -cost}, reason, f.factory_key, idemKey);
     addMaterial(userId, 'partner_exp', xp);
@@ -3617,6 +3620,13 @@ export function createGame(db, {now, audit}) {
       ensureProfile(user.id);
       // 商战 V1.2：周日关闭（危机日）——挑战不开放，不耗机会、不扣费。
       if (!warIsOpen(now())) fail(400, 'WAR_CLOSED_SUNDAY', '商战周日关闭，下周一开放');
+      // 商战 V1.2 §2.4 鼓舞（审计 9 项⑤⑧，用户 2026-12-04 定“鼓舞按伤害”）：每场最多 5 次，每次 +10% 伤害（加法叠加，5 次 +50%），
+      // 只对本场有效；第 n 次花费 5,000×n 钞票（满 5 次共 75,000）。鼓舞乘在己方战力（伤害）上，不加积分；与星级制并行。
+      const inspireCount = b.inspire_count == null ? 0 : b.inspire_count;
+      if (!Number.isInteger(inspireCount) || inspireCount < 0 || inspireCount > CFG.war.inspireMaxCount) {
+        fail(400, 'WAR_INSPIRE_INVALID', `鼓舞次数须为 0–${CFG.war.inspireMaxCount} 的整数`);
+      }
+      const inspireCost = CFG.war.inspireCostPerCount * inspireCount * (inspireCount + 1) / 2;
       const keys = b.staff_keys;
       if (!Array.isArray(keys) || keys.length !== CFG.war.teamSize || new Set(keys).size !== keys.length) {
         fail(400, 'WAR_TEAM_INVALID', `出战需 ${CFG.war.teamSize} 名不同人才`);
@@ -3655,7 +3665,14 @@ export function createGame(db, {now, audit}) {
       });
       const oppTeam = warOpponent(foughtTier);
       const oppSum = oppTeam.reduce((a, s) => a + s.ability, 0);
-      const myPower = mySum * (1 + 0.10 * lvPower);
+      if (inspireCount > 0) {
+        const p0 = q.profile.get(user.id);
+        if (p0.cash < inspireCost) fail(400, 'CASH_SHORT', '钞票不足');
+        // 流水行是 writeOp 认重放的唯一凭据——挑战结尾另有一行同 idemKey 的 war_challenge 流水，
+        // 鼓舞扣费须用衍生键（同键双写会撞唯一键、整个事务回滚；审计版原样写会 500）。
+        applyDelta(p0, {cash: -inspireCost}, 'war_inspire', null, idemKey + ':inspire');
+      }
+      const myPower = mySum * (1 + 0.10 * lvPower) * (1 + CFG.war.inspireDamagePerCount * inspireCount);
       const oppPower = oppSum * Math.max(CFG.war.opponentReduceCap, 1 - 0.10 * lvReduce);
       const win = myPower + 1e-9 >= oppPower; // 平局算玩家赢
       const points = Math.round((win ? CFG.war.winPoints : CFG.war.losePoints) * (1 + 0.10 * lvScore));
@@ -3678,10 +3695,11 @@ export function createGame(db, {now, audit}) {
       row.score += points;
       addMaterial(user.id, 'war_coin', warCoin);
       warSave(row);
-      recordLedger(user.id, 'war_challenge', win ? 'win' : 'lose', idemKey, `商战${win ? '胜' : '负'} +${points}分 +${warCoin}商战币`);
+      recordLedger(user.id, 'war_challenge', win ? 'win' : 'lose', idemKey, `商战${win ? '胜' : '负'} +${points}分 +${warCoin}商战币${inspireCount > 0 ? ` 鼓舞×${inspireCount} −${inspireCost}钞票` : ''}`);
       // 活跃度钩子（活动系统 V1.2 §九第 2 条）：商战挑战结算 +5（胜负都算，日 cap 10）。
       const actGained = activityHook(user.id, 'war');
       return {result: win ? 'win' : 'lose', my_power: round1(myPower), opp_power: round1(oppPower),
+        inspire_count: inspireCount, inspire_cost: inspireCost, inspire_bonus_pct: inspireCount * CFG.war.inspireDamagePerCount * 100,
         my_team: myTeam, opponent: {tier: foughtTier, tier_key: CFG.war.tiers[foughtTier].key, tier_name: CFG.war.tiers[foughtTier].name, team: oppTeam},
         points_gained: points, war_coin_gained: warCoin, daily_first_win: dailyFirstWin,
         tier: row.tier, tier_key: CFG.war.tiers[row.tier].key, tier_name: CFG.war.tiers[row.tier].name,
