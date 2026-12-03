@@ -3525,6 +3525,14 @@ export function createGame(db, {now, audit}) {
     warSave(row);
     return row;
   }
+  // 商战 V1.2：周一–周六全天开放，周日关闭（危机日；上海时间）。入口显示下次开放时间 + 上次排名
+  //（warView 已带 tier/score = 上次排名；open/next_open_at 供入口展示）。
+  function warWeekday(ts) {
+    const parts = new Intl.DateTimeFormat('en-US', {timeZone: 'Asia/Shanghai', weekday: 'short'}).formatToParts(new Date(ts));
+    return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(parts.find(p => p.type === 'weekday').value);
+  }
+  function warIsOpen(ts) { return warWeekday(ts) !== CFG.war.closedWeekday; }
+  function warNextOpenAt(ts) { return dayStartMs(nextDayKey(dayKey(ts))); } // 周日→下周一 00:00 上海
   function warView(userId, row) {
     const skills = q.staff.all(userId).map(r => {
       const def = staffDef(r.staff_key) || {};
@@ -3538,6 +3546,7 @@ export function createGame(db, {now, audit}) {
     return {tier: row.tier, tier_key: CFG.war.tiers[row.tier].key, tier_name: CFG.war.tiers[row.tier].name,
       stars: row.stars, stars_max: CFG.war.starsMax, score: row.score,
       challenges: row.challenges, challenges_max: CFG.war.challengesMax, next_recover_at: row.next_recover_at,
+      open: warIsOpen(now()), next_open_at: warIsOpen(now()) ? null : warNextOpenAt(now()),
       war_coin: mat ? mat.count : 0, skills,
       ladder: CFG.war.tiers.map((t, i) => ({key: t.key, name: t.name, weekly_reward: CFG.war.weeklyRewardWarCoin[i]}))};
   }
@@ -3565,6 +3574,8 @@ export function createGame(db, {now, audit}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
+      // 商战 V1.2：周日关闭（危机日）——挑战不开放，不耗机会、不扣费。
+      if (!warIsOpen(now())) fail(400, 'WAR_CLOSED_SUNDAY', '商战周日关闭，下周一开放');
       const keys = b.staff_keys;
       if (!Array.isArray(keys) || keys.length !== CFG.war.teamSize || new Set(keys).size !== keys.length) {
         fail(400, 'WAR_TEAM_INVALID', `出战需 ${CFG.war.teamSize} 名不同人才`);
