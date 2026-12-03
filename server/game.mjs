@@ -4925,13 +4925,17 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // ---- 22. 我的纪录（best 按店算：只列有过对局的 (店, 款)，各列各店的最佳）----
+  // ---- 22. 我的纪录（best 按店算：只列有过对局的 (店, 款)，各列各店的最佳；recent 是最新 10 局）----
   function records(user) {
     ensureProfile(user.id);
     const best = q.bestByShop.all(user.id).map(r => ({shop_key: r.shop_key, game_key: r.game_key, score: r.score, stars: r.stars}));
+    // recent（主聊 2026-12-03 08:23 派单，纪录页缺的字段）：最新 10 行，按 played_at 倒序；只吐 6 个字段，不带 user_id。
+    // 用现成的 q.records（played_at DESC LIMIT 100），退出局不写记录所以不在里面；best/totals 形状不动。
+    const recent = q.records.all(user.id).slice(0, 10).map(r => ({shop_key: r.shop_key, game_key: r.game_key, score: r.score, stars: r.stars, cash_earned: r.cash_earned, played_at: r.played_at}));
     const t = q.totals.get(user.id);
     return {
       best,
+      recent,
       totals: {
         cash_earned_total: t.cash,
         games_played: t.games,
