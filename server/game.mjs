@@ -2507,17 +2507,54 @@ export function createGame(db, {now, audit}) {
 
   // 关卡读（§J）：工厂线 + 研发项目状态；研发系统未落地，research 恒为空。
   // accrued_cash 按 last_collect_at 现算（不存库），取整到钞票（mock 是浮点，服务端钞票是整数）。
-  function levels(user) {
+  // 关卡地图页多关内景 live 验证（2026-12-03 后端一号）：GET /api/game/levels?lv=N 返回该关的工厂状态。
+  // lv 不传 = 当前关（原行为）；lv=N（1–300 的整数，否则 400 BAD_PARAM）= 预览 N 关：
+  // 关卡派生值（收入/按压费/升关总费/员工上限/Boss）按 N 关算，按压与培训进度按刚到 N 关算（0）；
+  // 员工数与每日计数是玩家自己的（不随关变），照常返回；Boss 按 N 关满血新 Boss 算（只算不存，不建行、不结算、不动玩家真实 Boss 行）。
+  // 预览不改玩家真实关卡（不写 game_levels，不清按压/进度）；回包顶层多一个 requested_level 标明这是预览。
+  // 关卡地图页章口（2026-12-03 后端主聊）：GET /api/game/levels?chapter=N 返回该章 5 关
+  // {level, name, presses} + 当前关号 current_level。状态前端只凭当前关号算（< 当前关已开张、= 当前关研发中、> 当前关未开启），不另给状态字段。
+  // presses：已开张（< 当前关）按 120 满、当前关取实数、未开（> 当前关）按 0。名字只有 factory_1 有（生鲜食品厂），
+  // 其余先返“第 N 关”（工厂名表策划正在补，到了再同步）。chapter 与 lv 都传时 chapter 优先。
+  const LEVELS_PER_CHAPTER = 5;
+  function levels(user, lv, chapter) {
     return withTx(() => {
       ensureProfile(user.id);
       ensureFactory(user.id);
       const tick = tickAutoRd(user.id, 'levels');
       const f = q.factoryGet.get(user.id, CFG.factory.key);
-      // Boss 战 V1：门口（120 次未打 Boss）levels() 带 boss 段，前端据此切 Boss 界面；未到门口为 null。
-      let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      if (!brow && f.presses >= CFG.factory.pressesPerLevel) brow = ensureBossRow(user.id, f);
-      if (brow) brow = settleBoss(user.id, f, brow);
-      const boss = brow ? bossView(user.id, f, brow) : null;
+      // chapter 校验：不传/空 = 走 lv/当前关逻辑；否则须为 1–60 的整数（300 关 / 5 关一章 = 60 章）。
+      if (chapter != null && chapter !== '') {
+        const c = Number(chapter);
+        if (!Number.isInteger(c) || c < 1 || c > 60) fail(400, 'BAD_PARAM', 'chapter 须为 1–60 的整数');
+        const start = (c - 1) * LEVELS_PER_CHAPTER + 1;
+        const list = [];
+        for (let l = start; l < start + LEVELS_PER_CHAPTER; l++) {
+          list.push({level: l, name: l === 1 ? CFG.factory.name : `第 ${l} 关`,
+            presses: l < f.level ? CFG.factory.pressesPerLevel : (l === f.level ? f.presses : 0)});
+        }
+        return {chapter: c, current_level: f.level, levels: list};
+      }
+      // lv 校验：不传/空 = 当前关；否则须为 1–300 的整数（工厂关卡 1–300，见 boss.bands 末档 300）。
+      let preview = null;
+      if (lv != null && lv !== '') {
+        const n = Number(lv);
+        if (!Number.isInteger(n) || n < 1 || n > 300) fail(400, 'BAD_PARAM', 'lv 须为 1–300 的整数');
+        preview = n;
+      }
+      const eff = preview == null ? f : {...f, level: preview, presses: 0, progress: 0};
+      let boss;
+      if (preview != null) {
+        // 预览：N 关的 Boss 一律按满血新 Boss 算（只算不存；不读真实 Boss 行，不建行、不结算）。
+        const hp = bossHpFor(preview);
+        boss = bossView(user.id, eff, {boss_hp: hp, boss_hp_max: hp, player_hp: bossPlayerHpMax(preview), status: 'fighting'});
+      } else {
+        // Boss 战 V1：门口（120 次未打 Boss）levels() 带 boss 段，前端据此切 Boss 界面；未到门口为 null。
+        let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
+        if (!brow && f.presses >= CFG.factory.pressesPerLevel) brow = ensureBossRow(user.id, f);
+        if (brow) brow = settleBoss(user.id, f, brow);
+        boss = brow ? bossView(user.id, f, brow) : null;
+      }
       // 特训今日计数（用户 23:44 决定⑦；levels.js 读 training_today/training_insight 画按钮）
       const trainUsed = trainingUsedToday(user.id);
       const trainInsight = q.material.get(user.id, 'training_insight');
@@ -2525,18 +2562,19 @@ export function createGame(db, {now, audit}) {
       const frt = CFG.factoryRecruitTrain;
       const frTrainUsed = factoryTrainUsedToday(user.id);
       const frInspireUsed = factoryInspireUsedToday(user.id);
-      return {factories: [{factory_key: f.factory_key, name: CFG.factory.name, level: f.level, presses: f.presses,
-        presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(f.level),
-        next_press_cost: factoryNextPressCost(f.level, f.presses),
-        level_total_cost: factoryLevelTotal(f.level), state: 'open', boss,
+      return {factories: [{factory_key: eff.factory_key, name: CFG.factory.name, level: eff.level, presses: eff.presses,
+        presses_per_level: CFG.factory.pressesPerLevel, income_per_sec: factoryIncomePerSec(eff.level),
+        next_press_cost: factoryNextPressCost(eff.level, eff.presses),
+        level_total_cost: factoryLevelTotal(eff.level), state: 'open', boss,
         training_today: trainUsed, training_left: CFG.training.dailyLimit - trainUsed,
         training_max: CFG.training.dailyLimit, training_insight: trainInsight ? trainInsight.count : 0,
-        workers: f.workers || 0, workers_cap: f.level * frt.workersPerLevel,
-        progress: f.progress || 0, progress_per_level: frt.progressPerLevel,
+        workers: f.workers || 0, workers_cap: eff.level * frt.workersPerLevel,
+        progress: eff.progress || 0, progress_per_level: frt.progressPerLevel,
         train_used_today: frTrainUsed, train_left: frt.trainDailyLimit - frTrainUsed, train_max: frt.trainDailyLimit,
         inspire_used_today: frInspireUsed, inspire_left: frt.inspireDailyLimit - frInspireUsed, inspire_max: frt.inspireDailyLimit,
         inspire_boost: f.inspire_boost || 0}], research: [],
-        auto_rd: autoRdStatus(user.id, tick)};
+        auto_rd: autoRdStatus(user.id, tick),
+        ...(preview == null ? {} : {requested_level: preview})};
     });
   }
 
