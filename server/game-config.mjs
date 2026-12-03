@@ -712,7 +712,7 @@ export const GAME_CONFIG = {
     {key: 'collect_3', title: '收钱 3 次', target: 3, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
     {key: 'minigame_2', title: '玩任意小游戏 2 局', target: 2, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
     {key: 'upgrade_1', title: '升级 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
-    {key: 'assign_1', title: '派工 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
+    {key: 'assign_1', title: '派驻 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
     {key: 'event_1', title: '处理事件 1 次', target: 1, reward: {cash: 100, materials: {random_material: 1}, exp: 10}},
   ],
 
