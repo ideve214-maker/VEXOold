@@ -2024,6 +2024,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/street/settings'(req, b) { const {user} = gameAuth(req); return game.streetSettings(user, b || {}); },
     'POST /api/game/street/redeem'(req, b) { const {user} = gameAuth(req); return game.giftRedeem(user, b || {}); },
     'POST /api/game/profile/avatar'(req, b) { const {user} = gameAuth(req); return game.setAvatar(user, b || {}); },
+    'POST /api/game/character/create'(req, b) { const {user} = gameAuth(req); return game.createCharacter(user, b || {}); },
     'POST /api/game/collect'(req, b) { const s = gameAuth(req); return game.collect(s.user, b || {}, s.settled); },
     'POST /api/game/shop/upgrade'(req, b) { const {user} = gameAuth(req); return game.shopUpgrade(user, b || {}); },
     'POST /api/game/shop/unlock'(req, b) { const {user} = gameAuth(req); return game.shopUnlock(user, b || {}); },
