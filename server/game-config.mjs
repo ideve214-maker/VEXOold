@@ -219,15 +219,16 @@ export const GAME_CONFIG = {
   skillUpgrade: {material: 'partner_exp', costPerLevel: 10, maxLevel: 10}, // 技能升级费用材料（用户 2026-12-03 定：资质经验 → 伙伴经验；公式 10×当前级不变）
   // 人才升级（V1 稿 §二，用户 2026-12-03 定先建此系统再做晋升）：伙伴经验升人才等级 1–1000；每级费用 = 5 × 当前级（Lv.1→2 花 5、Lv.99→100 花 495；累计到 N 级 = 2.5×(N−1)×N，到 100 级 24,750、到 1000 级 2,497,500）；每级 +10 能力（abilityOf 已含）。
   talentLevelUp: {material: 'partner_exp', costPerLevel: 5, maxLevel: 1000},
-  // 人才晋升（用户 2026-12-03 13:24 表，V3 §14；主聊 2026-12-03 转用户定：不卡人才等级，100/150/……/700 是步名不是门；700 不是终点，表先做到 700）：
-  // 每步耗衣服/裤子/鞋子碎片各 ×N（同档同数）；400 级那步起每步另要录用通知 ×1（共 7 张）+ 伙伴经验 5×步级（400 步 2,000、450 步 2,250、500 步 2,500、550 步 2,750、600 步 3,000、650 步 3,250、700 步 3,500——按 V1 升级口径“在该级升一级的价”定，主聊授权后端定）；每晋升 1 次 +500 能力（abilityOf 已含）。
-  talentPromote: {steps: [
-    {step: 100, tier: 'low', count: 1}, {step: 150, tier: 'low', count: 3}, {step: 200, tier: 'low', count: 10},
-    {step: 250, tier: 'mid', count: 1}, {step: 300, tier: 'mid', count: 3}, {step: 350, tier: 'mid', count: 10},
-    {step: 400, tier: 'high', count: 1, hireNotice: 1, partnerExp: 2000}, {step: 450, tier: 'high', count: 3, hireNotice: 1, partnerExp: 2250}, {step: 500, tier: 'high', count: 10, hireNotice: 1, partnerExp: 2500},
-    {step: 550, tier: 'elite', count: 1, hireNotice: 1, partnerExp: 2750}, {step: 600, tier: 'elite', count: 3, hireNotice: 1, partnerExp: 3000}, {step: 650, tier: 'elite', count: 10, hireNotice: 1, partnerExp: 3250},
-    {step: 700, tier: 'divine', count: 1, hireNotice: 1, partnerExp: 3500},
-  ]},
+  // 人才升级里程碑（用户 2026-12-03 13:24 表，V3 §14；主聊纠正：晋升就是升级，一个系统——里程碑并进升级口，不另做晋升口；700 不是终点，表先做到 700）：
+  // 升到里程碑那一级本身就要碎片（99→100 就要，不是到了 100 级之后再要）；每步耗衣服/裤子/鞋子碎片各 ×N（同档同数）；400 级那步起每步另要录用通知 ×1（共 7 张）；伙伴经验就是正常升级费（5×当前级），里程碑不另收。
+  // 每过一个里程碑能力 +500（正常 +10 之外；promotions 列计数里程碑数，abilityOf 已含 promotions×500）。
+  talentMilestones: [
+    {level: 100, tier: 'low', count: 1}, {level: 150, tier: 'low', count: 3}, {level: 200, tier: 'low', count: 10},
+    {level: 250, tier: 'mid', count: 1}, {level: 300, tier: 'mid', count: 3}, {level: 350, tier: 'mid', count: 10},
+    {level: 400, tier: 'high', count: 1, hireNotice: 1}, {level: 450, tier: 'high', count: 3, hireNotice: 1}, {level: 500, tier: 'high', count: 10, hireNotice: 1},
+    {level: 550, tier: 'elite', count: 1, hireNotice: 1}, {level: 600, tier: 'elite', count: 3, hireNotice: 1}, {level: 650, tier: 'elite', count: 10, hireNotice: 1},
+    {level: 700, tier: 'divine', count: 1, hireNotice: 1},
+  ],
   // 碎片兑换（20:1 只往上，拆解以后再出）：同件同档 20 个合 1 个上一档（低→中→高→特级→神级；神级无上档不可兑）。
   fragmentSynthesize: {rate: 20, tiers: ['low', 'mid', 'high', 'elite', 'divine'], pieces: ['outfit', 'pants', 'shoes']},
   // 伙伴升星：星级 1-5；升星消耗 = 档位升星碎片 × 当前星（黑铁升满 5 星共 100、皇冠共 1,000）
