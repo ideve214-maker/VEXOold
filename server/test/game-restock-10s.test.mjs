@@ -105,11 +105,18 @@ test('tapCount 星级（进货局）：40→3★4 箱、25→2★、10→1★、
   assert.equal(r9.stars, 0);
   assert.equal(r9.boxes_received, 1);
   assert.equal(r9.stock_hours, 3);
-  // 防刷：tapCount 150 按 100 封顶 → 3★（done 只传 60 满足分数校验上限）
-  const r150 = await restock(u.tok, u.uid, {done: 60}, 150);
+  // 防刷：tapCount 150 按 100 封顶 → 3★（done 100 钉死 stock maxActions=100：live 验抓到旧 60 会把 61–100 点的合法局 400 掉）
+  const r150 = await restock(u.tok, u.uid, {done: 100}, 150);
   assert.equal(r150.stars, 3);
   assert.equal(r150.tap_count, 100, '封顶 100');
   assert.equal(r150.boxes_received, 4);
+  // 上限边界：done 101 超 maxActions → 400 INVALID_SCORE
+  db().prepare('UPDATE game_shop_stock SET stock_hours=0 WHERE user_id=? AND shop_key=?').run(u.uid, 'supermarket');
+  const rs101 = await call('POST', '/api/game/shop/restock', {shop_key: 'supermarket', idem_key: idem()}, u.tok);
+  assert.equal(rs101.s, 200, JSON.stringify(rs101.j));
+  const f101 = await call('POST', '/api/game/minigame/finish', {session_id: rs101.j.session_id, ops_summary: {done: 101, errors: 0, max_combo: 0}, score_claim: 10100, tapCount: 101, idem_key: idem()}, u.tok);
+  assert.equal(f101.s, 400, JSON.stringify(f101.j));
+  assert.equal(f101.j.error.code, 'INVALID_SCORE', JSON.stringify(f101.j));
   // 正确率：40 正确 + 50 放错 = 44% < 50% → 0★（分数 2500 本会是 2★）
   const rAcc = await restock(u.tok, u.uid, {done: 40, errors: 50}, 40);
   assert.equal(rAcc.stars, 0, JSON.stringify(rAcc));
