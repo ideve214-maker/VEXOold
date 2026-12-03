@@ -4051,9 +4051,11 @@ export function createGame(db, {now, audit}) {
   // 单次升 1 级（与身份升级同口径）。只对人才，不对艺人。
   // ---- 人才升级（V1 稿 §二 + 用户 2026-12-03 13:24 表，V3 §14；主聊纠正：晋升就是升级，一个系统——里程碑并进升级口，不另做晋升口）：
   // 伙伴经验升人才等级 1–1000，一级一级升；每级费用 = 5 × 当前级（Lv.1→2 花 5、Lv.99→100 花 495；累计到 N 级 = 2.5×(N−1)×N）；每级 +10 能力。
-  // 升到里程碑那一级本身就要碎片（99→100 就要低各 ×1，不是到了 100 级之后再要）：100/150/200 步低 ×1/×3/×10，250/300/350 步中 ×1/×3/×10，
-  // 400/450/500 步高 ×1/×3/×10，550/600/650 步特级 ×1/×3/×10，700 步神级 ×1；400 级那步起另要录用通知 ×1（共 7 张）。
-  // 每过一个里程碑能力 +500（正常 +10 之外；promotions 列计数里程碑数，abilityOf 已含 promotions×500）。只对人才，不对艺人。
+  // 里程碑是等级上限（主聊再纠正：不是升到里程碑那级要碎片，是升过里程碑那级要碎片）：1–100 级只花伙伴经验，100 级封顶；
+  // 从 100 级升到 101 级才要低各 ×1；150→151 低各 ×3，200→201 低各 ×10；250→251 中各 ×1，300→301 中各 ×3，350→351 中各 ×10；
+  // 400→401 高各 ×1 + 录用通知 ×1，450→451 高各 ×3 + 录用通知 ×1，500→501 高各 ×10 + 录用通知 ×1；
+  // 550→551 特级各 ×1 + 录用通知 ×1，600→601 特级各 ×3 + 录用通知 ×1，650→651 特级各 ×10 + 录用通知 ×1；700→701 神级各 ×1 + 录用通知 ×1。
+  // 每突破一个里程碑能力 +500（正常 +10 之外；promotions 列计数突破的里程碑数，abilityOf 已含 promotions×500）。只对人才，不对艺人。
   function talentLevelUp(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
@@ -4064,7 +4066,8 @@ export function createGame(db, {now, audit}) {
       const cur = row.talent_level || 1;
       if (cur >= CFG.talentLevelUp.maxLevel) fail(400, 'TALENT_MAXED', '人才等级已满级');
       const next = cur + 1;
-      const milestone = CFG.talentMilestones.find(m => m.level === next) || null;
+      // 里程碑是等级上限：当前级是里程碑（100/150/……/700）时，升过它（到下一级）才要碎片/录用通知；升到它本身只要伙伴经验。
+      const milestone = CFG.talentMilestones.find(m => m.level === cur) || null;
       const cost = CFG.talentLevelUp.costPerLevel * cur;
       const fragKeys = milestone ? CFG.fragmentSynthesize.pieces.map(p => `${p}_${milestone.tier}`) : [];
       // 先校验里程碑费用（碎片/录用通知不足时不扣伙伴经验；写事务失败也会整体回滚）
