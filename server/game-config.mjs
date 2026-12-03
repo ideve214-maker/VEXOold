@@ -713,7 +713,7 @@ export const GAME_CONFIG = {
     {sku: 'pack_2988', priceVb: 30, contents: {diamond: 2988, cash: 120000, reputation: 200, materials: {lottery_ticket: 25, star_shard: 30, freshness: 30}}},
     {sku: 'pack_3988', priceVb: 40, contents: {diamond: 3988, cash: 200000, reputation: 300, materials: {lottery_ticket: 35, star_shard: 45, freshness: 40}, title: '璀璨店长'}},
   ],
-  // 商城新增 V1（2026-12-02，主聊派单，全按建议值）：钻石礼包 6 档 + 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 15 件。
+  // 商城新增 V1（2026-12-02，主聊派单，全按建议值）：钻石礼包 6 档 + 录用通知限量 1 件（100 钻石/张，每周 1 张，V3 §14 ④，2026-12-03 用户“加上，不用问”）+ 商战商城 12 件 + 会馆商城 21 件 + 宴会商城 15 件。
   // 与前端 mock.js 的 DIAMOND_PACKS / WAR_SHOP / GUILD_SHOP / BANQUET_SHOP 一字不差（sku/价格/内容/限购/解锁级），
   // 后端是唯一真源，前端商城页/会馆页/宴会页都读同一批配置，不各自抄一份。
   // 价格字段名即货币：price_diamond（扣 profile.diamond）、price_war_coin（扣 war_coin 材料）、
@@ -743,6 +743,10 @@ export const GAME_CONFIG = {
       contents: {cash: 1250000, materials: {lottery_ticket: 100, star_shard: 250, random_material: 100, starup_fragment: 50, charm_fragment: 25, talent_fragment: 12, toolbox: 1},
                   title: {name: '钻石大亨', days: 30}},
       limit: {period: 'daily', count: 1}},
+    // 录用通知限量（V3 §14 ④）：主商城钻石页 100 钻石/张，每周 1 张；与商战/会馆两路同价不同币。
+    {sku: 'mall_hire_notice_1', name: '录用通知 ×1', price_diamond: 100,
+      contents: {materials: {hire_notice: 1}},
+      limit: {period: 'weekly', count: 1}},
   ],
   // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
   perfumeShop: [
@@ -1100,9 +1104,9 @@ export const GAME_CONFIG = {
   // 所以先定义一份再深拷贝三份（每榜独立数组 + 独立档位对象，改一榜不影响另两榜）。
   leaderboardRewards: (() => {
     const pub = [
-      {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, title: '商场之星'},
-      {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60},
-      {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30},
+      {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, hire_notice: 3, title: '商场之星'},
+      {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60, hire_notice: 2},
+      {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30, hire_notice: 1},
       {maxRank: 20, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 10},
       {maxRank: 50, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 2},
       {maxRank: 100, diamond: 50, lottery_ticket: 1, war_coin: 50},
@@ -1119,9 +1123,9 @@ export const GAME_CONFIG = {
       popularityBeyond: {cash: 10000},
       incomeBeyond: {cash: 10000},
       friends: [
-        {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100},
-        {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60},
-        {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30},
+        {maxRank: 1, diamond: 100, lottery_ticket: 3, vb: 100, hire_notice: 3},
+        {maxRank: 3, diamond: 50, lottery_ticket: 2, vb: 60, hire_notice: 2},
+        {maxRank: 10, diamond: 20, lottery_ticket: 1, vb: 30, hire_notice: 1},
         {maxRank: 20, vb: 10},
         {maxRank: 50, vb: 2},
         {maxRank: 100, diamond: 10},
