@@ -1991,7 +1991,7 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'GET /api/game/profile'(req) { const s = gameAuth(req); return game.profile(s.user, s.settled); },
     'GET /api/game/state'(req) { const {user} = gameAuth(req); return game.state(user); },
     'GET /api/game/backpack'(req) { const {user} = gameAuth(req); return game.backpack(user); },
-    'GET /api/game/levels'(req) { const {user} = gameAuth(req); return game.levels(user); },
+    'GET /api/game/levels'(req) { const {user} = gameAuth(req); const q = req.query || {}; return game.levels(user, q.lv, q.chapter); },
     'GET /api/game/mall'(req) { const {user} = gameAuth(req); return game.mall(user); },
     'POST /api/game/mall/upgrade'(req, b) { const {user} = gameAuth(req); return game.mallUpgrade(user, b || {}); },
     'POST /api/game/levels/press'(req, b) { const {user} = gameAuth(req); return game.levelsPress(user, b || {}); },
