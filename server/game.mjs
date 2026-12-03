@@ -3749,11 +3749,11 @@ export function createGame(db, {now, audit}) {
         const shop = q.shop.get(user.id, shopKey);
         if (!shop) fail(400, 'SHOP_LOCKED', '店铺未解锁');
         if (def.domain !== CFG.shops[shopKey].domain) fail(400, 'DOMAIN_MISMATCH', '专精领域与店铺不符，只能派到同领域店铺');
-        if (row.on_leave) fail(400, 'STAFF_ON_LEAVE', '伙伴休假中，先复工再派工');
+        if (row.on_leave) fail(400, 'STAFF_ON_LEAVE', '伙伴休假中，先复工再派驻');
         const others = q.staffInShop.all(user.id, shopKey).filter(s => s.staff_key !== staffKey);
-        if (others.length >= CFG.staffSlots) fail(400, 'SHOP_SLOTS_FULL', '该店派工位已满');
+        if (others.length >= CFG.staffSlots) fail(400, 'SHOP_SLOTS_FULL', '该店派驻位已满');
         const needLevel = CFG.slotUnlockLevels[others.length];
-        if (p.level < needLevel) fail(400, 'SLOT_LOCKED', `第 ${others.length + 1} 个派工位在身份 ${needLevel} 级开放`);
+        if (p.level < needLevel) fail(400, 'SLOT_LOCKED', `第 ${others.length + 1} 个派驻位在身份 ${needLevel} 级开放`);
         // 同店 = 正在该店，或取消派驻前就在该店（last_shop_key）；派回恢复原 assigned_at（当日 +1 也不重计）。
         const sameShop = row.assigned_shop_key === shopKey || row.last_shop_key === shopKey;
         const keepAt = row.assigned_shop_key === shopKey ? row.assigned_at : (row.last_assigned_at || now());
