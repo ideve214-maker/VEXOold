@@ -1,5 +1,5 @@
 /**
- * 管理端广告文案 / AI 接口 / 2.0 接口的轻量调用层。
+ * 管理端 AI 助手 / 广告文案 / 2.0 接口的轻量调用层。
  * 路径都登记在 backend.ts 的 DEFAULT_ENDPOINT_MAP 里（以 admin 开头，401 会回到登录页）。
  * 只展示服务器返回的真实数据，不做任何本地假数据。
  */
@@ -31,9 +31,19 @@ export async function call<T = Record<string, unknown>>(
     ok: false,
     status: res.status,
     code,
-    error: missing && name.startsWith("adminAiPersonas") ? NEEDS_SERVER_UPDATE : missing && /^adminAi(Quota|Provider)/.test(name) ? "服务器还没有更新到支持 AI 额度和服务商切换的版本" : missing && name.startsWith("adminAi") ? "服务器还没有更新到支持这个功能的版本" : readErrorMessage(res.json, res.error || "请求失败"),
+    error: missing && name.startsWith("adminAiPersonas") ? NEEDS_SERVER_UPDATE : missing && /^adminAi(Quota|Provider)/.test(name) ? "服务器还没有更新到支持 AI 额度和服务商切换的版本" : missing && name.startsWith("adminAi") ? "服务器还没有更新到带 AI 助手的版本" : readErrorMessage(res.json, res.error || "请求失败"),
   };
 }
+
+export type AiPending = { id: string; tool: string; summary: string; status: string; createdAt: number; expiresAt: number };
+export type AiChatReply = { reply: string; pending: AiPending | null; tools?: string[]; executed?: boolean; cancelled?: boolean; result?: unknown };
+export type AiStatus = { configured: boolean; provider: string; model: string; pendingTtlMs: number; tools: { read: string[]; write: string[] } };
+
+export const aiStatus = () => call<AiStatus>("adminAiStatus");
+export const aiChat = (text: string, history: { role: "user" | "assistant"; content: string }[], pendingId?: string) =>
+  call<AiChatReply>("adminAiChat", { body: { text, history, pendingId }, timeoutMs: 60000 });
+export const aiConfirm = (id: string) => call<AiChatReply>("adminAiConfirm", { body: { id }, timeoutMs: 30000 });
+export const aiCancel = (id: string) => call<AiChatReply>("adminAiCancel", { body: { id } });
 
 export type AdDirection = { id: number; name: string; prompt: string; preset: boolean };
 export type AdCampaign = { id: number; name: string; url: string; info: string; directionId: number | null; enabled: boolean; pageTitle: string; pageDesc: string; fetchedAt: number | null; fetchError: string | null };

@@ -89,7 +89,7 @@ export function AiModelCard({ effective, purposes }: { effective?: EffectiveMode
               <p>用资源包的模型先扣资源包，用完才扣现金。</p>
             </div>
           ) : (
-            <p className="mt-1 text-[12px] leading-4 text-muted">审帖（包括外部帖）和 AI 发帖都用这个模型。用资源包的模型先扣资源包，用完才扣现金。</p>
+            <p className="mt-1 text-[12px] leading-4 text-muted">审帖（包括外部帖）、AI 发帖和 AI 助手都用这个模型。用资源包的模型先扣资源包，用完才扣现金。</p>
           )}
           <div className="mt-2">
             <Field label="模型">

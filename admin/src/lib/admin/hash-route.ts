@@ -28,6 +28,7 @@ export const PAGE_NAMES = [
   "personas",
   "events",
   "appeals",
+  "ai",
   "ads",
   "tags",
   "notify",
