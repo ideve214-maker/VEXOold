@@ -2098,6 +2098,8 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/banquet/shop/buy'(req, b) { const {user} = gameAuth(req); return game.banquetShopBuy(user, b || {}); },
     'POST /api/game/series/exchange'(req, b) { const {user} = gameAuth(req); return game.seriesExchange(user, b || {}); },
     'POST /api/game/series/event/claim'(req, b) { const {user} = gameAuth(req); return game.seriesEventClaim(user, b || {}); },
+    // 活跃宝箱领取（活动系统 V1.2 §九第 3 条，#86）
+    'POST /api/game/activity/chest/claim'(req, b) { const {user} = gameAuth(req); return game.activityChestClaim(user, b || {}); },
     'POST /api/game/cards/exchange'(req, b) { const {user} = gameAuth(req); return game.cardsExchange(user, b || {}); },
     'GET /api/game/cards/exchange/list'(req) { const {user} = gameAuth(req); return game.exchangeList(user); },
     'POST /api/game/cards/exchange/talent'(req, b) { const {user} = gameAuth(req); return game.talentExchange(user, b || {}); },
