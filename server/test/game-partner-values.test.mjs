@@ -124,16 +124,17 @@ test('API 现场验：三家店 eps（委派全店吃、打理只吃本店、商
   const prof = await call('GET', '/api/game/profile', null, tok);
   assert.equal(prof.s, 200, JSON.stringify(prof.j));
   // 先只看快餐店：只有林小满（T2，apt 85）派驻，艺人安琪 1 档店加成 0。
-  // 0.5 × (1 + 委派 1.70% + 打理 0.85% + 商场 1%) = 0.51775（策划表 0.51 是不含商场 1% 的派生值）
+  // (30 + 2110/1000)/60 × (1 + 委派 1.70% + 打理 0.85% + 商场 1%) = 0.5541650833（人才项加入后，旧 0.51775 作废；2.3 羁绊 +100）
   let st = await call('GET', '/api/game/state', null, tok);
   assert.equal(st.s, 200, JSON.stringify(st.j));
   let eps = Object.fromEntries(st.j.shops.map(s => [s.shop_key, s.eps_per_sec]));
-  assert.ok(close(eps.fastfood, 0.51775), 'fastfood ' + eps.fastfood);
+  assert.ok(close(eps.fastfood, 0.5541650833333334), 'fastfood ' + eps.fastfood);
   // 再抽查两家：生鲜超市派刘文博（T2）、服装店派唐婉儿（T6，按 CFG 一侧）。
   // 注意委派全店都吃：三家店都吃到三个人的委派（林小满 1.70% + 刘文博 1.70% + 唐婉儿 2.90%），
   // 打理只吃本店（超市刘文博 0.85%、服装唐婉儿 1.45%），另加商场 1%。
-  // 超市：0.9 × (1 + 0.017 + 0.017 + 0.029 + 0.0085 + 0.01) = 0.97335
-  // 服装：1.5 × (1 + 0.017 + 0.017 + 0.029 + 0.0145 + 0.01) = 1.63125
+  // 人才总能力 4130/1000 = 4.13 进底数（三人各 2110/1010/1010，安琪羁绊 +100）。
+  // 超市：(54 + 4.13)/60 × (1 + 0.017 + 0.017 + 0.029 + 0.0085 + 0.01) = 1.04779325
+  // 服装：(90 + 4.13)/60 × (1 + 0.017 + 0.017 + 0.029 + 0.0145 + 0.01) = 1.70610625
   const now = Date.now();
   const db = srv.db;
   db.prepare('INSERT INTO game_shops(user_id,shop_key,level,unlocked_at,accrued_cash,accrued_updated_at) VALUES(?,?,?,?,?,?)')
@@ -147,6 +148,6 @@ test('API 现场验：三家店 eps（委派全店吃、打理只吃本店、商
   st = await call('GET', '/api/game/state', null, tok);
   assert.equal(st.s, 200, JSON.stringify(st.j));
   eps = Object.fromEntries(st.j.shops.map(s => [s.shop_key, s.eps_per_sec]));
-  assert.ok(close(eps.supermarket, 0.97335), 'supermarket ' + eps.supermarket);
-  assert.ok(close(eps.clothing, 1.63125), 'clothing ' + eps.clothing);
+  assert.ok(close(eps.supermarket, 1.0477932499999998), 'supermarket ' + eps.supermarket);
+  assert.ok(close(eps.clothing, 1.7061062499999995), 'clothing ' + eps.clothing);
 });
