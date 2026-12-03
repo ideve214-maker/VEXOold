@@ -4106,29 +4106,31 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // ---- 7. 伙伴升星（契约 V1.4 §C）：升星价 = 档位碎片 × 当前星（黑铁 10/星 … 皇冠 100/星）
+  // ---- 7. 伙伴升星（用户 2026-12-04 定：升星改吃卡，不吃碎片）：只有人才升星，艺人不升星（艺人无星级，后端无艺人升星口）。
+  // 升 1 星 = 1 张卡，flat，不按星级加价；卡种按人身份定（= 买这个人才时用的卡）：固定人（fixedCard，5 名）吃人资卡、
+  // 系列人（def.series）吃该系系列卡 1 张、其余吃星光卡。旧碎片升星（星光碎片 × 档 × 星、人才碎片 ×50/×100、升星碎片 ×15）全部作废。
   function staffStarup(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
+    const def = staffDef(staffKey);
+    if (!def) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+    const t = tierDef(def.tier);
+    const cardKey = def.fixedCard ? 'hr_card' : (def.series ? `series_card:${def.series}` : 'starlight_card');
+    const cardName = def.fixedCard ? '人资卡' : (def.series ? '系列卡' : '星光卡');
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const row = q.staffOne.get(user.id, staffKey);
       if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
       if (row.star >= CFG.starMax) fail(400, 'STAR_MAX', '伙伴已满星');
-      const def = staffDef(staffKey);
-      const t = def && tierDef(def.tier);
-      if (!t) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
-      const cost = t.starupShards * row.star;
-      addMaterial(user.id, 'star_shard', -cost);
+      if (matCount(user.id, cardKey) < 1) fail(400, 'CARD_SHORT', cardName + '不足');
+      addMaterial(user.id, cardKey, -1);
       q.updStaff.run(row.star + 1, row.assigned_shop_key, user.id, staffKey);
       recordLedger(user.id, 'staff_starup', staffKey, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
-      return {staff_key: staffKey, star: row.star + 1, tier: def.tier, tier_name: t.name, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
+      return {staff_key: staffKey, star: row.star + 1, tier: def.tier, tier_name: t.name, material: cardKey, cost: 1, cards_left: matCount(user.id, cardKey), sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
-      const def = staffDef(staffKey);
-      const t = def && tierDef(def.tier);
-      return {staff_key: staffKey, star: row ? row.star : 0, tier: def ? def.tier : null, tier_name: t ? t.name : null, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
+      return {staff_key: staffKey, star: row ? row.star : 0, tier: def.tier, tier_name: t.name, material: cardKey, cost: 1, cards_left: matCount(user.id, cardKey), sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
@@ -5698,35 +5700,6 @@ export function createGame(db, {now, audit}) {
     });
   }
 
-  // 人才碎片低阶升星（设计 §四）：1 星升 2 星人才碎片 ×50、2 星升 3 星 ×100；
-  // 3 星升 4 星、4 星升 5 星用升星碎片 ×15/次（设计只写了 4→5 用升星碎片，3→4 按 item-usage-v1.md“升星碎片 ×15/次”同价，后端推断）。
-  function fragmentStarup(user, b = {}) {
-    const idemKey = reqIdem(b);
-    const staffKey = reqStr(b, 'staff_key');
-    return writeOp(user.id, idemKey, () => {
-      ensureProfile(user.id);
-      const row = q.staffOne.get(user.id, staffKey);
-      if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
-      if (row.star >= CFG.starMax) fail(400, 'STAR_MAX', '伙伴已满星');
-      const def = staffDef(staffKey);
-      const t = def && tierDef(def.tier);
-      if (!t) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
-      const cur = row.star;
-      const material = cur <= 2 ? 'talent_fragment' : 'starup_fragment';
-      const cost = cur <= 2 ? CFG.fragmentStarup.talentFragment[cur] : CFG.fragmentStarup.starupFragment;
-      addMaterial(user.id, material, -cost); // 不足 → 400 INSUFFICIENT_MATERIAL
-      q.updStaff.run(cur + 1, row.assigned_shop_key, user.id, staffKey);
-      recordLedger(user.id, 'staff_starup_fragment', staffKey, idemKey);
-      const after = q.staffOne.get(user.id, staffKey);
-      return {staff_key: staffKey, star: cur + 1, tier: def.tier, tier_name: t.name, material, cost, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
-    }, () => {
-      const row = q.staffOne.get(user.id, staffKey);
-      const def = staffDef(staffKey);
-      const t = def && tierDef(def.tier);
-      return {staff_key: staffKey, star: row ? row.star : 0, tier: def ? def.tier : null, tier_name: t ? t.name : null, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
-    });
-  }
-
   // 星光卡/魅力卡合成与分解（设计 §五）：50 星光碎片合 1 张星光卡、20 魅力碎片合 1 张魅力卡；分解同价返还。人资卡无合成/分解口。
   function cardSynthesize(user, b = {}) {
     const idemKey = reqIdem(b);
@@ -7216,7 +7189,7 @@ export function createGame(db, {now, audit}) {
     leaderboard, leaderboardRound, mailRead, mailClaim, leaderboardStartRound,
     seriesList, seriesExchange, seriesEventClaim, activityChestClaim, cardsExchange, seriesEventAdmin, seriesEventsList,
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
-    fragmentStarup, cardSynthesize, cardBreakdown, exchangeList,
+    cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, filmCastRead, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
