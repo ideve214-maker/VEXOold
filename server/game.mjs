@@ -4439,7 +4439,8 @@ export function createGame(db, {now, audit}) {
       const sessionId = randomUUID();
       const seed = randomInt(1, 2147483647);
       const t = now();
-      sessions.set(sessionId, {userId: user.id, gameKey, shopKey, purpose: 'play', seed, createdAt: t, expiresAt: t + CFG.sessionTtlMs});
+      // cook 不限时：session 不设过期（expiresAt = Infinity；结算与清扫的比较对 Infinity 天然成立，用户 2026-12-04 定快餐 V1.2）
+      sessions.set(sessionId, {userId: user.id, gameKey, shopKey, purpose: 'play', seed, createdAt: t, expiresAt: gameKey === 'cook' ? Infinity : t + CFG.sessionTtlMs});
       const playedToday = q.todayCountByShop.get(user.id, shopKey, shanghaiDayStart(t)).n;
       const doublePerDay = cardPerk(user.id, 'doublePerDay', CFG.doubleRewardPerDay);
       recordLedger(user.id, 'minigame_start', sessionId, idemKey);
