@@ -385,9 +385,9 @@ export const GAME_CONFIG = {
     {key: 'magnifier', name: '放大镜', kind: '扩建材料', icon: 'mat_magnifier.png', desc: '扩建材料，用于扩建店铺。'},
     {key: 'cheer_stick', name: '应援荧光棒', kind: '演出道具', icon: 'mat_lightstick.png', desc: '演出道具，用于艺人应援。'},
     {key: 'blueprint', name: '拓展图纸', kind: '扩建材料', icon: 'mat_blueprint.png', desc: '扩建材料，用于扩建店铺。'},
-    {key: 'perfume_common', name: '香水·普通', kind: '演出道具', icon: 'mat_perfume_common.png', desc: '演出道具，送给艺人提升魅力 +1。'},
-    {key: 'perfume_collection', name: '香水·典藏', kind: '演出道具', icon: 'mat_perfume_collection.png', desc: '演出道具，送给艺人提升魅力 +10。'},
-    {key: 'perfume_supreme', name: '香水·至臻', kind: '演出道具', icon: 'mat_perfume_supreme.png', desc: '演出道具，送给艺人提升魅力 +20。'},
+    {key: 'perfume_common', name: '香水·普通', kind: '演出道具', icon: 'mat_perfume_common.png', desc: '演出道具，送给艺人提升魅力 +10。'},
+    {key: 'perfume_collection', name: '香水·稀有', kind: '演出道具', icon: 'mat_perfume_collection.png', desc: '演出道具，送给艺人提升魅力 +100。'},
+    {key: 'perfume_supreme', name: '香水·典藏', kind: '演出道具', icon: 'mat_perfume_supreme.png', desc: '演出道具，送给艺人提升魅力 +200。'},
     {key: 'toolbox', name: '工具箱', kind: '扩建材料', icon: 'mat_toolbox.png', desc: '扩建材料，用于店铺装修。'},
     {key: 'furniture_coin', name: '家具币', kind: '货币', icon: 'mat_coin_furniture.png', desc: '用于购买家具装饰。'},
     {key: 'club_coin', name: '会馆币', kind: '货币', icon: 'mat_coin_club.png', locked: true, lockText: '未解锁', desc: '会馆货币，加入会馆后获得。'},
@@ -1310,11 +1310,11 @@ export const GAME_CONFIG = {
   // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
   perfumeShop: [
     {sku: 'perfume_common', name: '香水·普通', price_diamond: 10, contents: {materials: {perfume_common: 1}}, limit: {period: 'daily', count: 10}},
-    {sku: 'perfume_collection', name: '香水·典藏', price_diamond: 50, contents: {materials: {perfume_collection: 1}}, limit: {period: 'daily', count: 5}},
-    {sku: 'perfume_supreme', name: '香水·至臻', price_diamond: 100, contents: {materials: {perfume_supreme: 1}}, limit: {period: 'daily', count: 3}},
+    {sku: 'perfume_collection', name: '香水·稀有', price_diamond: 50, contents: {materials: {perfume_collection: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'perfume_supreme', name: '香水·典藏', price_diamond: 100, contents: {materials: {perfume_supreme: 1}}, limit: {period: 'daily', count: 3}},
   ],
-  // 香水使用加魅力（perfume-three-tiers-v1.md §一）：普通 +1、典藏 +10、至臻 +20，不限每天使用次数。
-  perfumeCharm: {perfume_common: 1, perfume_collection: 10, perfume_supreme: 20},
+  // 香水使用加魅力（perfume-system-design-v1.md V1.1 §一，香水是魅力唯一渠道）：普通 +10、稀有 +100、典藏 +200，不限每天使用次数。
+  perfumeCharm: {perfume_common: 10, perfume_collection: 100, perfume_supreme: 200},
   // 影视城商店胶卷（用户 2026-12-03 06:30 定⑥，P1 ②③ 影视城商店缺口补上）：花钞票买胶卷，500 钞票/张，每日限 20 张，无身份门。
   // 日限 20 张是用户 06:32 的纠正（原派单写 5 张，用户改 20 张）。
   filmCityShop: [
@@ -1472,8 +1472,8 @@ export const GAME_CONFIG = {
     {sku: 'banquet_exp_card_small_1', name: '小阅历卡 ×1', price_banquet_coin: 1000, contents: {materials: {exp_card_small: 1}}, limit: {period: 'daily', count: 10}},
     {sku: 'banquet_exp_card_large_1', name: '大阅历卡 ×1', price_banquet_coin: 5000, contents: {materials: {exp_card_large: 1}}, limit: {period: 'daily', count: 2}},
     {sku: 'banquet_perfume_common', name: '香水·普通', price_banquet_coin: 50, contents: {materials: {perfume_common: 1}}, limit: {period: 'daily', count: 10}},
-    {sku: 'banquet_perfume_collection', name: '香水·典藏', price_banquet_coin: 200, contents: {materials: {perfume_collection: 1}}, limit: {period: 'daily', count: 5}},
-    {sku: 'banquet_perfume_supreme', name: '香水·至臻', price_banquet_coin: 500, contents: {materials: {perfume_supreme: 1}}, limit: {period: 'daily', count: 3}},
+    {sku: 'banquet_perfume_collection', name: '香水·稀有', price_banquet_coin: 200, contents: {materials: {perfume_collection: 1}}, limit: {period: 'daily', count: 5}},
+    {sku: 'banquet_perfume_supreme', name: '香水·典藏', price_banquet_coin: 500, contents: {materials: {perfume_supreme: 1}}, limit: {period: 'daily', count: 3}},
     {sku: 'banquet_fish_small', name: '清蒸鲈鱼（小鱼）', price_diamond: 200, contents: {materials: {fish_small: 1}}, limit: {period: 'daily', count: 3}},
     {sku: 'banquet_wine_small', name: '桂花米酒（小酒）', price_diamond: 200, contents: {materials: {wine_small: 1}}, limit: {period: 'daily', count: 3}},
     {sku: 'banquet_gift_pack_small', name: '小档随礼礼包', price_diamond: 388, contents: {materials: {gift_pack_small: 1}}, limit: {period: 'daily', count: 2}},
