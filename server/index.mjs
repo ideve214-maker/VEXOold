@@ -2069,14 +2069,14 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/film/slots/unlock'(req, b) { const {user} = gameAuth(req); return game.filmSlotsUnlock(user, b || {}); },
     'POST /api/game/film/cast'(req, b) { const {user} = gameAuth(req); return game.filmCastRead(user, b || {}); },
     // 第三批 Q1–Q3 最小集（契约 §A36；Q4–Q7 路由延后）：人气 7 口 + 换装 5 口
-    'GET /api/game/popularity'(req, b) { const {user} = gameAuth(req); return game.popularityGet(user, b || {}); },
+    'GET /api/game/popularity'(req, b) { const {user} = gameAuth(req); return game.popularityGet(user, req.query || {}); },
     'POST /api/game/popularity/promo'(req, b) { const {user} = gameAuth(req); return game.popularityPromo(user, b || {}); },
     'POST /api/game/popularity/event'(req, b) { const {user} = gameAuth(req); return game.popularityEvent(user, b || {}); },
     'POST /api/game/popularity/gift'(req, b) { const {user} = gameAuth(req); return game.popularityGift(user, b || {}); },
     'POST /api/game/popularity/travel'(req, b) { const {user} = gameAuth(req); return game.popularityTravel(user, b || {}); },
     'POST /api/game/popularity/meet'(req, b) { const {user} = gameAuth(req); return game.popularityMeet(user, b || {}); },
     'POST /api/game/popularity/like'(req, b) { const {user} = gameAuth(req); return game.popularityLike(user, b || {}); },
-    'GET /api/game/outfit'(req, b) { const {user} = gameAuth(req); return game.outfitGet(user, b || {}); },
+    'GET /api/game/outfit'(req, b) { const {user} = gameAuth(req); return game.outfitGet(user, req.query || {}); },
     'POST /api/game/outfit/buy'(req, b) { const {user} = gameAuth(req); return game.outfitBuy(user, b || {}); },
     'POST /api/game/outfit/equip'(req, b) { const {user} = gameAuth(req); return game.outfitEquip(user, b || {}); },
     'POST /api/game/outfit/unequip'(req, b) { const {user} = gameAuth(req); return game.outfitUnequip(user, b || {}); },
@@ -2126,8 +2126,6 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/admin/game/leaderboard/rounds/:id/settle'(req, b) { const {admin} = adminAuth(req); return game.roundsSettle(admin, req.params.id, b || {}, ip(req)); },
     'GET /api/admin/game/grants'(req) { const {admin} = adminAuth(req); return game.grantsList(admin, req.query || {}); },
     'GET /api/admin/game/leaderboard/rewards'(req) { const {admin} = adminAuth(req); return game.rewardsRead(admin); },
-    'GET /api/admin/game/ai-pilot'(req) { const {admin} = adminAuth(req); return game.aiPilotStatus(admin); },
-    'POST /api/admin/game/ai-pilot'(req, b) { const {admin} = adminAuth(req); return game.aiPilotWrite(admin, b || {}, ip(req)); },
     'POST /api/admin/game/leaderboard/rewards'(req, b) { const {admin} = adminAuth(req); return game.rewardsWrite(admin, b || {}, ip(req)); },
     'GET /api/admin/game/dashboard'(req) { const {admin} = adminAuth(req); return game.dashboard(admin, req.query || {}); },
     'GET /api/admin/game/config'(req) { const {admin} = adminAuth(req); return game.configRead(admin, req.query || {}); },
@@ -2573,16 +2571,12 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
   // 2.0.6：AI 自动发布营销帖的定时器只在 ADMIN_AI_AUTO_ADS=1 时启动（默认不启动）；还要管理端开关打开才会真的搜索和发布。
   if (autoSched && adminAi.autoAds) adminAi.autoAds.start();
   if (autoSched && String((aiEnv || process.env).AI_PERSONAS || '') === '1') aiPersonas.start();
-  // 游戏 AI 会馆发言试点 V1（主聊 2026-12-03 03:29 定）：总闸环境开关 GAME_AI_SCHEDULER=1，
-  // 默认关；管理端开关 enabled 是运行开关。测试实例（:memory: 库，autoSched 为假）绝不启动。
-  if (autoSched && String(process.env.GAME_AI_SCHEDULER || '') === '1') game.startAiScheduler();
   const autoImport = importAuto != null ? !!importAuto
     : (dbPath !== ':memory:' && process.env.NOVA_IMPORT_AUTO !== '0' && !process.env.NODE_TEST_CONTEXT);
   if (autoImport) importFeed.start();
   const _close = server.close.bind(server);
   server.close = function(cb) {
     try { schedule.stop(); } catch {}
-    try { game.stopAiScheduler(); } catch {}
     try { adminAi.ads.stop(); } catch {}
     try { adminAi.autoAds && adminAi.autoAds.stop(); } catch {}
     try { importFeed.stop(); } catch {}
