@@ -146,22 +146,25 @@ export const GAME_CONFIG = {
     7: {name: '皇冠', aptitude: 165, wageCoef: 3.0, drawWeight: 1},
   },
   // 艺人 11 档（契约 §C2，艺人星级 V3，已批；档位决定拍戏收入档位序号 1–11 与店铺加成；
-  // 晋升条件 4 项同时满足才升（魅力 + 作品 + 星光碎片 + 钞票），一步一级不可跳级，手动点“晋升”才升；
+  // 晋升条件 4 项同时满足才升（魅力 + 作品 + 星光卡 + 钞票），一步一级不可跳级，手动点“晋升”才升；
   // 档位与星级可不同步：星级只看魅力自动升，档位要 4 条件全满足）
-  // filmBonusPct 保留在配置里、不乘进拍戏收入（主聊 2026-12-02 04:40 定：拍戏收入档位效果只用序号，再乘就是算两遍）；
-  // shopBonusPct 进 epsOf 的 +300% 池。
+  // 第三批 Q1（artist-training-final-design-v1.md V1.1 §一，2026-12-04 定稿）：星光碎片列改星光卡列
+  // （卡数 = 原碎片数 ÷ 50，50 碎片合 1 卡是现行合成口径 POST /api/game/cards/synthesize；升到宇宙级
+  // 合计 298 张卡 = 旧口径 14,900 碎片，总价不变）；6 档作品 60 部改 6 部 5 星（原 60 部是量级跳变）。
+  // 作品口径（H-3 修后）：works.count = 部数，works.minStars = 这几部作品的星级合计（取星最高的 N 部求和），
+  // 不再是“≥ minStars 星的作品部数”（单部最高 3 星，旧口径下 4 档以上永不可达）。
   artistTiers: {
-    1: {name: '新人', color: '蓝', charm: 0, works: null, starlight: 0, cash: 0, filmBonusPct: 0, shopBonusPct: 0},
-    2: {name: '新锐', color: '蓝紫', charm: 300, works: {count: 3, minStars: 2}, starlight: 100, cash: 50000, filmBonusPct: 10, shopBonusPct: 2},
-    3: {name: '明星', color: '紫', charm: 800, works: {count: 3, minStars: 3}, starlight: 200, cash: 100000, filmBonusPct: 20, shopBonusPct: 4},
-    4: {name: '当红', color: '紫橙', charm: 1800, works: {count: 3, minStars: 4}, starlight: 400, cash: 300000, filmBonusPct: 35, shopBonusPct: 6},
-    5: {name: '巨星', color: '橙', charm: 3500, works: {count: 3, minStars: 5}, starlight: 600, cash: 800000, filmBonusPct: 50, shopBonusPct: 8},
-    6: {name: '超巨星', color: '橙红', charm: 6000, works: {count: 60, minStars: 5}, starlight: 900, cash: 2000000, filmBonusPct: 70, shopBonusPct: 10},
-    7: {name: '传奇', color: '红', charm: 10000, works: {count: 5, minStars: 6}, starlight: 1200, cash: 5000000, filmBonusPct: 100, shopBonusPct: 12},
-    8: {name: '殿堂', color: '金', charm: 10000, works: {count: 3, minStars: 8}, starlight: 1500, cash: 5000000, filmBonusPct: 150, shopBonusPct: 15},
-    9: {name: '国家级', color: '金红', charm: 50000, works: {count: 10, minStars: 8}, starlight: 2000, cash: 10000000, filmBonusPct: 200, shopBonusPct: 18},
-    10: {name: '世界级', color: '金紫', charm: 100000, works: {count: 10, minStars: 9}, starlight: 3000, cash: 20000000, filmBonusPct: 250, shopBonusPct: 20},
-    11: {name: '宇宙级', color: '彩金', charm: 400000, works: {count: 10, minStars: 10}, starlight: 5000, cash: 50000000, filmBonusPct: 300, shopBonusPct: 25},
+    1: {name: '新人', color: '蓝', charm: 0, works: null, starlightCard: 0, cash: 0, filmBonusPct: 0, shopBonusPct: 0},
+    2: {name: '新锐', color: '蓝紫', charm: 300, works: {count: 3, minStars: 2}, starlightCard: 2, cash: 50000, filmBonusPct: 10, shopBonusPct: 2},
+    3: {name: '明星', color: '紫', charm: 800, works: {count: 3, minStars: 3}, starlightCard: 4, cash: 100000, filmBonusPct: 20, shopBonusPct: 4},
+    4: {name: '当红', color: '紫橙', charm: 1800, works: {count: 3, minStars: 4}, starlightCard: 8, cash: 300000, filmBonusPct: 35, shopBonusPct: 6},
+    5: {name: '巨星', color: '橙', charm: 3500, works: {count: 3, minStars: 5}, starlightCard: 12, cash: 800000, filmBonusPct: 50, shopBonusPct: 8},
+    6: {name: '超巨星', color: '橙红', charm: 6000, works: {count: 6, minStars: 5}, starlightCard: 18, cash: 2000000, filmBonusPct: 70, shopBonusPct: 10},
+    7: {name: '传奇', color: '红', charm: 10000, works: {count: 5, minStars: 6}, starlightCard: 24, cash: 5000000, filmBonusPct: 100, shopBonusPct: 12},
+    8: {name: '殿堂', color: '金', charm: 10000, works: {count: 3, minStars: 8}, starlightCard: 30, cash: 5000000, filmBonusPct: 150, shopBonusPct: 15},
+    9: {name: '国家级', color: '金红', charm: 50000, works: {count: 10, minStars: 8}, starlightCard: 40, cash: 10000000, filmBonusPct: 200, shopBonusPct: 18},
+    10: {name: '世界级', color: '金紫', charm: 100000, works: {count: 10, minStars: 9}, starlightCard: 60, cash: 20000000, filmBonusPct: 250, shopBonusPct: 20},
+    11: {name: '宇宙级', color: '彩金', charm: 400000, works: {count: 10, minStars: 10}, starlightCard: 100, cash: 50000000, filmBonusPct: 300, shopBonusPct: 25},
   },
   // 艺人星级表（契约 §C2，V3 §一：星级只看魅力自动升，无上限；1 星 100 → 15 星 3,000,000）
   artistStars: [100, 300, 600, 1000, 1500, 2500, 5000, 10000, 50000, 100000, 400000, 800000, 1500000, 2000000, 3000000],
@@ -388,6 +391,16 @@ export const GAME_CONFIG = {
     {key: 'club_coin', name: '会馆币', kind: '货币', icon: 'mat_coin_club.png', locked: true, lockText: '未解锁', desc: '会馆货币，加入会馆后获得。'},
     {key: 'war_coin', name: '商战币', kind: '货币', icon: 'mat_coin_business.png', locked: true, lockText: '3名人才开', desc: '商战货币，拥有 3 名人才开启商战后获得。'},
     {key: 'banquet_coin', name: '宴会币', kind: '货币', icon: 'mat_coin_banquet.png', locked: true, lockText: '30级开', desc: '宴会货币，办宴/随礼获得。'}, // 宴会币图标 mat_coin_banquet.png 尚未画（art/materials 里只有商战/会馆/家具币），待美术补；玩家未获得宴会币前不渲染，无破图
+    // 第三批新材料（artist-training-final-design-v1.md §八，设计 ID 101087–101089 建议值 + 特训券/声誉指数；
+    // 数字 ID 只作展示/备查，材料表只有字符串键。图标文件尚未画，走 FALLBACK_ICON，不崩）。
+    // 注意：最小集只含 Q1–Q3，Q4–Q7 的材料定义先随 patch 进表（无消费口前不产生经济影响，Q4–Q7 上服时直接用）；
+    // training_coin 不进表（H-5：与 live 的 train_coin 重名，培训室升级扣现成的 train_coin）。
+    {key: 'publicity_card', name: '宣传卡', kind: '材料', icon: 'mat_publicity_card.png', desc: '艺人宣传用，每次宣传消耗 1 张（Q2）。'},
+    {key: 'thread_advanced', name: '高级针线', kind: '材料', icon: 'mat_thread_advanced.png', desc: '服装升星用，可替代同名服装碎片（Q3）。'},
+    {key: 'blueprint_advanced', name: '高级设计蓝图', kind: '材料', icon: 'mat_blueprint_advanced.png', desc: '科技树终极节点用，每线第 5 节点消耗 1 张（Q6）。'},
+    {key: 'training_ticket', name: '特训券', kind: '材料', icon: 'mat_training_ticket.png', desc: '特训室选课用，每课 1–2 张（Q4）。'},
+    {key: 'reputation_index', name: '声誉指数', kind: '货币', icon: 'mat_reputation.png', desc: '特训室升级与高阶课程用，培训每次产出 +10（Q4）。'},
+    {key: 'skill_page_advanced', name: '高级技能残页', kind: '材料', icon: 'mat_skill_book_high.png', desc: '大师研修课随机奖励（Q4）。'},
     // 商城新增 V1（2026-12-02，主聊派单）：以下 24 种是钻石礼包/商战商城/会馆商城/宴会商城发放的材料，
     // 键/名/种/图标/描述与前端 mock.js MAT_DEFS 一字不差（前端 24 张真图标已就位，art/materials/ 512×512 RGBA）。
     {key: 'challenge_card', name: '挑战卡', kind: '材料', icon: 'mat_challenge_card.png', desc: '商战挑战用。'},
@@ -782,6 +795,54 @@ export const GAME_CONFIG = {
     charm: {material: 'charm_fragment', cost: 20, cardKey: 'charm_card'},
   },
   artistCharmAtTier: {1: 0, 2: 300, 3: 800, 4: 1800, 5: 3500, 6: 6000, 7: 10000, 8: 10000, 9: 50000, 10: 100000, 11: 400000}, // 艺人获得时魅力 = 档门槛值（V3 11 档，与 artistTiers 同值）
+  // ---- 第三批 Q1–Q3 最小集（artist-training-final-design-v1.md V1.1，2026-12-04 定稿；答案二原文见
+  // /home/hatch/workspace/user/files/-______________-20261203.docx，表号见各段注释）----
+  // Q2 人气值（§二）：7 来源 + 10 档表 + 每天掉 2% + 上限魅力×1.5 + 魅力×0.05% 拍戏收入。
+  // 档位加成按答案二 Table 3 逐档值（game.mjs popTierBonuses 查表；宣传/作品/店铺三项目前只展示、不生效，见契约 §A36）。
+  popularity: {
+    tiers: [0, 300, 1200, 4000, 12000, 35000, 100000, 300000, 800000, 2000000],
+    limits: {promo: 3, event: 3, gift: 20, travel: 5, meet: 1, like: 1},
+    // 拍戏给法人气（按剧本品质 D–S：D +50 / C +100 / B +175 / A +300 / S +500；剧本只有
+    // 小/中/大成本三档，映射 small→D、medium→C、big→B；A/S 无对应剧本，待剧本扩充——见报告口径缺口）。
+    filmGainByScript: {small: 50, medium: 100, big: 175},
+    promoGain: 20, promoCardCost: 1, eventMin: 80, eventMax: 300,
+    giftGain: {common: 15, fine: 50, luxury: 150},
+    travelGain: 45, travelEncounterEvery: 4, // 每 4 次旅游 1 次奇遇翻倍（mock 同口径，确定性可验；设计只说“奇遇翻倍”未给概率）
+    meetGain: 50, likeGain: 10,
+    decayPct: 2, capCharmMult: 1.5, charmFilmRate: 0.0005, // 魅力×0.05% 拍戏收入
+  },
+  // Q3 换装（§三）：4 槽 + 套装 + 升星 0→5。品质命名：普通/精致/典藏/至臻（设计定 B）。
+  // 白值与套装效果按答案二 Table 4，品质档映射：普通/稀有/史诗/传说 → 普通/精致/典藏/至臻。
+  outfits: {
+    slots: ['top', 'bottom', 'shoes', 'accessory'],
+    slotNames: {top: '上装', bottom: '下装', shoes: '鞋履', accessory: '配饰'},
+    qualities: [{tier: 1, key: 'common', name: '普通'}, {tier: 2, key: 'fine', name: '精致'}, {tier: 3, key: 'epic', name: '典藏'}, {tier: 4, key: 'legend', name: '至臻'}],
+    // 单件白值（答案二 Table 4）：上装主魅力/下装主人气/鞋履主宣传效率/配饰双维综合。
+    white: {
+      1: {top: {charm: 150, worksPct: 3}, bottom: {popularity: 100, worksPct: 3}, shoes: {promoEffPct: 4, worksPct: 2}, accessory: {charm: 80, popularity: 80, bondPct: 1}},
+      2: {top: {charm: 600, worksPct: 8}, bottom: {popularity: 400, worksPct: 8}, shoes: {promoEffPct: 10, worksPct: 6}, accessory: {charm: 350, popularity: 350, bondPct: 3}},
+      3: {top: {charm: 2500, worksPct: 18}, bottom: {popularity: 1600, worksPct: 18}, shoes: {promoEffPct: 20, worksPct: 15}, accessory: {charm: 1500, popularity: 1500, bondPct: 7}},
+      4: {top: {charm: 10000, worksPct: 35}, bottom: {popularity: 6500, worksPct: 35}, shoes: {promoEffPct: 35, worksPct: 30}, accessory: {charm: 6000, popularity: 6000, bondPct: 15}},
+    },
+    // 套装效果（答案二 Table 4）：2 件加双维白值、4 件加作品收益。
+    setBonus: {
+      1: {two: {charm: 300, popularity: 200}, four: {worksPct: 10}},
+      2: {two: {charm: 1200, popularity: 800}, four: {worksPct: 25}},
+      3: {two: {charm: 5000, popularity: 3500}, four: {worksPct: 55}},
+      4: {two: {charm: 20000, popularity: 15000}, four: {worksPct: 110}},
+    },
+    sets: [
+      {key: 'urban', name: '都市丽人', profession: null}, // 通用套：任何艺人/人才可穿，全额套装效果
+      {key: 'director', name: '名导风范', profession: 'entertainment'}, // 职业套：文娱
+      {key: 'tycoon', name: '商业巨擘', profession: 'business'}, // 职业套：商业
+      {key: 'maker', name: '匠心制造', profession: 'craft'}, // 职业套：制造
+    ],
+    professionMult: 1.35, // 职业套装对匹配职业 ×1.35
+    fourQualitySetsWorksPct: 3, // 集齐 4 品质各 1 套 +3% 拍戏收入（按拥有计：每品质各有 1 套完整 4 件）
+    starWhiteMultPerStar: 0.20, // 每星单件白值 +20%，5 星即 ×2.0
+    starCost: [20, 40, 80, 150, 300], // 升到 1/2/3/4/5 星的消耗（同名碎片或高级针线，答案二 §3.2）
+    buyCost: {1: {cash: 50000}, 2: {diamond: 300}}, // 商店购买：普通 5 万钞票、精致 300 钻；典藏/至臻不卖（碎片合成/活动掉落，待做）
+  },
   seriesConfig: [
     {id: 'zhiyeliren', name: '职业丽人', fragmentId: 101033, members: [
       {key: 'suqing', kind: 'staff', name: '苏晴', tier: 4},
@@ -1156,6 +1217,13 @@ export const GAME_CONFIG = {
     {sku: 'mall_skill_book_high_1', name: '高级技能本 ×1', price_diamond: 50,
       contents: {materials: {skill_book_high: 1}},
       limit: {period: 'daily', count: 2}},
+  ],
+  // 宣传卡商城（第三批 Q2，设计 §十⑤ 用户定：主商城 10 钻/张、日限 100 张；人气宣传口的来源之一，
+  // 另一路是每日任务每完成 1 个给 2 张，见 taskClaim）。
+  publicityShop: [
+    {sku: 'mall_publicity_card_1', name: '宣传卡 ×1', price_diamond: 10,
+      contents: {materials: {publicity_card: 1}},
+      limit: {period: 'daily', count: 100}},
   ],
   // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
   perfumeShop: [
