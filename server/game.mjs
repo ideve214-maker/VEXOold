@@ -6925,11 +6925,11 @@ export function createGame(db, {now, audit}) {
       },
       apply: (key, value) => { CFG[key] = value; },
     },
-    // 系列活动任务目录（目录 V1.3 §六）：key 是 task_key，value 是 {target?, enabled?}（只改其中几项也行）；
+    // 系列活动任务目录（目录 V1.3 §六）：key 是 task_key，value 是 {title（只读显示，取 CFG 里的中文标题）, target?, enabled?}（只改其中几项也行）；
     // 覆盖存在 cfgStore，运行时按任务合并读（seriesEventTaskOverride），apply 不另存内存态；
-    // task_key、任务名、检查源写死在代码里，管理端改不了（改了后端不会查）。
+    // task_key、任务名、检查源写死在代码里，管理端改不了（改了后端不会查）；title 只读显示，写口不认（validate 只认 target/enabled）。
     series_event_tasks: {
-      defaults: () => Object.fromEntries(CFG.seriesEventTasks.map(t => [t.key, {target: t.target, enabled: true}])),
+      defaults: () => Object.fromEntries(CFG.seriesEventTasks.map(t => [t.key, {title: t.title, target: t.target, enabled: true}])),
       validate: (key, value) => {
         if (!CFG.seriesEventTasks.some(t => t.key === key)) fail(400, 'BAD_CONFIG', `未知系列任务 ${key}`);
         if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'BAD_CONFIG', 'series_event_tasks 值须为对象');
