@@ -3265,15 +3265,16 @@ export function createGame(db, {now, audit}) {
       const partnerExp = f.level * frt.trainPartnerExpPerLevel;
       addMaterial(user.id, 'partner_exp', partnerExp);
       // ④只加培训产出（心得经验/培训经验/培训币），不加培训给的伙伴经验（按压给的也不加）；产出为整数时向下取整。
-      // 注：三产出基数目前都是 1，×1.03–1.30 向下取整恒为 1——加成按公式算但暂时看不见，见契约 §A20。
+      // 注：心得经验/培训币基数仍是 1，×1.03–1.30 向下取整恒为 1——加成按公式算但暂时看不见，见契约 §A20；
+      // 培训经验基数已提为 100（B 方案，用户 2026-12-04 定：1 级房间 105、10 级 150，加成看得见）。
       const trainGain = (n) => Math.floor(n * (1 + special4Pct));
-      addMaterial(user.id, 'school_exp', trainGain(1));
+      addMaterial(user.id, 'school_exp', trainGain(100));
       addMaterial(user.id, 'insight_exp', trainGain(1));
       addMaterial(user.id, 'train_coin', trainGain(1));
-      // 第三批 Q4 培训室放大：培训经验 ×(1 + 5%×级)——注意基数 1 向下取整后增量为 0（已接线、取整后不可见，见报告）
+      // 第三批 Q4 培训室放大：培训经验 ×(1 + 5%×级)——基数 100：1 级房间 105（+5 可见）、10 级 150
       const roomBonusPct = trainingRoomBonusPct(user.id);
-      const schoolExpGain = Math.floor(trainGain(1) * (1 + roomBonusPct / 100));
-      if (schoolExpGain > trainGain(1)) addMaterial(user.id, 'school_exp', schoolExpGain - trainGain(1));
+      const schoolExpGain = Math.floor(trainGain(100) * (1 + roomBonusPct / 100));
+      if (schoolExpGain > trainGain(100)) addMaterial(user.id, 'school_exp', schoolExpGain - trainGain(100));
       // 第三批 Q4 声誉指数：每次培训 +10（与培训经验/心得经验/培训币同口径）
       grantTrainingReputation(user.id);
       const progress = Math.min(frt.progressPerLevel, (f.progress || 0) + (f.workers || 0));
