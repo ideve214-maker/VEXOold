@@ -2513,11 +2513,13 @@ export function createGame(db, {now, audit}) {
         const def = staffDef(r.staff_key) || {};
         const t = def.tier ? CFG.talentTiers[def.tier] : null;
         const tn = talentNextInfo(r.talent_level || 1); // 下一级升级费用（人才 UI 读；1000 级满级时 next_cost 为 null）
+        const starupKey = starupCardKey(def, r.obtained_via); // 升星卡种（与升星口同一口径；2026-12-04 一号要 state() 里直接读）
         return {
           staff_key: r.staff_key, name: def.name || r.staff_key, shop: def.shop || null, specialty: def.specialty || null,
           domain: def.domain || null, tier: def.tier || null, tier_name: t ? t.name : null,
           aptitude: t ? t.aptitude : null, wage_coef: t ? t.wageCoef : null,
           star: r.star, assigned_shop_key: r.assigned_shop_key, obtained_via: r.obtained_via,
+          starup_card: {key: starupKey, name: starupCardName(def, r.obtained_via), balance: matCount(user.id, starupKey)}, // 升星卡种 + 余额（余额与升星口扣卡同一口径 matCount；系列卡 key 为 series_card:<系列>）
           dispatch_level: r.dispatch_level || 0,
           talent_level: r.talent_level || 1,
           next_cost: tn.next_cost, next_milestone: tn.next_milestone,
@@ -5942,7 +5944,7 @@ export function createGame(db, {now, audit}) {
       const def = CFG.artistRoster.find(x => x.key === a.artist_key);
       const t = CFG.artistTiers[a.tier] || CFG.artistTiers[1];
       return {artist_key: a.artist_key, name: def ? def.name : a.artist_key, tier: a.tier, tier_name: t.name,
-        charm: a.charm, stars: starsOf(a.charm), works_count: q.worksCountByArtist.get(user.id, a.artist_key).n};
+        charm: a.charm, stars: starsOf(a.charm), starup_card: null, works_count: q.worksCountByArtist.get(user.id, a.artist_key).n}; // 艺人无升星：starup_card 恒 null（与 state() 人才行统一字段名，前端可直读）
     });
     const works = q.worksByUser.all(user.id).map(w => ({work_id: w.id, artist_key: w.artist_key, script_key: w.script_key,
       stars: w.stars, income: w.income, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}));
