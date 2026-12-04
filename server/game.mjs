@@ -113,7 +113,7 @@ export function createGame(db, {now, audit}) {
     // 特训每日计数（迁移 095，用户 23:44 决定⑦：每人每天 5 次；按上海日记数）
     trainingGet: db.prepare('SELECT used FROM game_training_daily WHERE user_id=? AND day_key=?'),
     trainingBump: db.prepare('INSERT INTO game_training_daily(user_id,day_key,used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET used=used+1'),
-    // 第三批 Q1–Q3 最小集（迁移 113，契约 §A36；Q4–Q7 的语句随代码延后，表仍在迁移里）
+    // 第三批 Q1–Q3 最小集（迁移 113，契约 §A36；Q4/Q6/Q7 的语句均已随各自代码落地；Q5 独立端点版作废，无语句）
     popGet: db.prepare('SELECT * FROM game_popularity WHERE user_id=? AND artist_key=?'),
     popIns: db.prepare('INSERT INTO game_popularity(user_id,artist_key,value,used_promo,used_event,used_gift,used_travel,used_meet,used_like,used_date,last_decay_date) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,artist_key) DO NOTHING'),
     popUpd: db.prepare('UPDATE game_popularity SET value=?,used_promo=?,used_event=?,used_gift=?,used_travel=?,used_meet=?,used_like=?,used_date=?,last_decay_date=? WHERE user_id=? AND artist_key=?'),
@@ -121,7 +121,29 @@ export function createGame(db, {now, audit}) {
     outfitOne: db.prepare('SELECT * FROM game_outfits WHERE user_id=? AND id=?'),
     outfitIns: db.prepare('INSERT INTO game_outfits(user_id,item_key,slot,quality,set_key,stars,owner_type,owner_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)'),
     outfitUpd: db.prepare('UPDATE game_outfits SET stars=?,owner_type=?,owner_key=? WHERE id=? AND user_id=?'),
+    // 第三批 Q4 三个房间（迁移 113 game_rooms + 迁移 115 game_room_training，契约 §A36 #103–#106）
+    roomGet: db.prepare('SELECT * FROM game_rooms WHERE user_id=? AND room_key=?'),
+    roomAll: db.prepare('SELECT * FROM game_rooms WHERE user_id=?'),
+    roomIns: db.prepare('INSERT INTO game_rooms(user_id,room_key,level,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id,room_key) DO NOTHING'),
+    roomUpd: db.prepare('UPDATE game_rooms SET level=?,updated_at=? WHERE user_id=? AND room_key=?'),
+    roomTrainGet: db.prepare('SELECT * FROM game_room_training WHERE user_id=? AND staff_key=?'),
+    roomTrainAll: db.prepare('SELECT * FROM game_room_training WHERE user_id=?'),
+    roomTrainIns: db.prepare('INSERT INTO game_room_training(user_id,staff_key,course,started_at,ends_at) VALUES(?,?,?,?,?)'),
+    roomTrainDel: db.prepare('DELETE FROM game_room_training WHERE user_id=? AND staff_key=?'),
+    staffBonusAbilityUpd: db.prepare('UPDATE game_staff SET bonus_ability=? WHERE user_id=? AND staff_key=?'),
+    // Q6 研发科技树（迁移 113，契约 §A36；表 game_tech_tree/game_tech_state）
+    techGet: db.prepare('SELECT * FROM game_tech_tree WHERE user_id=? AND node_key=?'),
+    techAll: db.prepare('SELECT * FROM game_tech_tree WHERE user_id=?'),
+    techUpd: db.prepare('INSERT INTO game_tech_tree(user_id,node_key,level) VALUES(?,?,?) ON CONFLICT(user_id,node_key) DO UPDATE SET level=excluded.level'),
+    techClear: db.prepare('DELETE FROM game_tech_tree WHERE user_id=?'),
+    techStateGet: db.prepare('SELECT * FROM game_tech_state WHERE user_id=?'),
+    techStateIns: db.prepare('INSERT INTO game_tech_state(user_id,research_points,spent_points,spent_cash,last_free_reset_at,last_reset_at,last_duel_points_date) VALUES(?,0,0,0,NULL,NULL,?) ON CONFLICT(user_id) DO NOTHING'),
+    techStateUpd: db.prepare('UPDATE game_tech_state SET research_points=?,spent_points=?,spent_cash=?,last_free_reset_at=?,last_reset_at=?,last_duel_points_date=? WHERE user_id=?'),
     worksTopStars: db.prepare('SELECT stars FROM game_works WHERE user_id=? AND artist_key=? ORDER BY stars DESC LIMIT ?'),
+    // Q7 工厂研发（契约 §A36 #110–#112；techState/techGet 两组语句由 Q6 共用，game_tech_state/game_tech_tree 表在迁移 113）
+    factoryRdGet: db.prepare('SELECT * FROM game_factory_rd WHERE user_id=?'),
+    factoryRdIns: db.prepare('INSERT INTO game_factory_rd(user_id,staff_key,rd_day_key,rd_count,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING'),
+    factoryRdUpd: db.prepare('UPDATE game_factory_rd SET staff_key=?,rd_day_key=?,rd_count=?,updated_at=? WHERE user_id=?'),
     // 成长基金 + 等级礼包领取记录（迁移 096，设计 level-gift-growth-fund-v1.md）
     fundGet: db.prepare('SELECT * FROM game_growth_fund WHERE user_id=?'),
     fundIns: db.prepare('INSERT INTO game_growth_fund(user_id, purchased_at) VALUES(?,?)'),
@@ -1729,7 +1751,7 @@ export function createGame(db, {now, audit}) {
   // 这里把 club_coin 映射成前端要的 guild_coin 键。0 余额也返回，前端余额栏直接读。
   function shopCoinBalances(userId) {
     const n = k => { const r = q.material.get(userId, k); return r ? r.count : 0; };
-    return {war_coin: n('war_coin'), guild_coin: n('club_coin'), banquet_coin: n('banquet_coin')};
+    return {war_coin: n('war_coin'), guild_coin: n('club_coin'), banquet_coin: n('banquet_coin'), train_coin: n('train_coin')}; // Q4：培训币进商城余额回显（特训券商城用）
   }
   // 商城限购周期键（商城新增 V1，迁移 089）：日限购 d:YYYY-MM-DD、周限购 w:本周周一 day_key、月限购 m:YYYY-MM（上海时间）。
   function shopPeriodKey(period, ts) {
@@ -1826,14 +1848,15 @@ export function createGame(db, {now, audit}) {
     const talentBonus = (r.talent_level || 1) * 10;
     const promoBonus = (r.promotions || 0) * 500;
     const outfitBonus = 0;
+    const bonusAbility = r.bonus_ability || 0; // 第三批 Q4：特训室潜能课永久 +500/次（迁移 113）
     // 羁绊加成（时光第二批 2.3）：bonds 是 staff_key → {level, type}（bondBonusMap 每口预取一次）；
     // 固定 +100×级，百分比 +1%×级×基础能力（向下取整）；未传 bonds 或该人才无羁绊艺人时为 0。
     const _b = bonds && bonds.get(r.staff_key);
     const affinityBonus = _b ? bondBonusValue(base, _b.level, _b.type) : 0;
     // 差旅人才能力城临时加成（V3 §3.2）：24 小时内有效，过期即 0（不进永久能力值；考试组队用纯公式，不走这里）。
     const tempBonus = (r.temp_ability && r.temp_ability_expires_at && r.temp_ability_expires_at > now()) ? r.temp_ability : 0;
-    return {value: base + talentBonus + promoBonus + outfitBonus + affinityBonus + tempBonus,
-      breakdown: {base, talent_level: talentBonus, promotions: promoBonus, outfit: outfitBonus, affinity: affinityBonus, temp: tempBonus}};
+    return {value: base + talentBonus + promoBonus + outfitBonus + affinityBonus + tempBonus + bonusAbility,
+      breakdown: {base, talent_level: talentBonus, promotions: promoBonus, outfit: outfitBonus, affinity: affinityBonus, temp: tempBonus, bonus_ability: bonusAbility}};
   }
   // 羁绊加成值：固定 +100×级；百分比 +1%×级×基础能力（向下取整）。
   function bondBonusValue(base, level, type) {
@@ -2906,6 +2929,7 @@ export function createGame(db, {now, audit}) {
       if (r.skill_book_low) mats.skill_book_low = r.skill_book_low; // 技能本 V1.2 §二：活跃宝箱 100 档加低级 ×2
       if (r.skill_book_mid) mats.skill_book_mid = r.skill_book_mid; // 技能本 V1.2 §二：活跃宝箱 150 档加中级 ×1
       if (r.skill_book_high) mats.skill_book_high = r.skill_book_high;
+      if (r.training_ticket) mats.training_ticket = r.training_ticket; // 第三批 Q4：活跃宝箱 100 档加特训券 ×2
       if (Object.keys(mats).length) grantMaterials(user.id, mats);
       q.chestClaimIns.run(user.id, today, tier, now());
       return {tier, claimed: true, rewards: r, cash: p.cash, diamond: p.diamond, activity: activityView(user.id)};
@@ -3243,6 +3267,12 @@ export function createGame(db, {now, audit}) {
       addMaterial(user.id, 'school_exp', trainGain(1));
       addMaterial(user.id, 'insight_exp', trainGain(1));
       addMaterial(user.id, 'train_coin', trainGain(1));
+      // 第三批 Q4 培训室放大：培训经验 ×(1 + 5%×级)——注意基数 1 向下取整后增量为 0（已接线、取整后不可见，见报告）
+      const roomBonusPct = trainingRoomBonusPct(user.id);
+      const schoolExpGain = Math.floor(trainGain(1) * (1 + roomBonusPct / 100));
+      if (schoolExpGain > trainGain(1)) addMaterial(user.id, 'school_exp', schoolExpGain - trainGain(1));
+      // 第三批 Q4 声誉指数：每次培训 +10（与培训经验/心得经验/培训币同口径）
+      grantTrainingReputation(user.id);
       const progress = Math.min(frt.progressPerLevel, (f.progress || 0) + (f.workers || 0));
       q.updFactoryProgress.run(progress, t, user.id, f.factory_key);
       let bossGate = false;
@@ -3251,8 +3281,9 @@ export function createGame(db, {now, audit}) {
         bossGate = true;
       }
       return {ok: true, factory_key: f.factory_key, level: f.level, progress, progress_per_level: frt.progressPerLevel,
-        workers: f.workers || 0, partner_exp_gained: partnerExp, school_exp_gained: trainGain(1), insight_exp_gained: trainGain(1), train_coin_gained: trainGain(1),
+        workers: f.workers || 0, partner_exp_gained: partnerExp, school_exp_gained: schoolExpGain, insight_exp_gained: trainGain(1), train_coin_gained: trainGain(1),
         train_target: trainTarget, special_bonus_pct: Math.round(special4Pct * 100),
+        room_bonus_pct: roomBonusPct, reputation_gained: 10, // 第三批 Q4：培训室放大 % + 声誉 +10
         train_used_today: used + 1, train_left: frt.trainDailyLimit - used - 1, boss_gate: bossGate, cash: p.cash};
     }, () => {
       const f = ensureFactory(user.id);
@@ -3261,6 +3292,7 @@ export function createGame(db, {now, audit}) {
       return {factory_key: f.factory_key, level: f.level, progress: f.progress || 0, progress_per_level: CFG.factoryRecruitTrain.progressPerLevel,
         workers: f.workers || 0, partner_exp_gained: 0, school_exp_gained: 0, insight_exp_gained: 0, train_coin_gained: 0,
         train_target: null, special_bonus_pct: 0,
+        room_bonus_pct: 0, reputation_gained: 0, // 第三批 Q4：重放只返 0（与 special_bonus_pct 同口径）
         train_used_today: used, train_left: CFG.factoryRecruitTrain.trainDailyLimit - used, boss_gate: (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel, cash: p.cash};
     });
   }
@@ -3439,8 +3471,11 @@ export function createGame(db, {now, audit}) {
       const points = Math.round((win ? CFG.war.winPoints : CFG.war.losePoints) * (1 + 0.10 * lvScore));
       let warCoin = win ? CFG.war.winWarCoin : CFG.war.loseWarCoin;
       let dailyFirstWin = false;
+      let trainingTicketGained = 0;
       if (win && row.last_daily_win !== dayKey(now())) {
         warCoin += CFG.war.dailyFirstWinWarCoin; dailyFirstWin = true; row.last_daily_win = dayKey(now());
+        // 第三批 Q4：商战每日首胜 +1 张特训券
+        addMaterial(user.id, 'training_ticket', 1); trainingTicketGained = 1;
       }
       // 段位升降：赢 +1 星（3 星满升档，星归零；王者封顶）；输青铜不掉星，其余 −1 星（0 星掉档，掉档后 2 星）。
       if (win) {
@@ -3462,12 +3497,12 @@ export function createGame(db, {now, audit}) {
       return {result: win ? 'win' : 'lose', my_power: round1(myPower), opp_power: round1(oppPower),
         inspire_count: inspireCount, inspire_cost: inspireCost, inspire_bonus_pct: inspireCount * CFG.war.inspireDamagePerCount * 100,
         my_team: myTeam, opponent: {tier: foughtTier, tier_key: CFG.war.tiers[foughtTier].key, tier_name: CFG.war.tiers[foughtTier].name, team: oppTeam},
-        points_gained: points, war_coin_gained: warCoin, daily_first_win: dailyFirstWin,
+        points_gained: points, war_coin_gained: warCoin, daily_first_win: dailyFirstWin, training_ticket_gained: trainingTicketGained,
         tier: row.tier, tier_key: CFG.war.tiers[row.tier].key, tier_name: CFG.war.tiers[row.tier].name,
         stars: row.stars, score: row.score, challenges: row.challenges, next_recover_at: row.next_recover_at, activity_gained: actGained};
     }, () => {
       const row = ensureWar(user.id);
-      return {...warView(user.id, row), result: 'replayed', activity_gained: 0};
+      return {...warView(user.id, row), result: 'replayed', activity_gained: 0, training_ticket_gained: 0};
     });
   }
   // 背包直接用挑战卡（主聊 2026-12-03 派单；前端 backpack.js 早已接 POST /api/game/war/challenge-card，
@@ -4553,7 +4588,7 @@ export function createGame(db, {now, audit}) {
   // ---- 14. 商店列表 ----
   // 反馈 #3 ①：store() 加 purchases（只含当前周期内有行的 sku；只含现行七店配置里的 sku——钻石礼包/商战/会馆/宴会/香水/影视城/主商城钻石胶卷；
   // 删档商品的旧行、过期周期的行不返；前端用 count >= item.limit.count 置灰）。
-  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop, ...CFG.travelTicketPack, ...CFG.skillBookShop, ...CFG.publicityShop];
+  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop, ...CFG.travelTicketPack, ...CFG.skillBookShop, ...CFG.publicityShop, ...CFG.trainTicketShop];
   function purchasesOf(userId) {
     const out = {};
     const cfgBySku = new Map(SHOP_ITEMS.map(it => [it.sku, it]));
@@ -4608,6 +4643,7 @@ export function createGame(db, {now, audit}) {
       travel_ticket_pack: CFG.travelTicketPack,
       skill_book_shop: CFG.skillBookShop, // 技能本 V1.2 §二：主商城技能道具页（低 5000 钞票/日 20、中 20 钻/日 5、高 50 钻/日 2）
       publicity_shop: CFG.publicityShop, // 第三批 Q2：主商城宣传卡 10 钻/张、日限 100（另见 taskClaim 每日任务 +2）
+      train_ticket_shop: CFG.trainTicketShop, // 第三批 Q4：特训券 2 培训币/张、日限 2（培训币第一个出口）
     };
   }
 
@@ -4716,7 +4752,7 @@ export function createGame(db, {now, audit}) {
       // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
       // 胶卷两路（用户 2026-12-03 06:30 定⑥）：影视城商店 film_city_film_roll 扣钞票 500/张、日限 20；主商城 film_mall_film_roll 扣钻石 20/张、日限 20；
       // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku) || CFG.skillBookShop.find(x => x.sku === sku) || CFG.publicityShop.find(x => x.sku === sku);
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku) || CFG.skillBookShop.find(x => x.sku === sku) || CFG.publicityShop.find(x => x.sku === sku) || CFG.trainTicketShop.find(x => x.sku === sku);
       if (mallItem) {
         // 批量购买（2026-12-03，后端二号；前端滑块等这口）：count 默认 1，必须是正整数；
         // 已买 + count 超当日剩余限购 → LIMIT_REACHED，不扣费；扣 count×单价、到账 count 件。
@@ -4725,6 +4761,7 @@ export function createGame(db, {now, audit}) {
         const isDiamond = mallItem.price_diamond != null;
         const isCash = mallItem.price_cash != null;
         const isGuild = mallItem.price_guild_coin != null;
+        const isTrainCoin = mallItem.price_train_coin != null; // 第三批 Q4：特训券商城（培训币）
         const isBanquetItem = CFG.banquetShop.some(x => x.sku === sku);
         const key = shopPeriodKey(mallItem.limit.period, now());
         const bought = q.storePurchaseGet.get(user.id, sku, key);
@@ -4739,7 +4776,8 @@ export function createGame(db, {now, audit}) {
           if (g.level < (mallItem.unlock_level || 1)) fail(400, 'LEVEL_LOW', `该商品需要会馆 ${mallItem.unlock_level} 级`);
         } else if (isBanquetItem) {
           if (p.level < BANQUET.unlockLevel) fail(400, 'LEVEL_LOW', '宴会商城需要 30 级');
-        } else if (!isDiamond && !isCash && q.staffCount.get(user.id).n < 3) fail(400, 'WAR_LOCKED', '拥有 3 名以上人才可解锁商战');
+        } else if (!isDiamond && !isCash && !isTrainCoin && q.staffCount.get(user.id).n < 3) fail(400, 'WAR_LOCKED', '拥有 3 名以上人才可解锁商战');
+        // 第三批 Q4：特训券无 WAR_LOCKED 门（新人 <3 人才也要能买票，主聊 2026-12-04 定）
         let wroteLedger = false;
         if (isDiamond) {
           if (p.diamond < mallItem.price_diamond * count) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
@@ -4760,6 +4798,11 @@ export function createGame(db, {now, audit}) {
           const have = q.material.get(user.id, 'banquet_coin');
           if (!have || have.count < mallItem.price_banquet_coin * count) fail(400, 'INSUFFICIENT_BANQUET_COIN', '宴会币不足');
           addMaterial(user.id, 'banquet_coin', -mallItem.price_banquet_coin * count);
+        } else if (isTrainCoin) {
+          // 第三批 Q4：特训券商城，扣培训币（train_coin 全树第一个出口；不足 → 400 INSUFFICIENT_TRAIN_COIN）
+          const have = q.material.get(user.id, 'train_coin');
+          if (!have || have.count < mallItem.price_train_coin * count) fail(400, 'INSUFFICIENT_TRAIN_COIN', '培训币不足');
+          addMaterial(user.id, 'train_coin', -mallItem.price_train_coin * count);
         } else {
           const have = q.material.get(user.id, 'war_coin');
           if (!have || have.count < mallItem.price_war_coin * count) fail(400, 'INSUFFICIENT_WAR_COIN', '商战币不足');
@@ -6316,6 +6359,196 @@ export function createGame(db, {now, audit}) {
       unlocked_count: slots.filter(s => s.unlocked).length,
       cards: {monthly: !!cards.monthly, yearly: !!cards.yearly}};
   }
+  // ---- 第三批 Q4 三个房间（§四，设计 V1.1 §一/§五/§六；契约 §A36 #103–#106）----
+  // 特训课按计时做（主聊 2026-12-04 裁决，契约 #105 即时结算口径不采用）：开课写在学行，到时领取。
+  // 休息室疲劳恢复 + 全局增幅只做展示数，不新开疲劳机制（主聊 2026-12-04 定）。
+  // 升级费表见 CFG.rooms；每档 wood/cloth 各 N 张（主聊定，见 CFG.rooms 注释）。
+  function lerpAnchors(anchors, level) {
+    // 锚点线性插值（L1/L5/L10 三档，Math.round；JS 向 +∞ 舍入，.5 取上）
+    const ks = Object.keys(anchors).map(Number).sort((a, b) => a - b);
+    if (level <= ks[0]) return anchors[ks[0]];
+    if (level >= ks[ks.length - 1]) return anchors[ks[ks.length - 1]];
+    for (let i = 0; i < ks.length - 1; i++) {
+      const a = ks[i], b = ks[i + 1];
+      if (level >= a && level <= b) {
+        return Math.round(anchors[a] + (anchors[b] - anchors[a]) * (level - a) / (b - a));
+      }
+    }
+    return anchors[ks[0]];
+  }
+  function roomLevel(userId, roomKey) {
+    const r = q.roomGet.get(userId, roomKey);
+    return r ? r.level : 1;
+  }
+  function roomEffects(roomKey, level) {
+    if (roomKey === 'training') return {exp_bonus_pct: CFG.rooms.training.expBonusPctPerLevel * level};
+    if (roomKey === 'special') return {
+      capacity: lerpAnchors({1: 1, 5: 3, 10: 5}, level),
+      course_minutes: lerpAnchors({1: 120, 5: 96, 10: 60}, level),
+      course_yield_pct: lerpAnchors({1: 0, 5: 30, 10: 80}, level)};
+    if (roomKey === 'rest') return {
+      workstations: lerpAnchors({1: 4, 5: 10, 10: 20}, level),
+      fatigue_recovery: lerpAnchors({1: 15, 5: 30, 10: 60}, level),
+      global_buff_pct: lerpAnchors({1: 5, 5: 15, 10: 30}, level),
+      idle_cap_hours: lerpAnchors({1: 6, 5: 10, 10: 16}, level)};
+    return {};
+  }
+  function roomsGet(user) {
+    ensureProfile(user.id);
+    for (const key of Object.keys(CFG.rooms).filter(k => k !== 'courses')) q.roomIns.run(user.id, key, 1, now());
+    const t = now();
+    const rooms = Object.keys(CFG.rooms).filter(k => k !== 'courses').map(key => {
+      const r = q.roomGet.get(user.id, key);
+      const def = CFG.rooms[key];
+      const level = r ? r.level : 1;
+      return {room_key: key, name: def.name, level, max_level: def.maxLevel,
+        effects: roomEffects(key, level),
+        upgrade_cost_next: level >= def.maxLevel ? null : def.cost[level - 1]};
+    });
+    // 在学状态（特训室）：每人的在学课 + 剩余分钟（到时可领）
+    const training = q.roomTrainAll.all(user.id).map(row => {
+      const c = CFG.rooms.courses[row.course] || {};
+      return {staff_key: row.staff_key, course: row.course, course_name: c.name || row.course,
+        started_at: row.started_at, ends_at: row.ends_at,
+        minutes_left: Math.max(0, Math.ceil((row.ends_at - t) / 60000)), done: row.ends_at <= t};
+    });
+    return {rooms, training};
+  }
+  function roomsUpgrade(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const roomKey = reqStr(b, 'room_key');
+    const def = CFG.rooms[roomKey];
+    if (!def) fail(400, 'BAD_PARAM', '房间不存在');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      q.roomIns.run(user.id, roomKey, 1, now());
+      const r = q.roomGet.get(user.id, roomKey);
+      const level = r.level;
+      if (level >= def.maxLevel) fail(400, 'MAX_LEVEL', '已满级');
+      const cost = def.cost[level - 1];
+      // 余额校验（材料不足 → addMaterial 抛 400 INSUFFICIENT_MATERIAL；钞票不足 → applyDelta 抛 INSUFFICIENT_CASH）
+      for (const k of ['trainCoin', 'reputation', 'wood', 'cloth']) {
+        if (!cost[k]) continue;
+        const matKey = k === 'trainCoin' ? 'train_coin' : k === 'reputation' ? 'reputation_index' : k;
+        const have = q.material.get(user.id, matKey);
+        if (!have || have.count < cost[k]) fail(400, 'INSUFFICIENT_MATERIAL', '材料不足');
+      }
+      let p = q.profile.get(user.id);
+      if (cost.cash) p = applyDelta(p, {cash: -cost.cash}, 'room_upgrade', roomKey, idemKey);
+      if (cost.trainCoin) addMaterial(user.id, 'train_coin', -cost.trainCoin);
+      if (cost.reputation) addMaterial(user.id, 'reputation_index', -cost.reputation);
+      if (cost.wood) addMaterial(user.id, 'wood', -cost.wood);
+      if (cost.cloth) addMaterial(user.id, 'cloth', -cost.cloth);
+      // H-1：每 writeOp 恰好一行 ledger——钞票路靠 applyDelta 写 1 行；纯材料路这里补 1 行。
+      // 钞票 + 材料同扣时只留 applyDelta 那行（不另补），否则两行 ledger。
+      if (!cost.cash) recordLedger(user.id, 'room_upgrade', roomKey, idemKey, `房间升级 ${def.name} ${level}→${level + 1}`);
+      q.roomUpd.run(level + 1, now(), user.id, roomKey);
+      return {room_key: roomKey, name: def.name, level: level + 1, max_level: def.maxLevel,
+        effects: roomEffects(roomKey, level + 1),
+        upgrade_cost_next: level + 1 >= def.maxLevel ? null : def.cost[level],
+        balances: balancesOf(q.profile.get(user.id))};
+    }, () => {
+      const r = q.roomGet.get(user.id, roomKey);
+      const level = r ? r.level : 1;
+      return {room_key: roomKey, name: def.name, level, max_level: def.maxLevel,
+        effects: roomEffects(roomKey, level),
+        upgrade_cost_next: level >= def.maxLevel ? null : def.cost[level - 1],
+        balances: balancesOf(q.profile.get(user.id))};
+    });
+  }
+  // 培训室放大（%）：培训经验 ×(1 + 5%×级)。注意：基数 ×1 向下取整会让 1–10 级增量全是 0——
+  // 已按设计原样接线（主聊 2026-12-04 定，不改基数/算法）；放大已接线、基数 1 时取整后不可见。
+  function trainingRoomBonusPct(userId) {
+    return CFG.rooms.training.expBonusPctPerLevel * roomLevel(userId, 'training');
+  }
+  function grantTrainingReputation(userId) {
+    // 每次培训声誉指数 +10（与培训经验/心得经验/培训币同口径）
+    addMaterial(userId, 'reputation_index', 10);
+    return 10;
+  }
+  function roomsSpecialTrain(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const staffKey = reqStr(b, 'staff_key');
+    const courseKey = reqStr(b, 'course');
+    const course = CFG.rooms.courses[courseKey];
+    if (!course) fail(400, 'BAD_PARAM', '课程不存在');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const staff = q.staffOne.get(user.id, staffKey);
+      if (!staff) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+      const level = roomLevel(user.id, 'special');
+      if (level < course.minRoomLevel) fail(400, 'ROOM_LEVEL_SHORT', `特训室需 ${course.minRoomLevel} 级才可上${course.name}`);
+      const existing = q.roomTrainGet.get(user.id, staffKey);
+      if (existing) fail(400, 'ALREADY_TRAINING', '该伙伴正在特训中');
+      const inStudy = q.roomTrainAll.all(user.id);
+      const eff = roomEffects('special', level);
+      if (inStudy.length >= eff.capacity) fail(400, 'ROOM_CAPACITY_FULL', '特训室已满员');
+      addMaterial(user.id, 'training_ticket', -course.tickets); // 票不足 → 400 INSUFFICIENT_MATERIAL
+      const t = now();
+      const endsAt = t + eff.course_minutes * 60 * 1000;
+      q.roomTrainIns.run(user.id, staffKey, courseKey, t, endsAt);
+      recordLedger(user.id, 'room_special_train', `${staffKey}:${courseKey}:start`, idemKey, `特训开课 ${course.name} −${course.tickets}特训券`);
+      return {staff_key: staffKey, course: courseKey, course_name: course.name, tickets_used: course.tickets,
+        room_level: level, course_yield_pct: eff.course_yield_pct,
+        course_minutes: eff.course_minutes, started_at: t, ends_at: endsAt};
+    }, () => {
+      const row = q.roomTrainGet.get(user.id, staffKey);
+      const level = roomLevel(user.id, 'special');
+      const eff = roomEffects('special', level);
+      return {staff_key: staffKey, course: courseKey, course_name: course.name, tickets_used: course.tickets,
+        room_level: level, course_yield_pct: eff.course_yield_pct,
+        course_minutes: eff.course_minutes,
+        started_at: row ? row.started_at : null, ends_at: row ? row.ends_at : null};
+    });
+  }
+  function roomsSpecialTrainClaim(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const staffKey = reqStr(b, 'staff_key');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const row = q.roomTrainGet.get(user.id, staffKey);
+      if (!row) fail(400, 'NOT_TRAINING', '该伙伴不在特训中');
+      const course = CFG.rooms.courses[row.course];
+      if (!course) fail(400, 'BAD_PARAM', '课程不存在');
+      const t = now();
+      if (t < row.ends_at) fail(400, 'TRAINING_NOT_DONE', '课程尚未结束');
+      const staff = q.staffOne.get(user.id, staffKey);
+      if (!staff) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+      // 收益加成按领取时特训室等级算（中途升级则按新等级；如按开课时等级锁死，需在 game_room_training 加 level 列）
+      const level = roomLevel(user.id, 'special');
+      const yieldPct = roomEffects('special', level).course_yield_pct;
+      const mult = 1 + yieldPct / 100;
+      let rewards = {};
+      if (row.course === 'potential') {
+        const abilityGain = Math.round(course.abilityGain * mult);
+        const expGain = Math.round(course.partnerExp * mult);
+        q.staffBonusAbilityUpd.run((staff.bonus_ability || 0) + abilityGain, user.id, staffKey);
+        addMaterial(user.id, 'partner_exp', expGain);
+        rewards = {ability_gained: abilityGain, partner_exp_gained: expGain};
+      } else if (row.course === 'tactics') {
+        // aptitude_exp +300：aptitude_exp 退役未定（主聊 2026-12-04 定不等它）；死货币问题见报告，退役时改一行
+        const skillExp = Math.round(course.skillExp * mult);
+        addMaterial(user.id, 'aptitude_exp', skillExp);
+        rewards = {skill_exp_gained: skillExp};
+      } else { // master：随机 1 点资质点或高级技能残页 ×1（不吃收益加成，数量固定；50/50）
+        if (Math.random() < 0.5) { addMaterial(user.id, 'aptitude_exp', 1); rewards = {aptitude_exp_gained: 1}; }
+        else { addMaterial(user.id, 'skill_page_advanced', 1); rewards = {skill_page_advanced_gained: 1}; }
+      }
+      q.roomTrainDel.run(user.id, staffKey);
+      recordLedger(user.id, 'room_special_train', `${staffKey}:${row.course}:claim`, idemKey, `特训结课 ${course.name}`);
+      return {staff_key: staffKey, course: row.course, course_name: course.name,
+        room_level: level, course_yield_pct: yieldPct, claimed: true, ...rewards};
+    }, () => {
+      // 重放：行已删，从本次领取的流水 ref（staff:course:claim）找回课程
+      const led = q.ledgerByIdem.get(idemKey, user.id);
+      const courseKey = led && led.ref_id ? String(led.ref_id).split(':')[1] : null;
+      const course = courseKey ? CFG.rooms.courses[courseKey] : null;
+      const level = roomLevel(user.id, 'special');
+      return {staff_key: staffKey, course: courseKey, course_name: course ? course.name : null,
+        room_level: level, course_yield_pct: roomEffects('special', level).course_yield_pct, claimed: true};
+    });
+  }
+
   function filmSlotsRead(user) {
     requireFeature('film');
     return filmSlotsState(user.id);
@@ -6420,6 +6653,179 @@ export function createGame(db, {now, audit}) {
         lead: leadRow ? filmCastArtistView(leadRow) : null,
         supporting: supporting.map(k => owned.find(a => a.artist_key === k)).filter(Boolean).map(filmCastArtistView)};
     });
+  }
+
+  // ---- Q6 研发科技树：4 线 × 20 节点 + 洗点 ----
+  function techLevel(userId, nodeKey) {
+    const r = q.techGet.get(userId, nodeKey);
+    return r ? r.level : 0;
+  }
+  function techNodeCost(node, level) {
+    // 升到下一级的成本：答案二只给 1 级与满级单级成本，其余 TEMPORARY 几何插值。
+    const n = node.maxLevel;
+    const geo = (a, b) => Math.round(a * Math.pow(b / a, level / (n - 1)));
+    return {points: geo(node.costL1.points, node.costLmax.points), cash: geo(node.costL1.cash, node.costLmax.cash)};
+  }
+  function techStateEnsure(userId) {
+    let s = q.techStateGet.get(userId);
+    if (!s) { q.techStateIns.run(userId, dayKey(now())); s = q.techStateGet.get(userId); }
+    return s;
+  }
+  function techGet(user) {
+    ensureProfile(user.id);
+    const state = techStateEnsure(user.id);
+    const freeMs = CFG.techTree.resetFreeDays * 24 * 3600 * 1000;
+    const freeAvailable = !state.last_free_reset_at || (now() - state.last_free_reset_at >= freeMs);
+    const nodes = CFG.techTree.nodes.map(n => {
+      const level = techLevel(user.id, n.key);
+      const prereqMet = !n.prereq || techLevel(user.id, n.prereq.node) >= n.prereq.level;
+      return {node_key: n.key, line: n.line, name: n.name, level, max_level: n.maxLevel,
+        ultimate: !!n.ultimate, prereq: n.prereq, prereq_met: prereqMet, effect: n.effect,
+        upgrade_cost_next: level >= n.maxLevel ? null : {...techNodeCost(n, level),
+          blueprint: (n.ultimate && level === 0) ? CFG.techTree.ultimateBlueprintCost : 0}};
+    });
+    return {research_points: state.research_points,
+      reset: {free_available: freeAvailable, diamond_cost: CFG.techTree.resetDiamondCost,
+        next_free_at: freeAvailable ? null : state.last_free_reset_at + freeMs},
+      nodes};
+  }
+  function techUpgrade(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const nodeKey = reqStr(b, 'node_key');
+    const node = CFG.techTree.nodes.find(n => n.key === nodeKey);
+    if (!node) fail(400, 'BAD_PARAM', '科技节点不存在');
+    return writeOp(user.id, idemKey, () => {
+      let p = ensureProfile(user.id);
+      const level = techLevel(user.id, nodeKey);
+      if (level >= node.maxLevel) fail(400, 'TECH_NODE_MAX', '节点已满级');
+      if (node.prereq && techLevel(user.id, node.prereq.node) < node.prereq.level) {
+        fail(400, 'TECH_PREREQ', `需先将 ${node.prereq.node} 升到 ${node.prereq.level} 级`);
+      }
+      const cost = techNodeCost(node, level);
+      const state = techStateEnsure(user.id);
+      if (state.research_points < cost.points) fail(400, 'RESEARCH_POINTS_SHORT', '研发点不足');
+      if (p.cash < cost.cash) fail(400, 'CASH_SHORT', '钞票不足');
+      const needBlueprint = node.ultimate && level === 0 ? CFG.techTree.ultimateBlueprintCost : 0;
+      if (needBlueprint) addMaterial(user.id, 'blueprint_advanced', -needBlueprint);
+      p = applyDelta(p, {cash: -cost.cash}, 'tech_upgrade', nodeKey, idemKey);
+      q.techUpd.run(user.id, nodeKey, level + 1);
+      q.techStateUpd.run(state.research_points - cost.points, state.spent_points + cost.points,
+        state.spent_cash + cost.cash, state.last_free_reset_at, state.last_reset_at,
+        state.last_duel_points_date, user.id);
+      // H-1：applyDelta 已用同一 idemKey 写了一行流水，此处不再 recordLedger（同键两行会撞唯一索引 500）。
+      return {node_key: nodeKey, name: node.name, level: level + 1, max_level: node.maxLevel,
+        research_points: state.research_points - cost.points, cash: p.cash,
+        upgrade_cost_next: level + 1 >= node.maxLevel ? null : techNodeCost(node, level + 1)};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const state = techStateEnsure(user.id);
+      return {node_key: nodeKey, name: node.name, level: techLevel(user.id, nodeKey), max_level: node.maxLevel,
+        research_points: state.research_points, cash: p.cash};
+    });
+  }
+  function techReset(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      let p = ensureProfile(user.id);
+      const state = techStateEnsure(user.id);
+      const invested = q.techAll.all(user.id).filter(r => r.level > 0);
+      if (!invested.length && state.spent_points === 0) fail(400, 'TECH_NOTHING_TO_RESET', '科技树未投入，无需重置');
+      const freeMs = CFG.techTree.resetFreeDays * 24 * 3600 * 1000;
+      const free = !state.last_free_reset_at || (now() - state.last_free_reset_at >= freeMs);
+      if (!free) {
+        if (p.diamond < CFG.techTree.resetDiamondCost) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+        p = applyDelta(p, {diamond: -CFG.techTree.resetDiamondCost}, 'tech_reset', 'reset', idemKey);
+      }
+      const refundPoints = state.spent_points;
+      const refundCash = Math.floor(state.spent_cash * CFG.techTree.resetCashRefund);
+      q.techClear.run(user.id);
+      q.techStateUpd.run(state.research_points + refundPoints, 0, 0,
+        free ? now() : state.last_free_reset_at, now(), state.last_duel_points_date, user.id);
+      // H-1：每 writeOp 恰好一行主幂等键流水。免费路返钞票就是唯一一行，用主 key；
+      // 付费路钻石扣费已占主 key，返钞票改派生 key（同键两行会撞唯一索引 500，实测两路皆 500）。
+      // 另：不补 recordLedger（同上）。
+      p = applyDelta(p, {cash: refundCash}, 'tech_reset_refund', 'reset', free ? idemKey : idemKey + ':refund');
+      return {free, research_points: state.research_points + refundPoints, cash: p.cash,
+        refunded_points: refundPoints, refunded_cash: refundCash, diamond: p.diamond};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const state = techStateEnsure(user.id);
+      // 摘要 free 不能写死 true：主幂等键那行是钻石扣费（tech_reset）就是付费洗，是返钞票（tech_reset_refund）就是免费洗。
+      const row = q.ledgerByIdem.get(idemKey, user.id);
+      const free = !row || row.reason === 'tech_reset_refund';
+      return {free, research_points: state.research_points, cash: p.cash, refunded_points: 0, refunded_cash: 0, diamond: p.diamond};
+    });
+  }
+  // ---- Q7 工厂研发伙伴经验（百分比公式；单次 15% 封顶已取消，每日 20 次上限保留）----
+  function rdSegmentPct(factoryLevel) {
+    for (const s of CFG.factoryRd.segments) if (factoryLevel <= s.maxLevel) return s.pct;
+    return 7.5;
+  }
+  function rdExpBase(staffRow) {
+    // 基数“当前级升级所需总经验”：取 V3.1 人才升级费用表 talentCost(talent_level)（评估 H-4；设计算例 200,000 是未批草表值）。
+    // talent_level 满级 1000 时 talentCost 返 null，基数按 0 计（研发经验 0，研发点照给）。
+    return talentCost(staffRow.talent_level || 1) ?? 0;
+  }
+  function rdCalc(userId, staffRow) {
+    const f = ensureFactory(userId);
+    const segmentPct = rdSegmentPct(f.level);
+    const techPct = techLevel(userId, 'industry_academia') * 0.2; // 节点 9 产学研融合 +0.2%/级（Q6 未落地时 techLevel 返 0，加成按 0 计）
+    const starMult = CFG.factoryRd.starMult[staffRow.star || 1] || 1;
+    const base = rdExpBase(staffRow);
+    const exp = Math.floor(base * (segmentPct + techPct) / 100 * starMult);
+    return {factory_level: f.level, segment_pct: segmentPct, tech_pct: techPct, star_mult: starMult,
+      exp_base: base, exp};
+  }
+  function factoryRdGet(user) {
+    ensureProfile(user.id);
+    const row = q.factoryRdGet.get(user.id);
+    const today = dayKey(now());
+    const used = row && row.rd_day_key === today ? row.rd_count : 0;
+    const staff = row && row.staff_key ? q.staffOne.get(user.id, row.staff_key) : null;
+    const state = techStateEnsure(user.id);
+    const base = {staff_key: row ? row.staff_key : null,
+      staff: staff ? {staff_key: staff.staff_key, name: (staffDef(staff.staff_key) || {}).name || staff.staff_key,
+        star: staff.star, talent_level: staff.talent_level} : null,
+      rd_used_today: used, rd_daily_limit: CFG.factoryRd.dailyLimit, research_points: state.research_points};
+    return staff ? {...base, ...rdCalc(user.id, staff)} : base;
+  }
+  function factoryRdAssign(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const staffKey = reqStr(b, 'staff_key');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const staff = q.staffOne.get(user.id, staffKey);
+      if (!staff) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+      const row = q.factoryRdGet.get(user.id);
+      if (!row) q.factoryRdIns.run(user.id, staffKey, dayKey(now()), 0, now());
+      else q.factoryRdUpd.run(staffKey, row.rd_day_key, row.rd_count, now(), user.id);
+      recordLedger(user.id, 'factory_rd_assign', staffKey, idemKey, `研发位委派 ${staffKey}`);
+      return factoryRdGet(user);
+    }, () => factoryRdGet(user));
+  }
+  function factoryRdResearch(user, b = {}) {
+    const idemKey = reqIdem(b);
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const row = q.factoryRdGet.get(user.id);
+      if (!row || !row.staff_key) fail(400, 'FACTORY_RD_NO_STAFF', '未委派研发位伙伴');
+      const staff = q.staffOne.get(user.id, row.staff_key);
+      if (!staff) fail(400, 'STAFF_NOT_OWNED', '研发位伙伴不存在');
+      const today = dayKey(now());
+      const used = row.rd_day_key === today ? row.rd_count : 0;
+      if (used >= CFG.factoryRd.dailyLimit) fail(400, 'FACTORY_RD_DAILY_LIMIT', '今日研发次数已用完（20 次）');
+      const calc = rdCalc(user.id, staff);
+      addMaterial(user.id, 'partner_exp', calc.exp);
+      const points = CFG.factoryRd.pointsMin + randomInt(CFG.factoryRd.pointsMax - CFG.factoryRd.pointsMin + 1);
+      const state = techStateEnsure(user.id);
+      q.techStateUpd.run(state.research_points + points, state.spent_points, state.spent_cash,
+        state.last_free_reset_at, state.last_reset_at, state.last_duel_points_date, user.id);
+      q.factoryRdUpd.run(row.staff_key, today, used + 1, now(), user.id);
+      recordLedger(user.id, 'factory_rd', row.staff_key, idemKey, `工厂研发 +${calc.exp}伙伴经验 +${points}研发点`);
+      return {staff_key: row.staff_key, partner_exp_gained: calc.exp,
+        research_points_gained: points, research_points: state.research_points + points,
+        rd_used_today: used + 1, rd_daily_limit: CFG.factoryRd.dailyLimit, ...calc};
+    }, () => factoryRdGet(user));
   }
 
   // ---- 香水使用（P1 ②，perfume-three-tiers-v1.md §三）：耗 1 瓶香水，艺人魅力 +1/+10/+20，不限每天使用次数 ----
@@ -7068,7 +7474,9 @@ export function createGame(db, {now, audit}) {
             if (!Number.isInteger(t.threshold) || t.threshold < 0) fail(400, 'BAD_CONFIG', '宝箱门槛须为非负整数');
             if (!t.rewards || typeof t.rewards !== 'object' || Array.isArray(t.rewards)) fail(400, 'BAD_CONFIG', '宝箱奖励须为对象');
             for (const [rk, rv] of Object.entries(t.rewards)) {
-              if (!['cash', 'diamond', 'random_material', 'lottery_ticket', 'star_shard'].includes(rk)) fail(400, 'BAD_CONFIG', `宝箱奖励未知键 ${rk}`);
+              // 白名单须覆盖 chestTiers 现行各档实际在用的键：skill_book_*（技能本 V1.2 已在 T2/T3 用，旧名单漏了，
+              // 管理端保存会误报 BAD_CONFIG）、training_ticket（第三批 Q4，T2 用）。
+              if (!['cash', 'diamond', 'random_material', 'lottery_ticket', 'star_shard', 'skill_book_low', 'skill_book_mid', 'skill_book_high', 'training_ticket'].includes(rk)) fail(400, 'BAD_CONFIG', `宝箱奖励未知键 ${rk}`);
               if (!Number.isInteger(rv) || rv < 0) fail(400, 'BAD_CONFIG', '宝箱奖励数须为非负整数');
             }
           }
@@ -7531,6 +7939,9 @@ export function createGame(db, {now, audit}) {
     film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, filmCastRead, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
   popularityGet, popularityPromo, popularityEvent, popularityGift, popularityTravel, popularityMeet, popularityLike,
   outfitGet, outfitBuy, outfitEquip, outfitUnequip, outfitStarUp,
+  roomsGet, roomsUpgrade, roomsSpecialTrain, roomsSpecialTrainClaim, trainingRoomBonusPct, grantTrainingReputation, // 第三批 Q4 三个房间
+  techGet, techUpgrade, techReset,
+  factoryRdGet, factoryRdAssign, factoryRdResearch,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
