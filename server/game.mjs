@@ -2955,7 +2955,7 @@ export function createGame(db, {now, audit}) {
       v.visits_required = city.visits; v.progress = Math.min(progress, city.visits); v.obtained = travelMeetObtained(userId, city);
       v.effect = {exp_after_obtain: CFG.travel.postObtainExpByTier[city.tier]};
     } else if (city.kind === 'exp') v.effect = {exp: city.exp};
-    else if (city.kind === 'charm') v.effect = {charm: city.charm};
+    else if (city.kind === 'charm') v.effect = {}; // 魅力只有香水一个渠道（perfume-system-design-v1.md V1.1 §二，用户 2026-12-04 定）：魅力城不再给魅力
     else if (city.kind === 'cash') v.effect = {cash: city.cash};
     else if (city.kind === 'material') v.effect = {material: city.material, material_count: city.materialCount};
     else if (city.kind === 'talent') v.effect = {ability_min: city.abilityMin, ability_max: city.abilityMax};
@@ -3023,7 +3023,9 @@ export function createGame(db, {now, audit}) {
           const progress = (q.travelProgressGet.get(user.id, city.key)?.progress || 0) + 1;
           q.travelProgressUpsert.run(user.id, city.key, progress);
           if (progress >= city.visits) {
-            const charm = CFG.travel.obtainCharmByTier[city.tier];
+            // 魅力只有香水一个渠道（perfume-system-design-v1.md V1.1 §二，用户 2026-12-04 定）：结识新艺人初始魅力 0。
+            // obtainCharmByTier 配置本身留着（死配置，见交活 notes）。
+            const charm = 0;
             q.insArtist.run(user.id, city.artistKey, city.tier, charm, 'travel', now());
             const def = artistDef(city.artistKey);
             reward = {kind: 'meet', progress, required: city.visits, obtained: true, artist: {artist_key: city.artistKey, name: def ? def.name : city.artistKey, tier: city.tier, charm}};
@@ -3084,8 +3086,9 @@ export function createGame(db, {now, audit}) {
         const artistKey = reqStr(b, 'artist_key');
         const row = q.artistOne.get(user.id, artistKey);
         if (!row) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
-        q.updArtistCharm.run(row.charm + city.charm, user.id, artistKey);
-        reward = {kind: 'charm', artist_key: artistKey, charm_gained: city.charm, charm: row.charm + city.charm};
+        // 魅力只有香水一个渠道（perfume-system-design-v1.md V1.1 §二，用户 2026-12-04 定）：差旅确认不再给魅力；
+        // 行程确认/流水/待指定流程不动，回包保形状，charm_gained 记 0，charm 返当前值。
+        reward = {kind: 'charm', artist_key: artistKey, charm_gained: 0, charm: row.charm};
       } else {
         const staffKey = reqStr(b, 'staff_key');
         const staff = q.staffOne.get(user.id, staffKey);
@@ -5870,12 +5873,12 @@ export function createGame(db, {now, audit}) {
       let income = Math.round(incomeBase * (1 + special6Frac));
       // 第三批 Q2（⑨）：魅力直接加成——拍戏收入 × (1 + 魅力×0.05%)，与档位序号效果并存（档位效果仍只用序号）。
       income = Math.round(income * (1 + row.charm * CFG.popularity.charmFilmRate));
-      // 魅力得数（建议值，主聊 2026-12-02 04:40 批为准数）：基础 +10、每星 +10；0 星艺人也 +10，不会卡死在 0 魅力。
-      // （香水 4 改待定归属、暂不合入本 patch：拍戏给香水改给魅力，见另存的 perfume.patch。）
-      const charmGained = CFG.film.charmGainBase + CFG.film.charmGainPerStar * stars;
+      // 香水唯一渠道（perfume-system-design-v1.md V1.1 §二，用户 2026-12-04 定）：拍戏不再给魅力，
+      // 改按星给 1 瓶香水（0★/1★ 普通、2★ 稀有、3★ 典藏）；配角/主演不影响档位，只看星数。
+      const perfumeKey = stars >= 3 ? 'perfume_supreme' : stars === 2 ? 'perfume_collection' : 'perfume_common';
       const t = now();
-      const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t, slot).lastInsertRowid;
-      q.updArtistCharm.run(row.charm + charmGained, user.id, artistKey);
+      const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, 0, JSON.stringify(supporting), idemKey, t, slot).lastInsertRowid;
+      grantMaterials(user.id, {[perfumeKey]: 1});
       // 第三批 Q2（⑦）：拍 1 部戏按剧本品质给人气（small→D +50、medium→C +100、big→B +175；A/S 无对应剧本）。
       const popGain = CFG.popularity.filmGainByScript[scriptKey] || 0;
       const popAfter = addPopularity(user.id, artistKey, popGain);
@@ -5894,17 +5897,24 @@ export function createGame(db, {now, audit}) {
       const actGained = activityHook(user.id, 'film');
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
-      return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: actGained, popularity_gained: popGain, popularity: popAfter.value};
+      // perfume_gained 放 work 内（前端 film.js:1502 读 res.work.perfume_gained，live 脚本断言同处）与顶层各一份（与 mock.js 同形）。
+      return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income,
+        perfume_gained: {key: perfumeKey, count: 1}, supporting, slot},
+        cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: actGained,
+        perfume_gained: {key: perfumeKey, count: 1}, popularity_gained: popGain, popularity: popAfter.value};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), w.script_key);
       const special6Pct = Math.round(specialFilmBonusFrac(user.id, w.artist_key) * 100);
-      // 重放不重新发奖：人气按现行值回读。
+      // 重放不重新发奖：香水档位按存档星数推导（与主路同映射），人气按现行值回读。
+      const perfumeKey = w.stars >= 3 ? 'perfume_supreme' : w.stars === 2 ? 'perfume_collection' : 'perfume_common';
       const popRow = q.popGet.get(user.id, w.artist_key);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: 0, popularity_gained: CFG.popularity.filmGainByScript[w.script_key] || 0, popularity: popRow ? popRow.value : 0};
+        perfume_gained: {key: perfumeKey, count: 1}, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot},
+        cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: 0,
+        perfume_gained: {key: perfumeKey, count: 1},
+        popularity_gained: CFG.popularity.filmGainByScript[w.script_key] || 0, popularity: popRow ? popRow.value : 0};
     });
   }
   function filmPromote(user, b = {}) {
