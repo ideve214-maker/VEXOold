@@ -1554,7 +1554,7 @@ export function createGame(db, {now, audit}) {
       if (!p) return {};
       const count = CFG.chestBaseMaterials * (activeCards(p).yearly ? 2 : 1);
       // 阅历卡（V3 §15）：每日宝箱另给小阅历卡 ×1——5 个每日任务全完成才有宝箱，正好每天 1 张。
-      return {key: 'daily_chest', title: '每日宝箱', reward: {materials: {random_material: count, exp_card_small: 1}}};
+      return {key: 'daily_chest', title: '每日宝箱', reward: {materials: {random_material: count, exp_card_small: 1, skill_book_low: 1}}}; // 技能本 V1.2 §二：每日宝箱加低级 ×1（原奖励不动）
     }
     if (key === 'card_daily' && userId) {
       const p = q.profile.get(userId);
@@ -2527,7 +2527,7 @@ export function createGame(db, {now, audit}) {
           promotions: r.promotions || 0,
           skill_delegate: r.skill_delegate || 1,
           skill_manage: r.skill_manage || 1,
-          special_skill: def.special ? {name: def.special.name, type: def.special.type, icon: def.special.icon, level: r.skill_special || 1, max_level: null, next_cost: CFG.skillUpgrade.costPerLevel * (r.skill_special || 1)} : null,
+          special_skill: def.special ? {name: def.special.name, type: def.special.type, icon: def.special.icon, level: r.skill_special || 1, max_level: null, next_book: 'skill_book_low', next_book_levels: 1} : null, // 技能升级改吃技能本（V1.2）：下一级默认用低级本 +1 级；next_cost（伙伴经验数）已删——前端改读 next_book + 背包里的书持有数
           sales_ability: abilityOf(r, bonds).value,
           ability_breakdown: abilityOf(r, bonds).breakdown,
           on_leave: !!r.on_leave, leave_wage: r.leave_wage || 0,
@@ -2988,8 +2988,8 @@ export function createGame(db, {now, audit}) {
       const exp = nextLevel ? Math.floor(Math.round(levelCost(nextLevel) * 0.1) * (1 + CFG.specialSkill.expPerLevel * expLv5)) : 0; // 四舍五入（用户 2026-12-03 14:24 定）；×0.75 下费用全是 10 的倍数，×10% 恒为整数，round == floor
       let p = applyDelta(p0, {cash}, 'exam_pass', examId, idemKey);
       if (exp > 0) p = grantExp(p, exp);
-      grantMaterials(user.id, {lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1});
-      const rewards = {cash, exp, exp_bonus_pct: expBonusPct, lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1, team: team.map(t => t.staff_key)};
+      grantMaterials(user.id, {lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1, skill_book_low: 1}); // 技能本 V1.2 §二：每场考试加低级 ×1（原奖励不动）
+      const rewards = {cash, exp, exp_bonus_pct: expBonusPct, lottery_ticket: 2, exp_card_small: 2, exp_card_large: 1, skill_book_low: 1, team: team.map(t => t.staff_key)};
       if (exam.title) { grantTitle(user.id, exam.title); rewards.title = exam.title; }
       if (exam.outfit) { addMaterial(user.id, `outfit:${exam.outfit}`, 1); rewards.outfit = exam.outfit; }
       q.examPassIns.run(user.id, examId, now(), JSON.stringify(rewards));
@@ -3130,6 +3130,9 @@ export function createGame(db, {now, audit}) {
       if (r.random_material) mats.random_material = r.random_material;
       if (r.lottery_ticket) mats.lottery_ticket = r.lottery_ticket;
       if (r.star_shard) mats.star_shard = r.star_shard;
+      if (r.skill_book_low) mats.skill_book_low = r.skill_book_low; // 技能本 V1.2 §二：活跃宝箱 100 档加低级 ×2
+      if (r.skill_book_mid) mats.skill_book_mid = r.skill_book_mid; // 技能本 V1.2 §二：活跃宝箱 150 档加中级 ×1
+      if (r.skill_book_high) mats.skill_book_high = r.skill_book_high;
       if (Object.keys(mats).length) grantMaterials(user.id, mats);
       q.chestClaimIns.run(user.id, today, tier, now());
       return {tier, claimed: true, rewards: r, cash: p.cash, diamond: p.diamond, activity: activityView(user.id)};
@@ -4278,25 +4281,33 @@ export function createGame(db, {now, audit}) {
     const staffKey = reqStr(b, 'staff_key');
     const skill = reqStr(b, 'skill');
     if (skill !== 'delegate' && skill !== 'manage' && skill !== 'special') fail(400, 'BAD_PARAM', 'skill 须为 delegate（委任）/manage（打理）/special（第三技能）');
+    // 技能升级改吃技能本（技能本 V1.2，用户 2026-12-04 定）：低级 +1 级、中级 +3 级、高级 +5 级，一次扣 1 本；三个技能都用书升，不设上限（SKILL_MAXED 已删）。
+    const book = reqStr(b, 'book');
+    const bookLevels = CFG.skillUpgrade.books[book];
+    if (bookLevels == null) fail(400, 'BAD_PARAM', 'book 须为 skill_book_low（低级）/ skill_book_mid（中级）/ skill_book_high（高级）');
+    const booksLeft = () => {
+      const r = {};
+      for (const k of Object.keys(CFG.skillUpgrade.books)) { const m = q.material.get(user.id, k); r[k] = m ? m.count : 0; }
+      return r;
+    };
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const row = q.staffOne.get(user.id, staffKey);
       if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
       const cur = skill === 'delegate' ? (row.skill_delegate || 1) : skill === 'manage' ? (row.skill_manage || 1) : (row.skill_special || 1);
-      // 技能不设上限（用户 2026-12-04 定；SKILL_MAXED 已删，先于技能本改动单独摘帽）
-      const cost = CFG.skillUpgrade.costPerLevel * cur;
-      addMaterial(user.id, CFG.skillUpgrade.material, -cost); // 不足 → 400 INSUFFICIENT_MATERIAL
-      const next = cur + 1;
+      // 先校验本子够不够（不够时回包带缺哪种本、缺几本，不扣任何东西；addMaterial 兜底仍会抛 INSUFFICIENT_MATERIAL）
+      const have = q.material.get(user.id, book);
+      if (!have || have.count < 1) fail(400, 'INSUFFICIENT_MATERIAL', `技能本不足（${book} 需要 1 本）`, {book, needed: 1, have: have ? have.count : 0});
+      addMaterial(user.id, book, -1);
+      const next = cur + bookLevels;
       if (skill === 'special') q.updSkillSpecial.run(next, user.id, staffKey);
       else q.updSkill.run(skill === 'delegate' ? next : (row.skill_delegate || 1), skill === 'manage' ? next : (row.skill_manage || 1), user.id, staffKey);
-      recordLedger(user.id, 'staff_skill_upgrade', `${staffKey}:${skill}`, idemKey);
+      recordLedger(user.id, 'staff_skill_upgrade', `${staffKey}:${skill}:${book}`, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
-      const mat = q.material.get(user.id, CFG.skillUpgrade.material);
-      return {staff_key: staffKey, skill, level: next, cost, partner_exp_left: mat ? mat.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
+      return {staff_key: staffKey, skill, level: next, book_used: book, books_left: booksLeft(), sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
-      const mat = q.material.get(user.id, CFG.skillUpgrade.material);
-      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : skill === 'manage' ? (row.skill_manage || 1) : (row.skill_special || 1)) : 0, cost: 0, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
+      return {staff_key: staffKey, skill, level: row ? (skill === 'delegate' ? (row.skill_delegate || 1) : skill === 'manage' ? (row.skill_manage || 1) : (row.skill_special || 1)) : 0, book_used: book, books_left: booksLeft(), sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
     });
   }
 
@@ -4370,6 +4381,26 @@ export function createGame(db, {now, audit}) {
     const srcKey = reqStr(b, 'material_key');
     const count = b.count == null ? 1 : Number(b.count);
     if (!Number.isInteger(count) || count < 1 || count > 10) fail(400, 'BAD_PARAM', 'count 须为 1-10 的整数');
+    // 技能本合成（技能本 V1.2 §二，建议值 3:1 只往上）：3 低 → 1 中、3 中 → 1 高；高级已是顶档不可兑。走 #88 同口，同形回包。
+    if (CFG.skillUpgrade.books[srcKey] != null) {
+      const order = ['skill_book_low', 'skill_book_mid', 'skill_book_high'];
+      const bi = order.indexOf(srcKey);
+      if (bi >= order.length - 1) fail(400, 'BAD_MATERIAL', '高级技能本已是最高档，不可再兑');
+      const targetKey = order[bi + 1];
+      const cost = 3 * count;
+      return writeOp(user.id, idemKey, () => {
+        ensureProfile(user.id);
+        if (matCount(user.id, srcKey) < cost) fail(400, 'INSUFFICIENT_MATERIAL', '技能本不足');
+        addMaterial(user.id, srcKey, -cost);
+        addMaterial(user.id, targetKey, count);
+        recordLedger(user.id, 'skill_book_synthesize', `${srcKey}:${count}`, idemKey);
+        return {material_key: srcKey, target_key: targetKey, count, material_cost: cost,
+          material_left: matCount(user.id, srcKey), target_count: matCount(user.id, targetKey)};
+      }, () => {
+        return {material_key: srcKey, target_key: targetKey, count, material_cost: cost,
+          material_left: matCount(user.id, srcKey), target_count: matCount(user.id, targetKey), idempotent: true};
+      });
+    }
     const m = /^([a-z]+)_(low|mid|high|elite|divine)$/.exec(srcKey);
     const tiers = CFG.fragmentSynthesize.tiers, pieces = CFG.fragmentSynthesize.pieces;
     if (!m || !pieces.includes(m[1])) fail(400, 'BAD_MATERIAL', '该材料不是可兑换的碎片');
@@ -4766,7 +4797,7 @@ export function createGame(db, {now, audit}) {
   // ---- 14. 商店列表 ----
   // 反馈 #3 ①：store() 加 purchases（只含当前周期内有行的 sku；只含现行七店配置里的 sku——钻石礼包/商战/会馆/宴会/香水/影视城/主商城钻石胶卷；
   // 删档商品的旧行、过期周期的行不返；前端用 count >= item.limit.count 置灰）。
-  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop, ...CFG.travelTicketPack];
+  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop, ...CFG.travelTicketPack, ...CFG.skillBookShop];
   function purchasesOf(userId) {
     const out = {};
     const cfgBySku = new Map(SHOP_ITEMS.map(it => [it.sku, it]));
@@ -4819,6 +4850,7 @@ export function createGame(db, {now, audit}) {
       film_city_shop: CFG.filmCityShop,
       film_diamond_shop: CFG.filmDiamondShop,
       travel_ticket_pack: CFG.travelTicketPack,
+      skill_book_shop: CFG.skillBookShop, // 技能本 V1.2 §二：主商城技能道具页（低 5000 钞票/日 20、中 20 钻/日 5、高 50 钻/日 2）
     };
   }
 
@@ -4927,7 +4959,7 @@ export function createGame(db, {now, audit}) {
       // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
       // 胶卷两路（用户 2026-12-03 06:30 定⑥）：影视城商店 film_city_film_roll 扣钞票 500/张、日限 20；主商城 film_mall_film_roll 扣钻石 20/张、日限 20；
       // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku);
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku) || CFG.skillBookShop.find(x => x.sku === sku);
       if (mallItem) {
         // 批量购买（2026-12-03，后端二号；前端滑块等这口）：count 默认 1，必须是正整数；
         // 已买 + count 超当日剩余限购 → LIMIT_REACHED，不扣费；扣 count×单价、到账 count 件。
@@ -5345,6 +5377,8 @@ export function createGame(db, {now, audit}) {
         if (t.hire_notice) materials.hire_notice = t.hire_notice;
         if (t.exp_card_large) materials.exp_card_large = t.exp_card_large; // 阅历卡（V3 §15）
         if (t.exp_card_small) materials.exp_card_small = t.exp_card_small;
+        if (t.skill_book_high) materials.skill_book_high = t.skill_book_high; // 技能本（技能本 V1.2 §二）
+        if (t.skill_book_mid) materials.skill_book_mid = t.skill_book_mid;
         if (Object.keys(materials).length) reward.materials = materials;
         if (t.title) reward.title = t.title;
         return reward;
@@ -5357,7 +5391,7 @@ export function createGame(db, {now, audit}) {
     if (round.rewards_json) { try { return normalizeRewards(JSON.parse(round.rewards_json)); } catch {} }
     return effectiveRewards();
   };
-  const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币', hire_notice: '录用通知', exp_card_small: '小阅历卡', exp_card_large: '大阅历卡'};
+  const REWARD_LABELS = {cash: '钞票', diamond: '钻石', vb: 'VB', lottery_ticket: '抽奖券', star_shard: '星光碎片', war_coin: '商战币', hire_notice: '录用通知', exp_card_small: '小阅历卡', exp_card_large: '大阅历卡', skill_book_low: '低级技能本', skill_book_mid: '中级技能本', skill_book_high: '高级技能本'};
   function rewardText(reward) {
     const parts = [];
     if (reward.cash) parts.push(`${REWARD_LABELS.cash} ${reward.cash}`);
@@ -5790,9 +5824,9 @@ export function createGame(db, {now, audit}) {
       // 主聊如定按次给/按期一次给再改）。发卡记进流水 note，供重放回显。
       let expSmall = 0, expLarge = 0, note = null;
       if (used === 0) {
-        grantMaterials(user.id, {exp_card_small: 5, exp_card_large: 1});
+        grantMaterials(user.id, {exp_card_small: 5, exp_card_large: 1, skill_book_low: 1}); // 技能本 V1.2 §二：每日首次领另给低级 ×1（与小卡 ×5 + 大卡 ×1 并行）
         expSmall = 5; expLarge = 1;
-        note = JSON.stringify({exp_card_small: 5, exp_card_large: 1});
+        note = JSON.stringify({exp_card_small: 5, exp_card_large: 1, skill_book_low: 1});
       }
       recordLedger(user.id, 'series_event_claim', `${seriesId}:${taskKey}`, idemKey, note);
       // 活跃度 + 时尚度（活动系统 V1.2 §九第 2 条）：系列任务完成 +5 活跃度（events 桶日 cap 30）+ 时尚度 ×5（不占活跃度桶）
