@@ -439,32 +439,28 @@ export const GAME_CONFIG = {
   // 工厂/关卡（mock FACTORY + 工厂 V5.1 公式，契约 V1.4）：单厂生鲜食品厂；收入 = incomePerSec × 等级/秒；
   // 气泡上限 bubbleCapSec（2 小时产出，客户端 levels 视图同口径按 2 小时封顶）；按压 120 次/级
   factory: {key: 'factory_1', name: '生鲜食品厂', pressesPerLevel: 120, incomePerSec: 2, bubbleCapSec: 7200},
-  // Boss 战 V1（boss-battle-v1.md + boss-battle-numbers-v1.md + boss-hp-fix-v1.md (b)，主聊 2026-12-03 00:37 定 (b)）：
-  // 每关满 120 次按压进 Boss 战（不直接升关），Boss 血归零才升关（+20 阅历）；玩家血归零卡住，Boss 血不重置；
-  // 再打一次只回满玩家血，不动 Boss 血。玩家攻击力 = 1 + 工厂关卡等级 × 0.1（小数）；玩家血上限 = 100 + 工厂关卡等级；
-  // “等级”口径定工厂关卡等级（主聊 2026-12-03 01:00 定；派单的“身份等级”是写错了——设计文件 + 模拟器 + mock 全是工厂等级，
-  // 只有工厂等级才自洽，(b) 的验算才成立）。
-  // Boss 每 10 秒攻击一次（技能伤害按档），懒结算。Boss 血 (b)：100/200/500/1000/1400/3000/3000。
-  // Boss 名/技能/立绘与 files/art/boss/boss_01..07 对应。
+  // 奸商对决重做（总能力直比，用户 2026-12-04 定，设计 factory-boss-duel-rework-design-v1.md V1.1 + 表 A + 三因子公式）：
+  // 一次比：玩家总能力（全部已有人才能力之和，loadEconomy.totalAbility）对 Boss 总能力（表 A），当场分胜负；
+  // 无血条、无还手、无门槛、无卡住。Boss 总能力表 A（用户选 A）：1–100 关锚点（1 关 3000、2 关 6000、10 关 33300、
+  // 20 关 66600、50 关 166500、100 关 205500，锚点间直线插值取整），101–300 关每级 +2000（300 关 605500）。
+  // 赢了给的伙伴经验（三因子公式，factory-boss-duel-win-exp-formula-v1.md）：每按伙伴经验（旧按压表 winPressExp，
+  // 注意：现行按压给的是百分比口径（c8d3d73），这张旧表只供赢公式的因子 a 用）× 20 ×（1 + Boss 总能力/100000）×（1 + 超出加成，封顶 +100%）；
+  // 超出按玩家总能力（未鼓舞）对 Boss 总能力的超出比例算。输了给 0。
+  // Boss 名/技能/立绘与 files/art/boss/boss_01..07 对应；技能只作展示（一次比没有还手）。
   boss: {
-    attackIntervalSec: 10, expOnWin: 20,
-    playerHpBase: 100, playerHpPerLevel: 1,
-    // 奸商对决 V2（时光 V3 §3，用户 2026-12-03 13:10 定）：攻击力 = 玩家最高单人才能力 / 200；
-    // Boss 血量 = 预期最高能力 / 20（打 10 下）；门槛 = 血量 / 10（攻击力），不够打不动。
-    // 预期最高单人才能力锚点（V3 §3 + V4 能力值算例）：Lv.2 林小满 2,010；Lv.10 11,100（派驻 10 + 1 星 + 人才 10 级）；
-    // Lv.20 22,200；Lv.50 55,500；Lv.100 68,500（满级单人：派驻 50 + 5 星 + 人才 700 级 + 晋升 13 次）。
-    // 锚点之间线性插值；Lv.1 按 Lv.2 取（血 100）；Lv.100 以上按 68,500 取（血 3,425）。
-    // 总能力口径不取：5 人满队总能力 342,500 会让 Lv.100 的 Boss 形同虚设，单人满级才是锚点单位。
-    attackDivisor: 200,
-    abilityAnchors: [[2, 2000], [10, 11100], [20, 22200], [50, 55500], [100, 68500]],
+    expOnWin: 20,
+    totalAnchors: [[1, 3000], [2, 6000], [10, 33300], [20, 66600], [50, 166500], [100, 205500]],
+    totalAfter100Step: 2000,
+    winExpBase: 20, winExpRef: 100000, winExcessCap: 1,
+    winPressExp: [[10, 10], [20, 100], [30, 1000], [40, 2000], [50, 5000], [60, 10000], [70, 20000], [80, 50000], [90, 100000], [100, 200000], [150, 500000], [200, 1000000], [300, 2000000]],
     bands: [
-      {maxLevel: 10, key: 'boss_01', name: '生鲜大亨', skill: '生鲜降价', image: 'boss_01_生鲜大亨.png', skillDamage: 2},
-      {maxLevel: 20, key: 'boss_02', name: '服装巨头', skill: '服装打折', image: 'boss_02_服装巨头.png', skillDamage: 2},
-      {maxLevel: 30, key: 'boss_03', name: '玩具霸主', skill: '玩具降价', image: 'boss_03_玩具霸主.png', skillDamage: 3},
-      {maxLevel: 50, key: 'boss_04', name: '甜品女王', skill: '甜品降价', image: 'boss_04_甜品女王.png', skillDamage: 3},
-      {maxLevel: 100, key: 'boss_05', name: '美妆巨头', skill: '美妆降价', image: 'boss_05_美妆巨头.png', skillDamage: 5},
-      {maxLevel: 150, key: 'boss_06', name: '商场巨头', skill: '商场降价', image: 'boss_06_商场巨头.png', skillDamage: 5},
-      {maxLevel: 300, key: 'boss_07', name: '时尚大亨', skill: '时尚降价', image: 'boss_07_时尚大亨.png', skillDamage: 10},
+      {maxLevel: 10, key: 'boss_01', name: '生鲜大亨', skill: '生鲜降价', image: 'boss_01_生鲜大亨.png'},
+      {maxLevel: 20, key: 'boss_02', name: '服装巨头', skill: '服装打折', image: 'boss_02_服装巨头.png'},
+      {maxLevel: 30, key: 'boss_03', name: '玩具霸主', skill: '玩具降价', image: 'boss_03_玩具霸主.png'},
+      {maxLevel: 50, key: 'boss_04', name: '甜品女王', skill: '甜品降价', image: 'boss_04_甜品女王.png'},
+      {maxLevel: 100, key: 'boss_05', name: '美妆巨头', skill: '美妆降价', image: 'boss_05_美妆降价.png'},
+      {maxLevel: 150, key: 'boss_06', name: '商场巨头', skill: '商场降价', image: 'boss_06_商场巨头.png'},
+      {maxLevel: 300, key: 'boss_07', name: '时尚大亨', skill: '时尚降价', image: 'boss_07_时尚大亨.png'},
     ],
   },
   // 商战六人阵容 + 绝活（时光 V3 §2.2，第二批 2.2；用户 2026-12-03 13:10 定六人阵容 + 绝活 + 挑战卡 + 6 小时恢复）。
@@ -592,9 +588,9 @@ export const GAME_CONFIG = {
     trainPartnerExpPerLevel: 10, // 培训产出伙伴经验 = 培训等级 × 10（工作值）
     trainDailyLimit: 5, // 培训每天 5 次（已批数，与现行特训 5 次/天同值，不同计数器）
     inspireCost: 1000, // 鼓舞 1,000 钞票/次（工作值）
-    inspireBoostPct: 10, // 鼓舞每次 +10% 攻击力，叠加、1 次对决有效（用户 2026-12-04 定）
+    inspireBoostPct: 10, // 鼓舞每次 +10% 总能力，叠加、1 次对决有效（用户 2026-12-04 定；重做后加在总能力上，不再是攻击力）
     inspireBoostMaxPct: 50, // 鼓舞叠加上限 +50%（5 次封顶，用户 2026-12-04 定）
-    inspireDailyLimit: 5, // 鼓舞每天 5 次（用户 2026-12-04 定，原工作值 3 次）
+    // 鼓舞每天次数限制已作废（奸商对决重做，用户 2026-12-04 定；对决次数本身受门限制，限制鼓舞的是每次 1,000 钞票的费用）
   },
   // 活动系统 + 活跃宝箱（设计 files/event-system-activity-chest-design-v1.md；总指挥 2026-12-03 18:04 定）：
   // 活跃度 7 个来源（每来源给数 + 日上限；主线任务无日上限）；差旅的数与开关仍以 CFG.travel 为准
