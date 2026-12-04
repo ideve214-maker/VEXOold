@@ -2525,7 +2525,7 @@ export function createGame(db, {now, audit}) {
           promotions: r.promotions || 0,
           skill_delegate: r.skill_delegate || 1,
           skill_manage: r.skill_manage || 1,
-          special_skill: def.special ? {name: def.special.name, type: def.special.type, icon: def.special.icon, level: r.skill_special || 1, max_level: CFG.skillUpgrade.maxLevel, next_cost: (r.skill_special || 1) >= CFG.skillUpgrade.maxLevel ? null : CFG.skillUpgrade.costPerLevel * (r.skill_special || 1)} : null,
+          special_skill: def.special ? {name: def.special.name, type: def.special.type, icon: def.special.icon, level: r.skill_special || 1, max_level: null, next_cost: CFG.skillUpgrade.costPerLevel * (r.skill_special || 1)} : null,
           sales_ability: abilityOf(r, bonds).value,
           ability_breakdown: abilityOf(r, bonds).breakdown,
           on_leave: !!r.on_leave, leave_wage: r.leave_wage || 0,
@@ -4281,7 +4281,7 @@ export function createGame(db, {now, audit}) {
       const row = q.staffOne.get(user.id, staffKey);
       if (!row) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
       const cur = skill === 'delegate' ? (row.skill_delegate || 1) : skill === 'manage' ? (row.skill_manage || 1) : (row.skill_special || 1);
-      if (cur >= CFG.skillUpgrade.maxLevel) fail(400, 'SKILL_MAXED', '技能已满级');
+      // 技能不设上限（用户 2026-12-04 定；SKILL_MAXED 已删，先于技能本改动单独摘帽）
       const cost = CFG.skillUpgrade.costPerLevel * cur;
       addMaterial(user.id, CFG.skillUpgrade.material, -cost); // 不足 → 400 INSUFFICIENT_MATERIAL
       const next = cur + 1;
