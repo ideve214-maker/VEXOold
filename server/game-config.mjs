@@ -354,7 +354,9 @@ export const GAME_CONFIG = {
   doubleRewardPerDay: 5,
   // 随机材料池（random_material 的落点）：材料 V2 §一 3 种等权（与客户端 game/js/mock.js 同池）；
   // 2026-12-02 福利批：原来只有 2 种（星光碎片/新鲜度），福利表 V1.2 的随机材料是 3 种，补升星碎片进来
-  randomMaterialPool: ['star_shard', 'starup_fragment', 'freshness'],
+  // Q4 休息室建材来源（主聊 2026-12-04 定）：木材/布料先进随机池，每日任务 5 个随机材料可掉落；
+  // 客户端 mock.js 同池未同步（前端范围，待前端补；live 只读服务端 CFG）。
+  randomMaterialPool: ['star_shard', 'starup_fragment', 'freshness', 'wood', 'cloth'],
   // 背包材料展示定义（与客户端 game/js/mock.js MAT_DEFS 同源；count 不放这里，读 game_materials 实时数；
   // kind 是背包页 9 个页签的分组：全部/材料/经验材料/货币/进度点数/演出道具/扩建材料/盲盒/称号）
   materialDefs: [
@@ -401,6 +403,10 @@ export const GAME_CONFIG = {
     {key: 'training_ticket', name: '特训券', kind: '材料', icon: 'mat_training_ticket.png', desc: '特训室选课用，每课 1–2 张（Q4）。'},
     {key: 'reputation_index', name: '声誉指数', kind: '货币', icon: 'mat_reputation.png', desc: '特训室升级与高阶课程用，培训每次产出 +10（Q4）。'},
     {key: 'skill_page_advanced', name: '高级技能残页', kind: '材料', icon: 'mat_skill_book_high.png', desc: '大师研修课随机奖励（Q4）。'},
+    // Q4 休息室建材（主聊 2026-12-04 定：新增木材/布料，不用 blueprint 映射；设计 ID 只作展示/备查，
+    // materialDefs 只有字符串键、无数字 ID 字段，无撞号问题；图标未画，走 FALLBACK_ICON，不崩）。
+    {key: 'wood', name: '木材', kind: '材料', icon: 'mat_wood.png', desc: '休息室升级用建材（Q4），每日任务随机材料可掉落。'},
+    {key: 'cloth', name: '布料', kind: '材料', icon: 'mat_cloth.png', desc: '休息室升级用建材（Q4），每日任务随机材料可掉落。'},
     // 商城新增 V1（2026-12-02，主聊派单）：以下 24 种是钻石礼包/商战商城/会馆商城/宴会商城发放的材料，
     // 键/名/种/图标/描述与前端 mock.js MAT_DEFS 一字不差（前端 24 张真图标已就位，art/materials/ 512×512 RGBA）。
     {key: 'challenge_card', name: '挑战卡', kind: '材料', icon: 'mat_challenge_card.png', desc: '商战挑战用。'},
@@ -612,7 +618,7 @@ export const GAME_CONFIG = {
   activity: {
     chestTiers: [
       {tier: 1, threshold: 50, rewards: {cash: 5000, random_material: 1}},
-      {tier: 2, threshold: 100, rewards: {cash: 10000, random_material: 2, lottery_ticket: 1, skill_book_low: 2}}, // 技能本 V1.2 §二：100 档加低级 ×2
+      {tier: 2, threshold: 100, rewards: {cash: 10000, random_material: 2, lottery_ticket: 1, skill_book_low: 2, training_ticket: 2}}, // 技能本 V1.2 §二：100 档加低级 ×2；Q4：100 档加特训券 ×2（主聊 2026-12-04 定，2 张/日）
       {tier: 3, threshold: 150, rewards: {diamond: 20, random_material: 3, lottery_ticket: 1, star_shard: 10, skill_book_mid: 1}}, // 技能本 V1.2 §二：150 档加中级 ×1
     ],
     sources: {
@@ -842,6 +848,75 @@ export const GAME_CONFIG = {
     starWhiteMultPerStar: 0.20, // 每星单件白值 +20%，5 星即 ×2.0
     starCost: [20, 40, 80, 150, 300], // 升到 1/2/3/4/5 星的消耗（同名碎片或高级针线，答案二 §3.2）
     buyCost: {1: {cash: 50000}, 2: {diamond: 300}}, // 商店购买：普通 5 万钞票、精致 300 钻；典藏/至臻不卖（碎片合成/活动掉落，待做）
+  },
+  // Q4 三个房间（§四）：各用各的升级表；房间默认 1 级（无建造费，设计未给定建造口径）。
+  // 升级费用：答案二 §4.2（Table 5）只给了 1→2 / 5→6 / 9→10 三个锚点，其余 6 档是 TEMPORARY
+  // 几何插值（锚点值是设计数，插值方法见报告；策划/后端定正式表后替换本表）。
+  // 休息室建材：主聊 2026-12-04 定新增 wood/cloth（各 N 张，不用 blueprint 映射）；设计“50 木材/布料”
+  // 理解为 wood 与 cloth 各 50 张（1→2 级），如主聊意为二选一或合计 50，改一行。
+  rooms: {
+    training: {name: '培训室', maxLevel: 10, expBonusPctPerLevel: 5, // 培训经验 +5%/级（1 级 +5%，10 级 +50%）
+      cost: [ // 索引 = 从该级升下一级的费用（1→2 … 9→10）；{trainCoin 培训币， cash 钞票}
+        {trainCoin: 500, cash: 20000}, {trainCoin: 1000, cash: 44721}, {trainCoin: 2000, cash: 100000},
+        {trainCoin: 4000, cash: 223607}, {trainCoin: 8000, cash: 500000}, {trainCoin: 13239, cash: 1000000},
+        {trainCoin: 21909, cash: 2000000}, {trainCoin: 36257, cash: 4000000}, {trainCoin: 60000, cash: 8000000}]},
+    special: {name: '特训室', maxLevel: 10, // 容量 1→5 人、课程耗时 120→60 分钟、收益 +0%→+80%（L1/L5/L10 锚点，线性插值）
+      cost: [ // {reputation 声誉指数， cash 钞票}
+        {reputation: 100, cash: 50000}, {reputation: 197, cash: 110668}, {reputation: 387, cash: 244949},
+        {reputation: 762, cash: 542161}, {reputation: 1500, cash: 1200000}, {reputation: 2523, cash: 2256362},
+        {reputation: 4243, cash: 4242641}, {reputation: 7135, cash: 7977444}, {reputation: 12000, cash: 15000000}]},
+    rest: {name: '员工休息室', maxLevel: 10, // 工位 4→20、每 30 分钟恢复疲劳 15→60 点、全局增幅 +5%→+30%（L1/L5/L10 锚点，线性插值）
+      cost: [ // {cash 钞票， wood 木材， cloth 布料}——每档 wood 与 cloth 各 N 张
+        {cash: 30000, wood: 50, cloth: 50}, {cash: 68173, wood: 106, cloth: 106}, {cash: 154919, wood: 224, cloth: 224},
+        {cash: 352045, wood: 473, cloth: 473}, {cash: 800000, wood: 1000, cloth: 1000}, {cash: 1504241, wood: 1968, cloth: 1968},
+        {cash: 2828427, wood: 3873, cloth: 3873}, {cash: 5318296, wood: 7622, cloth: 7622}, {cash: 10000000, wood: 15000, cloth: 15000}]},
+    // 特训课程（答案二 §4.3：三课耗时均为基础 120 分钟，受特训室等级减免；无逐课时长表，三课同用 course_minutes 插值）。
+    // 潜能/战术/大师奖励以 §4.3 原文为准；大师课 5 级解锁。
+    courses: {
+      potential: {name: '潜能特训课', tickets: 1, minRoomLevel: 1, abilityGain: 500, partnerExp: 2000},
+      tactics: {name: '战术特训课', tickets: 1, minRoomLevel: 1, skillExp: 300},
+      master: {name: '大师研修课', tickets: 2, minRoomLevel: 5, random: true},
+    },
+  },
+  // 升级成本：答案二 Table 7 只给了 1 级与满级单级成本，其余是 TEMPORARY 几何插值（锚点值是设计数）。
+  // 洗点：每 7 天免费 1 次，7 天内再洗 200 钻，返还 100% 研发点 + 80% 钞票；终极节点另耗高级设计蓝图 ×1。
+  techTree: {
+    resetFreeDays: 7, resetDiamondCost: 200, resetPointsRefund: 1.0, resetCashRefund: 0.8,
+    ultimateBlueprintCost: 1,
+    nodes: [
+      // line 1 生产线（招工与产能）
+      {key: 'recruit_efficiency', line: 1, name: '高效招募', maxLevel: 10, prereq: null, effect: '招工钞票成本 -2%/级，工位上限+1（5/10级）', costL1: {points: 50, cash: 10000}, costLmax: {points: 400, cash: 200000}},
+      {key: 'assembly_line', line: 1, name: '流水线改良', maxLevel: 10, prereq: {node: 'recruit_efficiency', level: 3}, effect: '所有工厂基础产能 +4%/级', costL1: {points: 80, cash: 20000}, costLmax: {points: 650, cash: 400000}},
+      {key: 'quality_control', line: 1, name: '精益品控', maxLevel: 10, prereq: {node: 'assembly_line', level: 3}, effect: '工厂研发订单暴击（双倍产出）概率 +1.5%/级', costL1: {points: 120, cash: 50000}, costLmax: {points: 900, cash: 800000}},
+      {key: 'energy_cycle', line: 1, name: '能源循环', maxLevel: 10, prereq: {node: 'quality_control', level: 3}, effect: '工厂研发与制造耗时缩短 2%/级', costL1: {points: 180, cash: 100000}, costLmax: {points: 1300, cash: 1500000}},
+      {key: 'industry40', line: 1, name: '工业4.0智造', maxLevel: 5, prereq: {node: 'energy_cycle', level: 5}, ultimate: true, effect: '全局工厂总产出 +6%/级，解锁自动连续研发队列 +1', costL1: {points: 400, cash: 500000}, costLmax: {points: 2000, cash: 5000000}},
+      // line 2 培训进修线（培训与经验）
+      {key: 'standard_curriculum', line: 2, name: '标准化教案', maxLevel: 10, prereq: null, effect: '培训室 20 分钟周期基础经验产出 +4%/级', costL1: {points: 50, cash: 10000}, costLmax: {points: 400, cash: 200000}},
+      {key: 'heuristic_teaching', line: 2, name: '启发式教学', maxLevel: 10, prereq: {node: 'standard_curriculum', level: 3}, effect: '培训室培训币与声誉指数产出 +3%/级', costL1: {points: 80, cash: 20000}, costLmax: {points: 650, cash: 400000}},
+      {key: 'special_training', line: 2, name: '专项集训', maxLevel: 10, prereq: {node: 'heuristic_teaching', level: 3}, effect: '特训室课程最终收益 +3.5%/级', costL1: {points: 120, cash: 50000}, costLmax: {points: 900, cash: 800000}},
+      {key: 'industry_academia', line: 2, name: '产学研融合', maxLevel: 10, prereq: {node: 'special_training', level: 3}, effect: '工厂研发转伙伴经验比例 +0.2%/级（接 Q7 公式）', rdBonusPctPerLevel: 0.2, costL1: {points: 180, cash: 100000}, costLmax: {points: 1300, cash: 1500000}},
+      {key: 'master_hall', line: 2, name: '宗师殿堂', maxLevel: 5, prereq: {node: 'industry_academia', level: 5}, ultimate: true, effect: '所有人才升级所需经验 -2%/级，全伙伴基础资质 +2', costL1: {points: 400, cash: 500000}, costLmax: {points: 2000, cash: 5000000}},
+      // line 3 商业经营线（全店铺收益）
+      {key: 'supply_chain', line: 3, name: '供应链优化', maxLevel: 10, prereq: {node: 'assembly_line', level: 2}, effect: '全局所有店铺基础收益 +3%/级', costL1: {points: 60, cash: 20000}, costLmax: {points: 500, cash: 300000}},
+      {key: 'brand_alliance', line: 3, name: '品牌联名', maxLevel: 10, prereq: {node: 'supply_chain', level: 3}, effect: '人才委任对店铺的加成效果 +4%/级', costL1: {points: 100, cash: 40000}, costLmax: {points: 750, cash: 600000}},
+      {key: 'member_marketing', line: 3, name: '会员精准营销', maxLevel: 10, prereq: {node: 'brand_alliance', level: 3}, effect: '艺人宣传获得的人气与店铺加成 +3.5%/级', costL1: {points: 150, cash: 80000}, costLmax: {points: 1100, cash: 1200000}},
+      {key: 'auto_checkout', line: 3, name: '自动化收银', maxLevel: 10, prereq: {node: 'member_marketing', level: 3}, effect: '店铺离线挂机收益上限延长 30 分钟/级，离线收益比例 +2%/级', costL1: {points: 220, cash: 150000}, costLmax: {points: 1500, cash: 2000000}},
+      {key: 'business_empire', line: 3, name: '商业帝国版图', maxLevel: 5, prereq: {node: 'auto_checkout', level: 5}, ultimate: true, effect: '全局所有店铺最终每秒赚速 +5%/级', costL1: {points: 500, cash: 800000}, costLmax: {points: 2500, cash: 8000000}},
+      // line 4 商战对决线（工厂与商战）
+      {key: 'combat_drill', line: 4, name: '实战演练', maxLevel: 10, prereq: {node: 'recruit_efficiency', level: 2}, effect: '工厂对决与商战中我方全员攻击力 +3%/级', costL1: {points: 60, cash: 20000}, costLmax: {points: 500, cash: 300000}},
+      {key: 'mind_game', line: 4, name: '心理博弈', maxLevel: 10, prereq: {node: 'combat_drill', level: 3}, effect: '商战鼓舞单次效果 +0.5%/级（满级每次鼓舞 +15%，5 次达 +75%）', inspireBonusPctPerLevel: 0.5, costL1: {points: 100, cash: 40000}, costLmax: {points: 750, cash: 600000}},
+      {key: 'elite_rotation', line: 4, name: '精英轮换', maxLevel: 10, prereq: {node: 'mind_game', level: 3}, effect: '商战人才恢复时间（6 小时）缩短 3 分钟/级', costL1: {points: 150, cash: 80000}, costLmax: {points: 1100, cash: 1200000}},
+      {key: 'high_morale', line: 4, name: '士气高昂', maxLevel: 10, prereq: {node: 'elite_rotation', level: 3}, effect: '商战暴击率 +1%/级，暴击伤害 +5%/级', costL1: {points: 220, cash: 150000}, costLmax: {points: 1500, cash: 2000000}},
+      {key: 'business_overlord', line: 4, name: '商界霸主', maxLevel: 5, prereq: {node: 'high_morale', level: 5}, ultimate: true, effect: '商战最终总伤害 +5%/级，工厂对决胜利研发点产出 +6%/级', costL1: {points: 500, cash: 800000}, costLmax: {points: 2500, cash: 8000000}},
+    ],
+  },
+  // Q7 工厂研发伙伴经验（§七）：百分比公式；单次 15% 封顶已取消（用户 2026-12-04 定 B）；每日 20 次上限保留。
+  // 基数“当前级升级所需总经验”：取 V3.1 人才升级费用表 talentCost(talent_level)（game-config talentLevelUp.costTable；
+  // 设计算例的 200,000 是按未批的 V3 草表算的，V3.1 已批，60→61 级实为 12,233——见评估 H-4）。
+  factoryRd: {
+    segments: [{maxLevel: 10, pct: 3.0}, {maxLevel: 30, pct: 4.5}, {maxLevel: 60, pct: 6.0}, {maxLevel: Infinity, pct: 7.5}],
+    starMult: {1: 0.75, 2: 0.85, 3: 1.00, 4: 1.20, 5: 1.35},
+    dailyLimit: 20, pointsMin: 10, pointsMax: 50, // 每次研发产研发点 10–50（设计：工厂研发订单 10–50 点/次）
   },
   seriesConfig: [
     {id: 'zhiyeliren', name: '职业丽人', fragmentId: 101033, members: [
@@ -1224,6 +1299,13 @@ export const GAME_CONFIG = {
     {sku: 'mall_publicity_card_1', name: '宣传卡 ×1', price_diamond: 10,
       contents: {materials: {publicity_card: 1}},
       limit: {period: 'daily', count: 100}},
+  ],
+  // 特训券商城（Q4，主聊 2026-12-04 定：培训商店，2 培训币/张、日限 2 张；train_coin 全树零消费，
+  // 此店是它第一个出口；无 WAR_LOCKED 门，新人 <3 人才也能买，见 storeBuy）。
+  trainTicketShop: [
+    {sku: 'mall_training_ticket_1', name: '特训券 ×1', price_train_coin: 2,
+      contents: {materials: {training_ticket: 1}},
+      limit: {period: 'daily', count: 2}},
   ],
   // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
   perfumeShop: [
