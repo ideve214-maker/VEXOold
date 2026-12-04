@@ -113,6 +113,15 @@ export function createGame(db, {now, audit}) {
     // 特训每日计数（迁移 095，用户 23:44 决定⑦：每人每天 5 次；按上海日记数）
     trainingGet: db.prepare('SELECT used FROM game_training_daily WHERE user_id=? AND day_key=?'),
     trainingBump: db.prepare('INSERT INTO game_training_daily(user_id,day_key,used) VALUES(?,?,1) ON CONFLICT(user_id,day_key) DO UPDATE SET used=used+1'),
+    // 第三批 Q1–Q3 最小集（迁移 113，契约 §A36；Q4–Q7 的语句随代码延后，表仍在迁移里）
+    popGet: db.prepare('SELECT * FROM game_popularity WHERE user_id=? AND artist_key=?'),
+    popIns: db.prepare('INSERT INTO game_popularity(user_id,artist_key,value,used_promo,used_event,used_gift,used_travel,used_meet,used_like,used_date,last_decay_date) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,artist_key) DO NOTHING'),
+    popUpd: db.prepare('UPDATE game_popularity SET value=?,used_promo=?,used_event=?,used_gift=?,used_travel=?,used_meet=?,used_like=?,used_date=?,last_decay_date=? WHERE user_id=? AND artist_key=?'),
+    outfitAll: db.prepare('SELECT * FROM game_outfits WHERE user_id=? ORDER BY id'),
+    outfitOne: db.prepare('SELECT * FROM game_outfits WHERE user_id=? AND id=?'),
+    outfitIns: db.prepare('INSERT INTO game_outfits(user_id,item_key,slot,quality,set_key,stars,owner_type,owner_key,created_at) VALUES(?,?,?,?,?,?,?,?,?)'),
+    outfitUpd: db.prepare('UPDATE game_outfits SET stars=?,owner_type=?,owner_key=? WHERE id=? AND user_id=?'),
+    worksTopStars: db.prepare('SELECT stars FROM game_works WHERE user_id=? AND artist_key=? ORDER BY stars DESC LIMIT ?'),
     // 成长基金 + 等级礼包领取记录（迁移 096，设计 level-gift-growth-fund-v1.md）
     fundGet: db.prepare('SELECT * FROM game_growth_fund WHERE user_id=?'),
     fundIns: db.prepare('INSERT INTO game_growth_fund(user_id, purchased_at) VALUES(?,?)'),
@@ -4609,13 +4618,22 @@ export function createGame(db, {now, audit}) {
         p = grantExp(p, expGranted);
       }
       q.updTask.run(row.progress, 'claimed', user.id, taskKey, day);
+      // 第三批 Q2（宣传卡来源其一）：每日任务每完成 1 个给 publicity_card ×2（与活跃度钩子同口径；
+      // 补签早退分支不给，card_daily/daily_chest 不给）。grantMaterials 不写 ledger——taskClaim 本口已有 ledger 行。
+      let publicityCards = 0;
+      if (CFG.dailyTasks.some(t => t.key === taskKey)) {
+        publicityCards = 2;
+        grantMaterials(user.id, {publicity_card: publicityCards});
+      }
       // 活跃度钩子（活动系统 V1.2 §九第 2 条）：每日任务 +20（日 cap 100）、签到 +10（日 cap 10）、主线任务 +10（无日上限）；
       // 补签不给（早退分支已 return）、在线档不给（在线时长不是活跃度来源）、daily_chest/card_daily 不给。
       let actGained = 0;
       if (CFG.dailyTasks.some(t => t.key === taskKey)) actGained = activityHook(user.id, 'daily_tasks');
       else if (wkind === 'checkin') actGained = activityHook(user.id, 'checkin');
       else if (CFG.mainTasks.some(t => t.key === taskKey)) actGained = activityHook(user.id, 'main');
-      return {reward: expGranted ? {...reward, exp: expGranted} : reward, cash: p.cash, diamond: p.diamond, activity_gained: actGained};
+      const rewardOut = expGranted ? {...reward, exp: expGranted} : {...reward};
+      if (publicityCards) rewardOut.materials = {...(rewardOut.materials || {}), publicity_card: (rewardOut.materials?.publicity_card || 0) + publicityCards};
+      return {reward: rewardOut, cash: p.cash, diamond: p.diamond, activity_gained: actGained};
     }, () => {
       const p = q.profile.get(user.id);
       return {reward: {}, cash: p.cash, diamond: p.diamond, activity_gained: 0};
@@ -4727,7 +4745,7 @@ export function createGame(db, {now, audit}) {
   // ---- 14. 商店列表 ----
   // 反馈 #3 ①：store() 加 purchases（只含当前周期内有行的 sku；只含现行七店配置里的 sku——钻石礼包/商战/会馆/宴会/香水/影视城/主商城钻石胶卷；
   // 删档商品的旧行、过期周期的行不返；前端用 count >= item.limit.count 置灰）。
-  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop, ...CFG.travelTicketPack, ...CFG.skillBookShop];
+  const SHOP_ITEMS = [...CFG.diamondPacks, ...CFG.warShop, ...CFG.guildShop, ...CFG.banquetShop, ...CFG.perfumeShop, ...CFG.filmCityShop, ...CFG.filmDiamondShop, ...CFG.travelTicketPack, ...CFG.skillBookShop, ...CFG.publicityShop];
   function purchasesOf(userId) {
     const out = {};
     const cfgBySku = new Map(SHOP_ITEMS.map(it => [it.sku, it]));
@@ -4781,6 +4799,7 @@ export function createGame(db, {now, audit}) {
       film_diamond_shop: CFG.filmDiamondShop,
       travel_ticket_pack: CFG.travelTicketPack,
       skill_book_shop: CFG.skillBookShop, // 技能本 V1.2 §二：主商城技能道具页（低 5000 钞票/日 20、中 20 钻/日 5、高 50 钻/日 2）
+      publicity_shop: CFG.publicityShop, // 第三批 Q2：主商城宣传卡 10 钻/张、日限 100（另见 taskClaim 每日任务 +2）
     };
   }
 
@@ -4889,7 +4908,7 @@ export function createGame(db, {now, audit}) {
       // 钻石区 3 件（小档鱼/酒/礼包）扣钻石；都要身份 ≥30 级（与 mock buyBanquetShop requireLevel 30 同口径）。
       // 胶卷两路（用户 2026-12-03 06:30 定⑥）：影视城商店 film_city_film_roll 扣钞票 500/张、日限 20；主商城 film_mall_film_roll 扣钻石 20/张、日限 20；
       // 两路都无身份门、无人才门（钞票路走新增的 price_cash 分支，钻石路走 price_diamond 分支）。
-      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku) || CFG.skillBookShop.find(x => x.sku === sku);
+      const mallItem = CFG.diamondPacks.find(x => x.sku === sku) || CFG.warShop.find(x => x.sku === sku) || CFG.guildShop.find(x => x.sku === sku) || CFG.banquetShop.find(x => x.sku === sku) || CFG.perfumeShop.find(x => x.sku === sku) || CFG.filmCityShop.find(x => x.sku === sku) || CFG.filmDiamondShop.find(x => x.sku === sku) || CFG.travelTicketPack.find(x => x.sku === sku) || CFG.skillBookShop.find(x => x.sku === sku) || CFG.publicityShop.find(x => x.sku === sku);
       if (mallItem) {
         // 批量购买（2026-12-03，后端二号；前端滑块等这口）：count 默认 1，必须是正整数；
         // 已买 + count 超当日剩余限购 → LIMIT_REACHED，不扣费；扣 count×单价、到账 count 件。
@@ -5997,12 +6016,18 @@ export function createGame(db, {now, audit}) {
       const special6Frac = specialFilmBonusFrac(user.id, artistKey);
       const special6Pct = Math.round(special6Frac * 100);
       const {income: incomeBase, stars} = filmIncome(row, script.mult, supporting.length, 0, deptPct);
-      const income = Math.round(incomeBase * (1 + special6Frac));
+      let income = Math.round(incomeBase * (1 + special6Frac));
+      // 第三批 Q2（⑨）：魅力直接加成——拍戏收入 × (1 + 魅力×0.05%)，与档位序号效果并存（档位效果仍只用序号）。
+      income = Math.round(income * (1 + row.charm * CFG.popularity.charmFilmRate));
       // 魅力得数（建议值，主聊 2026-12-02 04:40 批为准数）：基础 +10、每星 +10；0 星艺人也 +10，不会卡死在 0 魅力。
+      // （香水 4 改待定归属、暂不合入本 patch：拍戏给香水改给魅力，见另存的 perfume.patch。）
       const charmGained = CFG.film.charmGainBase + CFG.film.charmGainPerStar * stars;
       const t = now();
       const workId = q.insWork.run(user.id, artistKey, scriptKey, stars, income, charmGained, JSON.stringify(supporting), idemKey, t, slot).lastInsertRowid;
       q.updArtistCharm.run(row.charm + charmGained, user.id, artistKey);
+      // 第三批 Q2（⑦）：拍 1 部戏按剧本品质给人气（small→D +50、medium→C +100、big→B +175；A/S 无对应剧本）。
+      const popGain = CFG.popularity.filmGainByScript[scriptKey] || 0;
+      const popAfter = addPopularity(user.id, artistKey, popGain);
       // 配角接口（总指挥 2026-12-03 定旗标①）：拍完清空定角——一次 setup 只定一次拍，拍完 setup 结束；
       // 下次再开同一剧本是新的一次打开，重新随机（定下来固定是指一次 setup 里不换、拍的时候不重随）。
       // 放在成功路径（写事务内）：拍失败回滚时定角不动，下次打开还是同一套。
@@ -6019,14 +6044,16 @@ export function createGame(db, {now, audit}) {
       // 宴会触发（Banquet V3 §五）：拍出 ≥8 星作品自动开 1 场小型宴会（不耗道具、不占每周 2 次）。
       if (stars >= BANQUET.triggerStarThreshold) triggerBanquet(user.id);
       return {work: {work_id: workId, artist_key: artistKey, script_key: scriptKey, stars, income, charm_gained: charmGained,
-        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: actGained};
+        supporting, slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: actGained, popularity_gained: popGain, popularity: popAfter.value};
     }, () => {
       const p = q.profile.get(user.id);
       const w = q.workByIdem.get(user.id, idemKey);
       const deptPct = filmDeptBonusPct(filmDeptLevels(user.id), w.script_key);
       const special6Pct = Math.round(specialFilmBonusFrac(user.id, w.artist_key) * 100);
+      // 重放不重新发奖：人气按现行值回读。
+      const popRow = q.popGet.get(user.id, w.artist_key);
       return {work: {work_id: w.id, artist_key: w.artist_key, script_key: w.script_key, stars: w.stars, income: w.income,
-        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: 0};
+        charm_gained: w.charm_gained, supporting: JSON.parse(w.supporting_json || '[]'), slot: w.slot}, cash: p.cash, promo_exp_gained: CFG.bond.promoExpPerFilm, dept_bonus_pct: deptPct, special_bonus_pct: special6Pct, activity_gained: 0, popularity_gained: CFG.popularity.filmGainByScript[w.script_key] || 0, popularity: popRow ? popRow.value : 0};
     });
   }
   function filmPromote(user, b = {}) {
@@ -6040,15 +6067,24 @@ export function createGame(db, {now, audit}) {
       const next = CFG.artistTiers[row.tier + 1];
       const missing = {};
       if (row.charm < next.charm) missing.charm = {need: next.charm, have: row.charm};
-      const haveWorks = q.worksCountByArtistStars.get(user.id, artistKey, next.works.minStars).n;
-      if (haveWorks < next.works.count) missing.works = {need: next.works, have: haveWorks};
-      const starlight = (q.material.get(user.id, 'star_shard') || {count: 0}).count;
-      if (starlight < next.starlight) missing.starlight = {need: next.starlight, have: starlight};
+      // 第三批 Q1（H-3）：作品口径改合计——取星最高的 N 部作品，星级合计 ≥ 总星（minStars 现为总星数；
+      // 旧口径“≥ minStars 星的作品部数”在单部最高 3 星下使 4 档以上永不可达）。
+      let haveWorks = 0;
+      if (next.works) {
+        const topWorks = q.worksTopStars.all(user.id, artistKey, next.works.count);
+        haveWorks = topWorks.reduce((a, r) => a + (r.stars || 0), 0);
+        // 部数本身也是条件：作品不足 N 部时合计再高也不过（2 部 2 星合计 4，但升 3 档要 3 部；
+        // 前端 film.js:170–171 也是部数与总星分开判的）。
+        if (topWorks.length < next.works.count || haveWorks < next.works.minStars) missing.works = {need: next.works, have: haveWorks};
+      }
+      const starlightCard = (q.material.get(user.id, 'starlight_card') || {count: 0}).count;
+      if (starlightCard < next.starlightCard) missing.starlight_card = {need: next.starlightCard, have: starlightCard};
       let p = ensureProfile(user.id);
       if (p.cash < next.cash) missing.cash = {need: next.cash, have: p.cash};
       if (Object.keys(missing).length) throw new ApiError(400, 'PROMOTE_NOT_ELIGIBLE', '晋升条件未满足', {missing, tier: row.tier + 1, tier_name: next.name});
-      // 四条件同时满足才升，一步一级：扣星光碎片 + 钞票，档位 +1（星级只看魅力自动升，不随档位动）。
-      addMaterial(user.id, 'star_shard', -next.starlight);
+      // 四条件同时满足才升，一步一级：扣星光卡 + 钞票，档位 +1（星级只看魅力自动升，不随档位动）。
+      // 第三批 Q1：星光碎片改星光卡（artistTiers.starlightCard，50 碎片合 1 卡是现行合成口径）。
+      addMaterial(user.id, 'starlight_card', -next.starlightCard);
       p = applyDelta(p, {cash: -next.cash}, 'film_promote', artistKey, idemKey);
       q.updArtistTier.run(row.tier + 1, user.id, artistKey);
       return {artist_key: artistKey, tier: row.tier + 1, tier_name: next.name};
@@ -6056,6 +6092,342 @@ export function createGame(db, {now, audit}) {
       const row = q.artistOne.get(user.id, artistKey);
       const t = CFG.artistTiers[row.tier] || CFG.artistTiers[1];
       return {artist_key: artistKey, tier: row.tier, tier_name: t.name};
+    });
+  }
+
+
+  // ================= 第三批 Q1–Q3 最小集（artist-training-final-design-v1.md V1.1；契约 §A36）=================
+  const fmtPct1 = n => (Math.round(n * 10) / 10) + '%';
+  // ---- Q2 人气值：10 档表 + 7 来源 + 每天掉 2%（懒结算）+ 上限魅力×1.5 ----
+  function popTierOf(value) {
+    let t = 1;
+    for (let i = 0; i < CFG.popularity.tiers.length; i++) if (value >= CFG.popularity.tiers[i]) t = i + 1;
+    return t;
+  }
+  // 档位加成按答案二 Table 3 逐档值（D1 修：原 patch 的线性插值是错的，1 档人气 0 时就返 +32%）。
+  // 宣传 +0/10/25/45/70/100/140/190/250/320、作品 +0/5/12/22/35/50/70/95/125/160、店铺 +0/1/2.5/4.5/7/10/14/19/25/32。
+  // 注意：三项加成目前只在 popView 里展示，不接进拍戏/人气/eps（未接线，见契约 §A36）。
+  const POP_TIER_BONUSES = [
+    {promoPct: 0, worksPct: 0, shopPct: 0},
+    {promoPct: 10, worksPct: 5, shopPct: 1},
+    {promoPct: 25, worksPct: 12, shopPct: 2.5},
+    {promoPct: 45, worksPct: 22, shopPct: 4.5},
+    {promoPct: 70, worksPct: 35, shopPct: 7},
+    {promoPct: 100, worksPct: 50, shopPct: 10},
+    {promoPct: 140, worksPct: 70, shopPct: 14},
+    {promoPct: 190, worksPct: 95, shopPct: 19},
+    {promoPct: 250, worksPct: 125, shopPct: 25},
+    {promoPct: 320, worksPct: 160, shopPct: 32},
+  ];
+  function popTierBonuses(tier) {
+    return POP_TIER_BONUSES[Math.max(1, Math.min(10, tier)) - 1];
+  }
+  function popEnsureRow(userId, artistKey) {
+    let row = q.popGet.get(userId, artistKey);
+    if (!row) {
+      const today = dayKey(now());
+      q.popIns.run(userId, artistKey, 0, 0, 0, 0, 0, 0, 0, today, today);
+      row = q.popGet.get(userId, artistKey);
+    }
+    return row;
+  }
+  function popSettle(row) {
+    const today = dayKey(now());
+    if (row.last_decay_date !== today) {
+      row.value = Math.floor(row.value * (100 - CFG.popularity.decayPct) / 100);
+      row.last_decay_date = today;
+    }
+    if (row.used_date !== today) {
+      row.used_promo = 0; row.used_event = 0; row.used_gift = 0;
+      row.used_travel = 0; row.used_meet = 0; row.used_like = 0;
+      row.used_date = today;
+    }
+    return row;
+  }
+  function popSave(row) {
+    q.popUpd.run(row.value, row.used_promo, row.used_event, row.used_gift, row.used_travel,
+      row.used_meet, row.used_like, row.used_date, row.last_decay_date, row.user_id, row.artist_key);
+  }
+  function popView(userId, artistKey) {
+    const artist = q.artistOne.get(userId, artistKey);
+    if (!artist) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+    const row = popSettle(popEnsureRow(userId, artistKey));
+    popSave(row);
+    const charm = artist.charm;
+    const cap = Math.floor(charm * CFG.popularity.capCharmMult);
+    const tier = popTierOf(row.value);
+    const cur = CFG.popularity.tiers[tier - 1];
+    const next = tier < CFG.popularity.tiers.length ? CFG.popularity.tiers[tier] : null;
+    const pct = next ? Math.min(100, Math.round((row.value - cur) / (next - cur) * 100)) : 100;
+    const b = popTierBonuses(tier);
+    const cards = (q.material.get(userId, 'publicity_card') || {count: 0}).count;
+    const def = CFG.artistRoster.find(a => a.key === artistKey);
+    return {
+      artist_key: artistKey, name: def ? def.name : artistKey, value: row.value, cap, charm,
+      baseCharm: charm, charmBonus: 0, tier, tierName: tier + ' 档', nextThreshold: next, progressPct: pct,
+      bonusPromo: '+' + fmtPct1(b.promoPct), bonusWorks: '+' + fmtPct1(b.worksPct), bonusShop: '+' + fmtPct1(b.shopPct),
+      filmBonus: '+' + fmtPct1(charm * 0.05),
+      used: {promo: row.used_promo, event: row.used_event, gift: row.used_gift, travel: row.used_travel, meet: row.used_meet, like: row.used_like},
+      limits: {promo: CFG.popularity.limits.promo, event: CFG.popularity.limits.event, gift: CFG.popularity.limits.gift,
+        travel: CFG.popularity.limits.travel, meet: CFG.popularity.limits.meet, like: CFG.popularity.limits.like},
+      cards,
+    };
+  }
+  // 拍戏/各来源共用：加人气并钳制到上限（魅力×1.5）。gain 为 0 时只结算不加分。
+  function addPopularity(userId, artistKey, gain) {
+    const row = popSettle(popEnsureRow(userId, artistKey));
+    if (gain) {
+      const artist = q.artistOne.get(userId, artistKey);
+      const cap = artist ? Math.floor(artist.charm * CFG.popularity.capCharmMult) : 0;
+      row.value = Math.min(row.value + gain, cap);
+    }
+    popSave(row);
+    return {value: row.value};
+  }
+  function popularityGet(user, b = {}) {
+    ensureProfile(user.id);
+    return popView(user.id, reqStr(b, 'artist_key'));
+  }
+  function popularityAction(user, b, kind, apply) {
+    const idemKey = reqIdem(b);
+    const artistKey = reqStr(b, 'artist_key');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const artist = q.artistOne.get(user.id, artistKey);
+      if (!artist) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      const row = popSettle(popEnsureRow(user.id, artistKey));
+      const usedField = 'used_' + kind;
+      const limit = CFG.popularity.limits[kind];
+      const label = {promo: '宣传', event: '活动', gift: '送礼', travel: '旅游', meet: '见面会', like: '点赞'}[kind];
+      if (row[usedField] >= limit) fail(400, 'LIMIT', label + '今日次数已用完');
+      // apply 只做副作用（扣卡/加魅力）并返回 gain；加分与次数写在同一行对象上一次落库
+      // （apply 里另调 addPopularity 会取到另一份行对象、随后被本行覆盖导致加分丢失——别那么写）。
+      const extra = apply(row, artist) || {};
+      const gain = extra.gain || 0;
+      if (gain) {
+        const artistNow = q.artistOne.get(user.id, artistKey);
+        const cap = Math.floor(artistNow.charm * CFG.popularity.capCharmMult);
+        row.value = Math.min(row.value + gain, cap);
+      }
+      row[usedField] += 1;
+      popSave(row);
+      // H-2：补幂等行——writeOp 靠 ledger 行识别重放；不写这行，重放会双扣宣传卡/双计次数。
+      recordLedger(user.id, 'popularity_' + kind, artistKey, idemKey);
+      return {...popView(user.id, artistKey), ...extra};
+    }, () => popView(user.id, artistKey));
+  }
+  function popularityPromo(user, b = {}) {
+    return popularityAction(user, b, 'promo', row => {
+      const card = q.material.get(user.id, 'publicity_card');
+      if (!card || card.count < CFG.popularity.promoCardCost) fail(400, 'NO_CARD', '宣传卡不足');
+      addMaterial(user.id, 'publicity_card', -CFG.popularity.promoCardCost);
+      return {gain: CFG.popularity.promoGain};
+    });
+  }
+  function popularityEvent(user, b = {}) {
+    return popularityAction(user, b, 'event', row => {
+      const gain = CFG.popularity.eventMin + randomInt(CFG.popularity.eventMax - CFG.popularity.eventMin + 1);
+      return {gain};
+    });
+  }
+  function popularityGift(user, b = {}) {
+    const kind = (b && typeof b.kind === 'string' && CFG.popularity.giftGain[b.kind]) ? b.kind : 'common';
+    const names = {common: '普通礼物', fine: '精品礼物', luxury: '奢华礼物'};
+    return popularityAction(user, b, 'gift', (row, artist) => {
+      const gain = CFG.popularity.giftGain[kind];
+      // 送礼魅力比（总监定）：人气÷10 向下取整（普通 +1 / 精品 +5 / 奢华 +15）；设计字面 ×10 会冲垮香水系统。
+      const charmGain = Math.floor(gain / 10);
+      q.updArtistCharm.run(artist.charm + charmGain, user.id, reqStr(b, 'artist_key'));
+      return {gain, giftName: names[kind], charmGain};
+    });
+  }
+  function popularityTravel(user, b = {}) {
+    return popularityAction(user, b, 'travel', row => {
+      const encounter = (row.used_travel % CFG.popularity.travelEncounterEvery) === (CFG.popularity.travelEncounterEvery - 1);
+      const gain = encounter ? CFG.popularity.travelGain * 2 : CFG.popularity.travelGain;
+      return {gain, encounter};
+    });
+  }
+  function popularityMeet(user, b = {}) {
+    return popularityAction(user, b, 'meet', () => ({gain: CFG.popularity.meetGain}));
+  }
+  function popularityLike(user, b = {}) {
+    return popularityAction(user, b, 'like', () => ({gain: CFG.popularity.likeGain}));
+  }
+  // ---- Q3 换装：4 槽 + 套装 + 升星 0→5；owner_id 形如 'artist:<key>' / 'staff:<key>' ----
+  function outfitDef(itemKey) {
+    const m = /^outfit_([a-z]+)_(top|bottom|shoes|accessory)_([1-4])$/.exec(itemKey || '');
+    if (!m) return null;
+    const set = CFG.outfits.sets.find(s => s.key === m[1]);
+    if (!set) return null;
+    const tier = Number(m[3]);
+    const quality = CFG.outfits.qualities.find(qt => qt.tier === tier);
+    return {itemKey, setKey: set.key, set, slot: m[2], tier, quality, white: CFG.outfits.white[tier][m[2]]};
+  }
+  function outfitOwnerProfession(ownerType, ownerKey) {
+    if (ownerType === 'artist') return 'entertainment'; // 艺人按文娱职业计（名导风范套匹配）
+    // 人才 domain 是商贸/时尚/潮玩/餐饮，与职业套装的文娱/商业/制造无对应映射——v1 人才不吃职业 ×1.35，待策划定映射。
+    return null;
+  }
+  function outfitItemView(r) {
+    const def = outfitDef(r.item_key);
+    const mult = 1 + CFG.outfits.starWhiteMultPerStar * (r.stars || 0);
+    const white = {};
+    if (def) for (const [k, v] of Object.entries(def.white)) white[k] = (k === 'charm' || k === 'popularity') ? Math.floor(v * mult) : Math.round(v * mult * 10) / 10;
+    return {id: r.id, item_key: r.item_key, name: def ? `${def.set.name}·${CFG.outfits.slotNames[def.slot]}（${def.quality.name}）` : r.item_key,
+      slot: r.slot, slot_name: CFG.outfits.slotNames[r.slot] || r.slot,
+      quality: r.quality, quality_name: def ? def.quality.name : String(r.quality),
+      set_key: r.set_key, set_name: def ? def.set.name : r.set_key, stars: r.stars || 0, white,
+      owner: r.owner_type ? {owner_type: r.owner_type, owner_key: r.owner_key} : null};
+  }
+  function outfitBonuses(userId, ownerType, ownerKey) {
+    const all = q.outfitAll.all(userId);
+    const equipped = all.filter(r => r.owner_type === ownerType && r.owner_key === ownerKey);
+    const profession = outfitOwnerProfession(ownerType, ownerKey);
+    const total = {charm: 0, popularity: 0, worksPct: 0, promoEffPct: 0, bondPct: 0};
+    for (const r of equipped) {
+      const v = outfitItemView(r).white;
+      total.charm += v.charm || 0; total.popularity += v.popularity || 0;
+      total.worksPct += v.worksPct || 0; total.promoEffPct += v.promoEffPct || 0; total.bondPct += v.bondPct || 0;
+    }
+    // 套装：同套 2 件 / 4 件；职业套装对匹配职业的套装加成 ×1.35。
+    const bySet = new Map();
+    for (const r of equipped) bySet.set(r.set_key, (bySet.get(r.set_key) || 0) + 1);
+    const sets = [];
+    for (const [setKey, count] of bySet) {
+      const def = outfitDef(`outfit_${setKey}_top_1`);
+      const tier = equipped.find(r => r.set_key === setKey).quality;
+      const sb = CFG.outfits.setBonus[tier];
+      const mult = (def && def.set.profession && def.set.profession === profession) ? CFG.outfits.professionMult : 1;
+      const bonus = {charm: 0, popularity: 0, worksPct: 0};
+      if (count >= 2) { bonus.charm += Math.floor(sb.two.charm * mult); bonus.popularity += Math.floor(sb.two.popularity * mult); }
+      if (count >= 4) bonus.worksPct += Math.round(sb.four.worksPct * mult * 10) / 10;
+      total.charm += bonus.charm; total.popularity += bonus.popularity; total.worksPct += bonus.worksPct;
+      sets.push({set_key: setKey, set_name: def ? def.set.name : setKey, pieces: count, quality: tier, bonus});
+    }
+    // 集齐 4 品质各 1 套（按拥有计：每品质各有 1 套完整 4 件）+3% 拍戏收入。
+    let fourQualitySets = true;
+    for (let tier = 1; tier <= 4; tier++) {
+      const slotsBySet = new Map();
+      for (const r of all.filter(x => x.quality === tier)) {
+        const s = slotsBySet.get(r.set_key) || new Set();
+        s.add(r.slot); slotsBySet.set(r.set_key, s);
+      }
+      if (![...slotsBySet.values()].some(s => s.size >= 4)) { fourQualitySets = false; break; }
+    }
+    if (fourQualitySets) total.worksPct += CFG.outfits.fourQualitySetsWorksPct;
+    total.worksPct = Math.round(total.worksPct * 10) / 10;
+    total.promoEffPct = Math.round(total.promoEffPct * 10) / 10;
+    total.bondPct = Math.round(total.bondPct * 10) / 10;
+    return {...total, sets, four_quality_sets: fourQualitySets};
+  }
+  function parseOwnerId(ownerId) {
+    const m = /^(artist|staff):(.+)$/.exec(ownerId || '');
+    if (!m) fail(400, 'BAD_PARAM', 'owner_id 须为 artist:<key> 或 staff:<key>');
+    return {ownerType: m[1], ownerKey: m[2]};
+  }
+  function outfitView(userId, ownerId) {
+    const {ownerType, ownerKey} = parseOwnerId(ownerId);
+    if (ownerType === 'artist') {
+      if (!q.artistOne.get(userId, ownerKey)) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+    } else if (!q.staffOne.get(userId, ownerKey)) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+    const all = q.outfitAll.all(userId);
+    const equipped = {};
+    for (const slot of CFG.outfits.slots) {
+      const r = all.find(x => x.owner_type === ownerType && x.owner_key === ownerKey && x.slot === slot);
+      equipped[slot] = r ? outfitItemView(r) : null;
+    }
+    const inventory = all.filter(r => !r.owner_type).map(outfitItemView);
+    const def = ownerType === 'artist'
+      ? CFG.artistRoster.find(a => a.key === ownerKey)
+      : staffDef(ownerKey);
+    return {owner_id: ownerId, owner_type: ownerType, owner_key: ownerKey,
+      owner_name: def ? def.name : ownerKey, equipped, inventory,
+      bonuses: outfitBonuses(userId, ownerType, ownerKey)};
+  }
+  function outfitGet(user, b = {}) {
+    ensureProfile(user.id);
+    return outfitView(user.id, reqStr(b, 'owner_id'));
+  }
+  function outfitBuy(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const itemKey = reqStr(b, 'item_key');
+    const def = outfitDef(itemKey);
+    if (!def) fail(400, 'BAD_PARAM', '服装不存在');
+    const cost = CFG.outfits.buyCost[def.tier];
+    if (!cost) fail(400, 'OUTFIT_NOT_FOR_SALE', '该品质服装暂不通过商店购买（碎片合成/活动掉落，待做）');
+    return writeOp(user.id, idemKey, () => {
+      let p = ensureProfile(user.id);
+      if (cost.cash) {
+        if (p.cash < cost.cash) fail(400, 'CASH_SHORT', '钞票不足');
+        p = applyDelta(p, {cash: -cost.cash}, 'outfit_buy', itemKey, idemKey);
+      }
+      if (cost.diamond) {
+        if (p.diamond < cost.diamond) fail(400, 'INSUFFICIENT_DIAMOND', '钻石不足');
+        p = applyDelta(p, {diamond: -cost.diamond}, 'outfit_buy', itemKey, idemKey);
+      }
+      const id = q.outfitIns.run(user.id, itemKey, def.slot, def.tier, def.setKey, 0, null, null, now()).lastInsertRowid;
+      // H-1：不另写 recordLedger——applyDelta 已用同一 idemKey 写了一行 ledger，再写撞唯一索引致 500。
+      return {outfit: outfitItemView(q.outfitOne.get(user.id, id)), cash: p.cash, diamond: p.diamond};
+    }, () => {
+      const p = q.profile.get(user.id);
+      const row = q.outfitAll.all(user.id).find(r => r.item_key === itemKey && !r.owner_type);
+      return {outfit: row ? outfitItemView(row) : null, cash: p.cash, diamond: p.diamond};
+    });
+  }
+  function outfitEquip(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const ownerId = reqStr(b, 'owner_id');
+    const outfitId = Number(reqStr(b, 'outfit_id'));
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const {ownerType, ownerKey} = parseOwnerId(ownerId);
+      if (ownerType === 'artist' && !q.artistOne.get(user.id, ownerKey)) fail(400, 'ARTIST_NOT_OWNED', '尚未拥有该艺人');
+      if (ownerType === 'staff' && !q.staffOne.get(user.id, ownerKey)) fail(400, 'STAFF_NOT_OWNED', '尚未拥有该伙伴');
+      const item = q.outfitOne.get(user.id, outfitId);
+      if (!item) fail(400, 'OUTFIT_NOT_FOUND', '服装不存在');
+      // 同槽已有 → 旧件回衣橱；该件在别人身上 → 先脱下（自由穿脱，同一件同一时间只穿一人）。
+      const all = q.outfitAll.all(user.id);
+      const prev = all.find(x => x.owner_type === ownerType && x.owner_key === ownerKey && x.slot === item.slot && x.id !== item.id);
+      if (prev) q.outfitUpd.run(prev.stars, null, null, prev.id, user.id);
+      q.outfitUpd.run(item.stars, ownerType, ownerKey, item.id, user.id);
+      recordLedger(user.id, 'outfit_equip', `${ownerId}:${item.item_key}`, idemKey);
+      return outfitView(user.id, ownerId);
+    }, () => outfitView(user.id, ownerId));
+  }
+  function outfitUnequip(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const ownerId = reqStr(b, 'owner_id');
+    const slot = reqStr(b, 'slot');
+    if (!CFG.outfits.slots.includes(slot)) fail(400, 'BAD_PARAM', '槽位不存在');
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const {ownerType, ownerKey} = parseOwnerId(ownerId);
+      const item = q.outfitAll.all(user.id).find(x => x.owner_type === ownerType && x.owner_key === ownerKey && x.slot === slot);
+      if (!item) fail(400, 'OUTFIT_SLOT_EMPTY', '该槽位未穿戴服装');
+      q.outfitUpd.run(item.stars, null, null, item.id, user.id);
+      recordLedger(user.id, 'outfit_unequip', `${ownerId}:${slot}`, idemKey);
+      return outfitView(user.id, ownerId);
+    }, () => outfitView(user.id, ownerId));
+  }
+  function outfitStarUp(user, b = {}) {
+    const idemKey = reqIdem(b);
+    const outfitId = Number(reqStr(b, 'outfit_id'));
+    const material = (b && b.material === 'fragment') ? 'fragment' : 'thread';
+    return writeOp(user.id, idemKey, () => {
+      ensureProfile(user.id);
+      const item = q.outfitOne.get(user.id, outfitId);
+      if (!item) fail(400, 'OUTFIT_NOT_FOUND', '服装不存在');
+      if (item.stars >= 5) fail(400, 'OUTFIT_STAR_MAX', '服装已满 5 星');
+      const cost = CFG.outfits.starCost[item.stars]; // 升到下一星的消耗（0→1 星 20、…、4→5 星 300）
+      const matKey = material === 'fragment' ? `outfit_fragment:${item.item_key}` : 'thread_advanced';
+      addMaterial(user.id, matKey, -cost); // 不足 → 400 INSUFFICIENT_MATERIAL
+      q.outfitUpd.run(item.stars + 1, item.owner_type, item.owner_key, item.id, user.id);
+      recordLedger(user.id, 'outfit_starup', `${item.item_key}:${item.stars + 1}`, idemKey, `服装升星 ${item.item_key} ${item.stars}→${item.stars + 1} −${cost}${matKey}`);
+      return {outfit: outfitItemView(q.outfitOne.get(user.id, outfitId)), cost, material: matKey};
+    }, () => {
+      const item = q.outfitOne.get(user.id, outfitId);
+      return {outfit: item ? outfitItemView(item) : null, cost: 0, material: material === 'fragment' ? `outfit_fragment:${item ? item.item_key : ''}` : 'thread_advanced'};
     });
   }
 
@@ -7349,6 +7721,8 @@ export function createGame(db, {now, audit}) {
     growthFundGet, growthFundBuy, growthFundClaim, levelGiftGet, levelGiftClaim,
     cardSynthesize, cardBreakdown, exchangeList,
     film, filmShoot, filmPromote, filmDeptRead, filmDeptPromote, filmSlotsRead, filmSlotsUnlock, filmCastRead, artistPerfume, artistCharmPoint, artistCheer, staffAptitudeExp, itemUse,
+  popularityGet, popularityPromo, popularityEvent, popularityGift, popularityTravel, popularityMeet, popularityLike,
+  outfitGet, outfitBuy, outfitEquip, outfitUnequip, outfitStarUp,
     travelGet, travelGo, travelConfirm, travelDiscard,
     guild, guildLeaderboard, guildCreate, guildJoin, guildApply, guildLeave, guildKick, guildTransfer, guildPromote,
     guildUpdate, guildDissolve, guildTaskClaim, guildContribute, guildShopBuy, guildChat, guildAnnounce,
