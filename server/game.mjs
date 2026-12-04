@@ -2433,17 +2433,24 @@ export function createGame(db, {now, audit}) {
   // 之前“不验时长”是前端 B 组 2026-12-02 的决定（当时服务端无在线时长数据）；迁移 088 后服务端有了准数，门禁随之加上。
   const ONLINE_GAP_MAX_MS = 5 * 60 * 1000;
   function touchOnline(userId, t) {
-    t = t || now();
-    const today = dayKey(t);
-    const row = q.onlineGet.get(userId, today);
-    if (!row) { q.onlineIns.run(userId, today, t); return; }
-    const gap = t - row.last_seen_at;
-    if (gap > 0 && gap <= ONLINE_GAP_MAX_MS) {
-      q.onlineAdd.run(row.seconds + Math.floor(gap / 1000), t, userId, today);
-    } else if (gap > 0) {
-      q.onlineTouch.run(t, userId, today);
-    }
-    // gap <= 0（同毫秒/时钟回拨）：不动
+    // best-effort（2026-12-04 01:19 故障修）：在线时长是纯统计写，丢一次累积只少记几秒，
+    // 下次调用继续累；但它挂在 gameAuth 里、每条游戏请求必走，写失败抛错会把整条请求 500
+    // （01:19 故障里 touchOnline 就是最热的崩点：/api/game/levels 等 14 条全栽在这）。锁冲突
+    // （含读也被独占锁挡住的情况）时静默跳过，请求照常走 settleIncome/业务口；30 秒
+    // busy_timeout 兜底之后仍撞锁，说明占锁方超过 30 秒，另查源头，别在这里重试。
+    try {
+      t = t || now();
+      const today = dayKey(t);
+      const row = q.onlineGet.get(userId, today);
+      if (!row) { q.onlineIns.run(userId, today, t); return; }
+      const gap = t - row.last_seen_at;
+      if (gap > 0 && gap <= ONLINE_GAP_MAX_MS) {
+        q.onlineAdd.run(row.seconds + Math.floor(gap / 1000), t, userId, today);
+      } else if (gap > 0) {
+        q.onlineTouch.run(t, userId, today);
+      }
+      // gap <= 0（同毫秒/时钟回拨）：不动
+    } catch (e) { /* 在线时长统计写失败不影响业务请求 */ }
   }
   function onlineToday(userId, t) {
     const row = q.onlineGet.get(userId, dayKey(t));
