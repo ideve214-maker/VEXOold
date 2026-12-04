@@ -803,7 +803,7 @@ export const GAME_CONFIG = {
   // 7–20 号店按 mock.js SHOPS 的 game 字段挂框架（cook: sport/baby/gym/salon；
   // stock: pet/book/home/appliance/arcade；outfit: flower/jewel/stationery/bag/cinema）
   minigames: {
-    cook: {name: '按单制作', durationSec: 75, shops: ['fastfood', 'dessert', 'sport', 'baby', 'gym', 'salon'],
+    cook: {name: '按单制作', durationSec: 0, shops: ['fastfood', 'dessert', 'sport', 'baby', 'gym', 'salon'], // 不限时（2026-12-04 快餐 V1.2：0 = 前端不显示倒计时；session 也不过期）
       // 计分：完成一单 +100，连击最高值每点 +20，做错一单 -30；score_claim 必须与该公式一致
       scorePerDone: 100, scorePerCombo: 20, scorePerError: -30, maxActions: 60,
       starAt: {3: 3000, 2: 1800, 1: 600}, expByStars: {0: 0, 1: 10, 2: 15, 3: 20}},
