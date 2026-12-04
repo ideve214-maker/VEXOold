@@ -216,7 +216,8 @@ export const GAME_CONFIG = {
   staffDelegateRate: 0.0002,
   staffManageRate: 0.0001,
   // 技能单独升级（伙伴 V2 §二，已批）：每条技能 1–10 级，初始 1 级；升级花资质经验，每升 1 级 = 10 × 当前技能等级
-  skillUpgrade: {material: 'partner_exp', costPerLevel: 10}, // 技能升级费用材料（用户 2026-12-03 定：资质经验 → 伙伴经验；公式 10×当前级不变；2026-12-04 用户定不设上限，maxLevel 已删，SKILL_MAXED 废弃——改技能本时只换费用，不碰帽子）
+  // 技能升级改吃技能本（技能本 V1.2，用户 2026-12-04 定 + 三波走第二波批；低级 +1 级、中级 +3 级、高级 +5 级，一次扣 1 本；不设上限，maxLevel/costPerLevel 已删——旧 5×/10×公式整段作废，不留作备用）
+  skillUpgrade: {books: {skill_book_low: 1, skill_book_mid: 3, skill_book_high: 5}},
   // 第三技能费率（设计 talent-third-skill-design-v1.md V1.1，用户 2026-12-03 17:38 定；6 类全不进 +300% 池；管理端 G1 special_skill 段可改）：
   // ①本店精通：派驻店收入 ×(1+2%×级)，同店多人加算；②人气引流：该人才人气贡献 5000+600×级；③商战战力：出战战力 ×(1+3%×级)；
   // ④工厂增产：培训产出 ×(1+3%×级)，向下取整；⑤阅历精进：考试+每日任务阅历 ×(1+3%×级)，向下取整；⑥才艺熏陶：羁绊艺人主演拍戏收入 ×(1+2%×级)。
@@ -426,6 +427,12 @@ export const GAME_CONFIG = {
     // 图标 mat_exp_card_small/large.png 待美术补（同 banquet_coin 先例：未获得前不渲染）。
     {key: 'exp_card_small', name: '小阅历卡', kind: '经验材料', icon: 'mat_exp_card_small.png', desc: '使用 1 张 +10 阅历，不占每日阅历额度。'},
     {key: 'exp_card_large', name: '大阅历卡', kind: '经验材料', icon: 'mat_exp_card_large.png', desc: '使用 1 张 +100 阅历，不占每日阅历额度。'},
+    // 技能本（技能本 V1.2，ID 101084–101086，用户 2026-12-04 批；避开 101072–101083 怀旧小游戏预留段）：
+    // 低级 +1 级、中级 +3 级、高级 +5 级；三个技能（委任/打理/第三技能）都用书升，不设上限。
+    // 图标 mat_skill_book_low/mid/high.png 待美术补（同 banquet_coin 先例：未获得前不渲染）。
+    {key: 'skill_book_low', name: '低级技能本', kind: '技能道具', icon: 'mat_skill_book_low.png', desc: '使用后提升任意技能 1 级。'},
+    {key: 'skill_book_mid', name: '中级技能本', kind: '技能道具', icon: 'mat_skill_book_mid.png', desc: '使用后提升任意技能 3 级。'},
+    {key: 'skill_book_high', name: '高级技能本', kind: '技能道具', icon: 'mat_skill_book_high.png', desc: '使用后提升任意技能 5 级。'},
   ],
   // 阅历卡使用效果（V3 §15）：小卡 +10、大卡 +100（game.mjs itemUse 读这张表）。
   expCardExp: {exp_card_small: 10, exp_card_large: 100},
@@ -596,8 +603,8 @@ export const GAME_CONFIG = {
   activity: {
     chestTiers: [
       {tier: 1, threshold: 50, rewards: {cash: 5000, random_material: 1}},
-      {tier: 2, threshold: 100, rewards: {cash: 10000, random_material: 2, lottery_ticket: 1}},
-      {tier: 3, threshold: 150, rewards: {diamond: 20, random_material: 3, lottery_ticket: 1, star_shard: 10}},
+      {tier: 2, threshold: 100, rewards: {cash: 10000, random_material: 2, lottery_ticket: 1, skill_book_low: 2}}, // 技能本 V1.2 §二：100 档加低级 ×2
+      {tier: 3, threshold: 150, rewards: {diamond: 20, random_material: 3, lottery_ticket: 1, star_shard: 10, skill_book_mid: 1}}, // 技能本 V1.2 §二：150 档加中级 ×1
     ],
     sources: {
       daily_tasks: {points: 20, cap: 100, enabled: true}, // 每日任务 ×20/个，5 个 = 日 cap 100
@@ -962,7 +969,7 @@ export const GAME_CONFIG = {
     {key: 'checkin_d4', title: '签到第 4 天', target: 4, kind: 'checkin', reward: {materials: {lottery_ticket: 2, random_material: 3}}},
     {key: 'checkin_d5', title: '签到第 5 天', target: 5, kind: 'checkin', reward: {cash: 10000}},
     {key: 'checkin_d6', title: '签到第 6 天', target: 6, kind: 'checkin', reward: {materials: {lottery_ticket: 2}}},
-    {key: 'checkin_d7', title: '签到第 7 天', target: 7, kind: 'checkin', reward: {diamond: 20, materials: {lottery_ticket: 2, star_shard: 10}}},
+    {key: 'checkin_d7', title: '签到第 7 天', target: 7, kind: 'checkin', reward: {diamond: 20, materials: {lottery_ticket: 2, star_shard: 10, skill_book_mid: 1}}}, // 技能本 V1.2 §二：签到第 7 天加中级 ×1（原奖励不动）
     {key: 'checkin_makeup', title: '补签', target: 1, kind: 'makeup', reward: {}},
   ],
   // 补签（福利表 V1.2 §三 3.3，用户 2026-12-02 01:27 定）：20 钻石/次，每周最多 2 次（周一起算），仅可补最近缺失的一天
@@ -1140,6 +1147,18 @@ export const GAME_CONFIG = {
       limit: {period: 'daily', count: 5}},
     {sku: 'mall_outfit_set_mid_1', name: '中级整套 ×1', price_diamond: 150,
       contents: {materials: {outfit_mid: 1, pants_mid: 1, shoes_mid: 1}},
+      limit: {period: 'daily', count: 2}},
+  ],
+  // 技能本商城（技能本 V1.2 §二，建议值：主商城技能道具页；低级 5,000 钞票/个、日限 20，中级 20 钻石/个、日限 5，高级 50 钻石/个、日限 2；日限 0 点刷新，沿用现行商城日限口径）。
+  skillBookShop: [
+    {sku: 'mall_skill_book_low_1', name: '低级技能本 ×1', price_cash: 5000,
+      contents: {materials: {skill_book_low: 1}},
+      limit: {period: 'daily', count: 20}},
+    {sku: 'mall_skill_book_mid_1', name: '中级技能本 ×1', price_diamond: 20,
+      contents: {materials: {skill_book_mid: 1}},
+      limit: {period: 'daily', count: 5}},
+    {sku: 'mall_skill_book_high_1', name: '高级技能本 ×1', price_diamond: 50,
+      contents: {materials: {skill_book_high: 1}},
       limit: {period: 'daily', count: 2}},
   ],
   // 香水商城（perfume-three-tiers-v1.md，已批，P1 ②）：花钻石买香水三档，不设身份门（与钻石礼包同口径）。
@@ -1436,6 +1455,7 @@ export const GAME_CONFIG = {
     {key: 'war', label: '商战商城', require_staff: 3, locked_text: '3名人才开'},
     {key: 'guild', label: '会馆商城', require_member: true, locked_text: '加入会馆后解锁'},
     {key: 'banquet', label: '宴会商城', require_level: 30, locked_text: '30级开'},
+    {key: 'skill_book', label: '技能道具'}, // 技能本 V1.2 §二：主商城技能道具页（低/中/高级技能本）
   ],
   // 年卡有效期内材料数量 ×2（卡方案 V1.1 §2）。宝箱走 task/claim（task_key = daily_chest）。
   chestBaseMaterials: 5,
@@ -1517,9 +1537,10 @@ export const GAME_CONFIG = {
     const pub = [
       // 阅历卡（V3 §15）：前 10 名加卡——1 名大卡 ×5/小卡 ×10、2–3 名大卡 ×3/小卡 ×5、4–10 名大卡 ×1/小卡 ×3。
       // 只对下一轮生效：第 1 轮快照无此字段，结算按快照发奖，不回填（与录用通知同口径）。
-      {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, hire_notice: 3, exp_card_large: 5, exp_card_small: 10, title: '商场之星'},
-      {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60, hire_notice: 2, exp_card_large: 3, exp_card_small: 5},
-      {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30, hire_notice: 1, exp_card_large: 1, exp_card_small: 3},
+      // 技能本（技能本 V1.2 §二，建议值：1 名高级 ×3/中级 ×5、2–3 名高级 ×2/中级 ×3、4–10 名高级 ×1/中级 ×1；只对下一轮生效，第 1 轮快照无此字段，结算按快照发奖，不回填——与阅历卡同口径）
+      {maxRank: 1, diamond: 500, lottery_ticket: 10, star_shard: 50, war_coin: 500, vb: 100, hire_notice: 3, exp_card_large: 5, exp_card_small: 10, skill_book_high: 3, skill_book_mid: 5, title: '商场之星'},
+      {maxRank: 3, diamond: 300, lottery_ticket: 5, star_shard: 30, war_coin: 300, vb: 60, hire_notice: 2, exp_card_large: 3, exp_card_small: 5, skill_book_high: 2, skill_book_mid: 3},
+      {maxRank: 10, diamond: 100, lottery_ticket: 3, star_shard: 10, war_coin: 100, vb: 30, hire_notice: 1, exp_card_large: 1, exp_card_small: 3, skill_book_high: 1, skill_book_mid: 1},
       {maxRank: 20, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 10},
       {maxRank: 50, diamond: 50, lottery_ticket: 1, war_coin: 50, vb: 2},
       {maxRank: 100, diamond: 50, lottery_ticket: 1, war_coin: 50},
