@@ -2515,6 +2515,7 @@ export function createGame(db, {now, audit}) {
       const staff = q.staff.all(user.id).map(r => {
         const def = staffDef(r.staff_key) || {};
         const t = def.tier ? CFG.talentTiers[def.tier] : null;
+        const tn = talentNextInfo(r.talent_level || 1); // 下一级升级费用（人才 UI 读；1000 级满级时 next_cost 为 null）
         return {
           staff_key: r.staff_key, name: def.name || r.staff_key, shop: def.shop || null, specialty: def.specialty || null,
           domain: def.domain || null, tier: def.tier || null, tier_name: t ? t.name : null,
@@ -2522,6 +2523,7 @@ export function createGame(db, {now, audit}) {
           star: r.star, assigned_shop_key: r.assigned_shop_key, obtained_via: r.obtained_via,
           dispatch_level: r.dispatch_level || 0,
           talent_level: r.talent_level || 1,
+          next_cost: tn.next_cost, next_milestone: tn.next_milestone,
           promotions: r.promotions || 0,
           skill_delegate: r.skill_delegate || 1,
           skill_manage: r.skill_manage || 1,
@@ -4308,6 +4310,13 @@ export function createGame(db, {now, audit}) {
   // 400→401 高各 ×1 + 录用通知 ×1，450→451 高各 ×3 + 录用通知 ×1，500→501 高各 ×10 + 录用通知 ×1；
   // 550→551 特级各 ×1 + 录用通知 ×1，600→601 特级各 ×3 + 录用通知 ×1，650→651 特级各 ×10 + 录用通知 ×1；700→701 神级各 ×1 + 录用通知 ×1。
   // 每突破一个里程碑能力 +500（正常 +10 之外；promotions 列计数突破的里程碑数，abilityOf 已含 promotions×500）。只对人才，不对艺人。
+  // 人才升级费用查 V3.1 表（costTable[n-1] = 从 n 级升到 n+1 级的伙伴经验；1000 级满级，无下一级费用，返 null）
+  function talentCost(level) { return level >= CFG.talentLevelUp.maxLevel ? null : CFG.talentLevelUp.costTable[level - 1]; }
+  // 下一级升级信息（供 state() 与 #87 回包读“下一级费用”；当前级是里程碑时，下一级还要碎片/录用通知）
+  function talentNextInfo(level) {
+    const m = CFG.talentMilestones.find(x => x.level === level) || null;
+    return {next_cost: talentCost(level), next_milestone: m ? {level: m.level, tier: m.tier, count: m.count, fragments: CFG.fragmentSynthesize.pieces.map(p => `${p}_${m.tier}`), hire_notice: m.hireNotice || 0} : null};
+  }
   function talentLevelUp(user, b = {}) {
     const idemKey = reqIdem(b);
     const staffKey = reqStr(b, 'staff_key');
@@ -4320,7 +4329,7 @@ export function createGame(db, {now, audit}) {
       const next = cur + 1;
       // 里程碑是等级上限：当前级是里程碑（100/150/……/700）时，升过它（到下一级）才要碎片/录用通知；升到它本身只要伙伴经验。
       const milestone = CFG.talentMilestones.find(m => m.level === cur) || null;
-      const cost = CFG.talentLevelUp.costPerLevel * cur;
+      const cost = talentCost(cur);
       const fragKeys = milestone ? CFG.fragmentSynthesize.pieces.map(p => `${p}_${milestone.tier}`) : [];
       // 先校验里程碑费用（碎片/录用通知不足时不扣伙伴经验；写事务失败也会整体回滚）
       if (milestone) {
@@ -4343,11 +4352,14 @@ export function createGame(db, {now, audit}) {
       recordLedger(user.id, 'talent_level_up', `${staffKey}:${next}`, idemKey);
       const after = q.staffOne.get(user.id, staffKey);
       const mat = q.material.get(user.id, CFG.talentLevelUp.material);
-      return {staff_key: staffKey, talent_level: next, promotions: after.promotions || 0, cost, milestone: milestone ? {level: milestone.level, tier: milestone.tier, count: milestone.count, fragments: fragKeys, hire_notice: milestone.hireNotice || 0} : null, partner_exp_left: mat ? mat.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value};
+      const nxt = talentNextInfo(next);
+      return {staff_key: staffKey, talent_level: next, promotions: after.promotions || 0, cost, milestone: milestone ? {level: milestone.level, tier: milestone.tier, count: milestone.count, fragments: fragKeys, hire_notice: milestone.hireNotice || 0} : null, partner_exp_left: mat ? mat.count : 0, sales_ability: abilityOf(after, bondBonusMap(user.id)).value, next_cost: nxt.next_cost, next_milestone: nxt.next_milestone};
     }, () => {
       const row = q.staffOne.get(user.id, staffKey);
       const mat = q.material.get(user.id, CFG.talentLevelUp.material);
-      return {staff_key: staffKey, talent_level: row ? (row.talent_level || 1) : 0, promotions: row ? (row.promotions || 0) : 0, cost: 0, milestone: null, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0};
+      const lv = row ? (row.talent_level || 1) : 0;
+      const nxt = lv ? talentNextInfo(lv) : {next_cost: null, next_milestone: null};
+      return {staff_key: staffKey, talent_level: lv, promotions: row ? (row.promotions || 0) : 0, cost: 0, milestone: null, partner_exp_left: mat ? mat.count : 0, sales_ability: row ? abilityOf(row, bondBonusMap(user.id)).value : 0, next_cost: nxt.next_cost, next_milestone: nxt.next_milestone};
     });
   }
 
