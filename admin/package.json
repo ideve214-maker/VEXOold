@@ -1,6 +1,6 @@
 {
   "name": "nova-admin",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -22,7 +22,7 @@
     "format": "prettier --write .",
     "build:spa": "node scripts/with-app-env.mjs node ./node_modules/vite/bin/vite.js build --config vite.spa.config.ts && node scripts/inline-spa.mjs && node scripts/apply-native-version.mjs && node scripts/strip-fine-location.mjs",
     "preview:admin": "node scripts/preview-server.mjs",
-    "test:admin": "node --experimental-strip-types --test src/lib/admin/backend.test.ts src/lib/admin/hash-route.test.ts src/lib/admin/sanitize.test.ts src/lib/admin/scroll-restore.test.ts src/lib/admin/storage-keys.test.ts src/lib/admin/live-update.test.ts src/lib/admin/keyboard.test.ts src/lib/admin/password-rules.test.ts src/lib/admin/auto-ads-count.test.ts src/lib/admin/personas.test.ts src/lib/admin/muse-reports.test.ts src/lib/admin/post-category.test.ts src/lib/admin/ai-model-presets.test.ts src/lib/admin/users-filter.test.ts src/lib/admin/provider-models.test.ts src/lib/admin/quota-groups.test.ts src/lib/admin/notifkit-status.test.ts src/lib/admin/jim-status.test.ts src/lib/admin/server-status.test.ts src/lib/admin/session-validation.test.ts src/lib/admin/series-events.test.ts src/lib/admin/board-names.test.ts",
+    "test:admin": "node --experimental-strip-types --test src/lib/admin/backend.test.ts src/lib/admin/hash-route.test.ts src/lib/admin/sanitize.test.ts src/lib/admin/scroll-restore.test.ts src/lib/admin/storage-keys.test.ts src/lib/admin/live-update.test.ts src/lib/admin/keyboard.test.ts src/lib/admin/password-rules.test.ts src/lib/admin/auto-ads-count.test.ts src/lib/admin/personas.test.ts src/lib/admin/muse-reports.test.ts src/lib/admin/post-category.test.ts src/lib/admin/ai-model-presets.test.ts src/lib/admin/users-filter.test.ts src/lib/admin/provider-models.test.ts src/lib/admin/quota-groups.test.ts src/lib/admin/notifkit-status.test.ts src/lib/admin/jim-status.test.ts src/lib/admin/server-status.test.ts src/lib/admin/session-validation.test.ts src/lib/admin/series-events.test.ts src/lib/admin/board-names.test.ts src/lib/admin/series-event-tasks.test.ts",
     "desktop:win": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {

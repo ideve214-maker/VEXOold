@@ -8,6 +8,11 @@ import {
   validateBoardName,
   type BoardNamesMap,
 } from "@/lib/admin/board-names";
+import {
+  parseSeriesEventTasks,
+  taskKind,
+  validateSeriesEventTaskTarget,
+} from "@/lib/admin/series-event-tasks";
 import { useAdmin } from "@/lib/admin/store";
 import { Card } from "./marketing";
 import { Field, inputClass, PrimaryButton, Screen, Seg } from "./ui";
@@ -89,6 +94,7 @@ const CONFIG_SECTIONS = [
   { id: "rewards", label: "奖励数值" },
   { id: "tiers", label: "档位与星级" },
   { id: "staff", label: "人才配置" },
+  { id: "series_event_tasks", label: "系列活动任务" },
 ] as const;
 
 const FEATURE_SWITCHES = [
@@ -1780,6 +1786,7 @@ function ConfigTab() {
   const [config, setConfig] = useState<Record<string, Record<string, unknown>> | null>(null);
   const [draft, setDraft] = useState<Record<string, Record<string, unknown>> | null>(null);
   const [section, setSection] = useState<string>("ai");
+  const [taskTitles, setTaskTitles] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [err, setErr] = useState("");
@@ -1797,6 +1804,13 @@ function ConfigTab() {
     for (const [k, v] of Object.entries(cfg)) {
       const o = rec(v);
       if (o) next[k] = o;
+    }
+    // 系列活动任务：读口每项带 title（只读显示），写口不认 title；草稿里只留 {target, enabled}，
+    // title 另存一份作行标签（没 title 的行用 task_key 当标签）。
+    const parsedTasks = parseSeriesEventTasks(next.series_event_tasks);
+    if (parsedTasks) {
+      next.series_event_tasks = parsedTasks.tasks;
+      setTaskTitles(parsedTasks.titles);
     }
     setConfig(next);
     setDraft(cloneJson(next));
@@ -2076,6 +2090,64 @@ function ConfigTab() {
             );
           })}
           {saveButton("staff")}
+        </div>
+      );
+    }
+    if (section === "series_event_tasks") {
+      const tasks = rec(draft.series_event_tasks) ?? {};
+      const keys = Object.keys(tasks);
+      const setTask = (key: string, next: { target: number; enabled: boolean }) =>
+        setDraftValue("series_event_tasks", key, next);
+      const saveTasks = async () => {
+        for (const k of keys) {
+          const v = rec(tasks[k]);
+          const bad = validateSeriesEventTaskTarget(v?.target);
+          if (bad) { setErr(`${taskTitles[k] ?? k}：${bad}`); return; }
+          if (typeof v?.enabled !== "boolean") { setErr(`${taskTitles[k] ?? k}：开关须为开或关`); return; }
+        }
+        await saveSection("series_event_tasks");
+      };
+      return (
+        <div className="space-y-3">
+          <Card>
+            <p className="text-[13px] leading-5 text-muted">每项只能改目标数字和开关；任务名是后端定的，管理端改不了。改完点下面的保存。</p>
+            {keys.length === 0 && <p className="mt-2 text-[13px] leading-5 text-muted">暂无系列活动任务配置</p>}
+            {keys.length > 0 && (
+              <div className="mt-2 divide-y divide-line">
+                {keys.map((k) => {
+                  const v = rec(tasks[k]) ?? {};
+                  const target = typeof v.target === "number" ? v.target : null;
+                  const enabled = v.enabled === true;
+                  const kind = taskKind(k);
+                  return (
+                    <div key={k} className="flex items-center justify-between gap-2 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[15px]">
+                          {taskTitles[k] ?? k}
+                          {kind && <span className="ml-2 text-[12px] text-muted">{kind}</span>}
+                        </p>
+                        <p className="truncate text-[12px] leading-4 text-muted">{k}</p>
+                      </div>
+                      <div className="w-24 shrink-0">
+                        <Field label="目标">
+                          <NumInput value={target} intOnly onCommit={(n) => setTask(k, { target: n, enabled })} />
+                        </Field>
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        <button type="button" disabled={saving != null} onClick={() => setTask(k, { target: target ?? 1, enabled: true })}
+                          className={`h-9 rounded-full px-3 text-[13px] ${enabled ? "bg-primary text-on-primary" : "bg-subtle text-fg"}`}>开</button>
+                        <button type="button" disabled={saving != null} onClick={() => setTask(k, { target: target ?? 1, enabled: false })}
+                          className={`h-9 rounded-full px-3 text-[13px] ${!enabled ? "bg-primary text-on-primary" : "bg-subtle text-fg"}`}>关</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+          <PrimaryButton type="button" disabled={!sectionDirty("series_event_tasks") || saving != null} onClick={() => void saveTasks()}>
+            {saving === "series_event_tasks" ? "正在保存…" : "保存"}
+          </PrimaryButton>
         </div>
       );
     }
