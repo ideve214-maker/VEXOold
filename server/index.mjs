@@ -2068,7 +2068,12 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'GET /api/game/film/slots'(req) { const {user} = gameAuth(req); return game.filmSlotsRead(user); },
     'POST /api/game/film/slots/unlock'(req, b) { const {user} = gameAuth(req); return game.filmSlotsUnlock(user, b || {}); },
     'POST /api/game/film/cast'(req, b) { const {user} = gameAuth(req); return game.filmCastRead(user, b || {}); },
-    // 第三批 Q1–Q3 最小集（契约 §A36；Q4–Q7 路由延后）：人气 7 口 + 换装 5 口
+    // 第三批 Q4 三个房间（契约 §A36 #103–#106）
+    'GET /api/game/rooms'(req) { const {user} = gameAuth(req); return game.roomsGet(user); },
+    'POST /api/game/rooms/upgrade'(req, b) { const {user} = gameAuth(req); return game.roomsUpgrade(user, b || {}); },
+    'POST /api/game/rooms/special-train'(req, b) { const {user} = gameAuth(req); return game.roomsSpecialTrain(user, b || {}); },
+    'POST /api/game/rooms/special-train/claim'(req, b) { const {user} = gameAuth(req); return game.roomsSpecialTrainClaim(user, b || {}); },
+    // 第三批 Q1–Q3 最小集（契约 §A36）：人气 7 口 + 换装 5 口
     'GET /api/game/popularity'(req, b) { const {user} = gameAuth(req); return game.popularityGet(user, req.query || {}); },
     'POST /api/game/popularity/promo'(req, b) { const {user} = gameAuth(req); return game.popularityPromo(user, b || {}); },
     'POST /api/game/popularity/event'(req, b) { const {user} = gameAuth(req); return game.popularityEvent(user, b || {}); },
@@ -2081,6 +2086,14 @@ export function createApp({dbPath = ':memory:', corsOrigin = process.env.NOVA_CO
     'POST /api/game/outfit/equip'(req, b) { const {user} = gameAuth(req); return game.outfitEquip(user, b || {}); },
     'POST /api/game/outfit/unequip'(req, b) { const {user} = gameAuth(req); return game.outfitUnequip(user, b || {}); },
     'POST /api/game/outfit/star-up'(req, b) { const {user} = gameAuth(req); return game.outfitStarUp(user, b || {}); },
+    // Q6 研发科技树（契约 §A36；表已在迁移 113）：读树 + 升点 + 洗点
+    'GET /api/game/tech'(req) { const {user} = gameAuth(req); return game.techGet(user); },
+    'POST /api/game/tech/upgrade'(req, b) { const {user} = gameAuth(req); return game.techUpgrade(user, b || {}); },
+    'POST /api/game/tech/reset'(req, b) { const {user} = gameAuth(req); return game.techReset(user, b || {}); },
+    // Q7 工厂研发（契约 §A36 #110–#112）
+    'GET /api/game/factory/rd'(req) { const {user} = gameAuth(req); return game.factoryRdGet(user); },
+    'POST /api/game/factory/rd/assign'(req, b) { const {user} = gameAuth(req); return game.factoryRdAssign(user, b || {}); },
+    'POST /api/game/factory/rd/research'(req, b) { const {user} = gameAuth(req); return game.factoryRdResearch(user, b || {}); },
     'POST /api/game/artist/perfume'(req, b) { const {user} = gameAuth(req); return game.artistPerfume(user, b || {}); },
     'POST /api/game/artist/charm-point'(req, b) { const {user} = gameAuth(req); return game.artistCharmPoint(user, b || {}); },
     'POST /api/game/artist/cheer'(req, b) { const {user} = gameAuth(req); return game.artistCheer(user, b || {}); },
