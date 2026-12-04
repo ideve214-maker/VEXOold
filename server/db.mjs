@@ -10,7 +10,12 @@ export function openDb(path = ':memory:', {migrationsDir} = {}) {
   // 并发写请求/外部 sqlite3 进程一撞就 "database is locked" 500（06:55–07:05 43 条、06:00–07:20 99 条
   // internal_error 全是它，用户真机 06:59/07:01 两张“服务器开小差了”截图即此波）。5 秒容忍后写锁
   // （应用内同步写只占毫秒级）基本不会再撞上；WAL 下读不阻塞写。
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+  // 2026-12-04 01:19 故障复核（后端一号）：5 秒不够——01:19 前后锁报错成串（01:20:18 /api/posts、
+  // 01:20:29 /api/e2ee/keys，之后 01:33–01:36、04:03–04:22 又各 ~20 条），12-03 20:00 起累计 59 条，
+  // 占锁一次超过 5 秒是常态（备份/检查类长操作 + 慢盘），5 秒容忍照样 500。提到 30 秒：短于
+  // nginx/客户端超时，不会把请求拖死；长占锁超过 30 秒仍会 500，届时靠 touchOnline 等热路径
+  // best-effort 兜底 + 另查长占锁的源头（见 game.mjs touchOnline 注释）。只改这一行数值。
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000;');
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY, at INTEGER)');
   const done = new Set(db.prepare('SELECT name FROM schema_migrations').all().map(r => r.name));
   const migDir = migrationsDir || dir;
