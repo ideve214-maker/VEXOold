@@ -206,10 +206,7 @@ export function createGame(db, {now, audit}) {
     // 工厂按压（POST /api/game/levels/press）：等级 + 按压次数一起写
     updFactoryPress: db.prepare('UPDATE game_levels SET level=?, presses=?, updated_at=? WHERE user_id=? AND factory_key=?'),
     // Boss 战 V1（迁移 094）：每用户每关一个 Boss 态；满 120 次按压进 Boss 战，Boss 血归零才升关。
-    bossGet: db.prepare('SELECT * FROM game_boss_fights WHERE user_id=? AND factory_key=? AND level=?'),
-    bossIns: db.prepare('INSERT INTO game_boss_fights(user_id,factory_key,level,boss_key,boss_hp,boss_hp_max,player_hp,status,last_boss_tick_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)'),
-    bossUpd: db.prepare('UPDATE game_boss_fights SET boss_hp=?, player_hp=?, status=?, last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?'),
-    bossEnter: db.prepare("UPDATE game_boss_fights SET player_hp=?, status='fighting', last_boss_tick_at=?, updated_at=? WHERE user_id=? AND factory_key=? AND level=?"),
+    // game_boss_fights 表已退役（奸商对决重做，一次比不写血/玩家血/状态；旧行留作历史，不再读、不再写）。
     // 工厂招工—培训—奸商对决（Batch 3-1，迁移 107）：员工/进度/鼓舞列 + 每日培训/鼓舞计数
     updFactoryWorkers: db.prepare('UPDATE game_levels SET workers=?, updated_at=? WHERE user_id=? AND factory_key=?'),
     updFactoryProgress: db.prepare('UPDATE game_levels SET progress=?, updated_at=? WHERE user_id=? AND factory_key=?'),
@@ -2634,18 +2631,8 @@ export function createGame(db, {now, audit}) {
         preview = n;
       }
       const eff = preview == null ? f : {...f, level: preview, presses: 0, progress: 0};
-      let boss;
-      if (preview != null) {
-        // 预览：N 关的 Boss 一律按满血新 Boss 算（只算不存；不读真实 Boss 行，不建行、不结算）。
-        const hp = bossHpFor(preview);
-        boss = bossView(user.id, eff, {boss_hp: hp, boss_hp_max: hp, player_hp: bossPlayerHpMax(preview), status: 'fighting'});
-      } else {
-        // Boss 战 V1：门口（120 次未打 Boss）levels() 带 boss 段，前端据此切 Boss 界面；未到门口为 null。
-        let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
-        if (!brow && f.presses >= CFG.factory.pressesPerLevel) brow = ensureBossRow(user.id, f);
-        if (brow) brow = settleBoss(user.id, f, brow);
-        boss = brow ? bossView(user.id, f, brow) : null;
-      }
+      // 一次比口径：预览 N 关的 Boss 直接算（只算不存）；当前关门开了才带 boss 段，前端据此切 Boss 界面；未到门口为 null。
+      const boss = preview != null ? bossView(user.id, eff) : (bossGateOpen(f) ? bossView(user.id, f) : null);
       // 特训今日计数（用户 23:44 决定⑦；levels.js 读 training_today/training_insight 画按钮）
       const trainUsed = trainingUsedToday(user.id);
       const trainInsight = q.material.get(user.id, 'training_insight');
@@ -2662,7 +2649,7 @@ export function createGame(db, {now, audit}) {
         workers: f.workers || 0, workers_cap: eff.level * frt.workersPerLevel,
         progress: eff.progress || 0, progress_per_level: frt.progressPerLevel,
         train_used_today: frTrainUsed, train_left: frt.trainDailyLimit - frTrainUsed, train_max: frt.trainDailyLimit,
-        inspire_used_today: frInspireUsed, inspire_left: frt.inspireDailyLimit - frInspireUsed, inspire_max: frt.inspireDailyLimit,
+        inspire_used_today: frInspireUsed, // 鼓舞每天次数限制已作废（重做）：inspire_left/inspire_max 已删，只留已用次数
         inspire_boost: f.inspire_boost || 0}], research: [],
         auto_rd: autoRdStatus(user.id, tick),
         ...(preview == null ? {} : {requested_level: preview})};
@@ -2690,88 +2677,59 @@ export function createGame(db, {now, audit}) {
     if (training) return Math.max(c.trainingMin, Math.min(c.trainingMax, Math.floor(cost * c.trainingRate)));
     return Math.max(c.min, Math.min(c.max, Math.floor(cost * c.rate)));
   }
-  // ---- Boss 战 = 奸商对决 V2（时光 V3 §3，用户 2026-12-03 13:10 定；V1 的门/血/技能/玩家血循环保留）----
-  // 满 120 次按压进对决（applyOnePress 拦截，不直接升关）；Boss 血归零才升关（+20 阅历）；
-  // 玩家血归零卡住，Boss 血不重置；再打一次（enter）只回满玩家血。Boss 每 10 秒攻击一次，懒结算。
-  // V2 改动：①攻击力 = 玩家最高单人才能力 / 200（不再是 1 + 工厂等级×0.1）；
-  // ②Boss 血量 = 预期最高能力 / 20（打 10 下，锚点间线性插值，见 CFG.boss.abilityAnchors）；
-  // ③门槛 = 血量 / 10（攻击力），不够打不动（DUEL_THRESHOLD），回去提升人才能力再来；鼓舞（batch 3 §8）未出前无临时增益。
-  // 最高单人、不用总能力：5 人满队总能力 342,500 会让 Lv.100 的 Boss 形同虚设，单人满级 68,500 才是锚点单位。
+  // ---- Boss 战 = 奸商对决重做（总能力直比，用户 2026-12-04 定，设计 factory-boss-duel-rework-design-v1.md V1.1）----
+  // 一次比：玩家总能力（全部已有人才能力之和，loadEconomy.totalAbility）对 Boss 总能力（表 A，CFG.boss.totalAnchors），
+  // 当场分胜负；无血条、无还手、无门槛、无卡住。门还是要开的：120 次按压或培训进度 100 点满，任一到门即开。
+  // game_boss_fights 表已退役（V2 的血/玩家血/状态行不再写，旧行留作历史，不再读）。
   function bossBandFor(level) {
     for (const b of CFG.boss.bands) if (level <= b.maxLevel) return b;
     return CFG.boss.bands[CFG.boss.bands.length - 1];
   }
-  // 预期最高单人才能力（锚点线性插值；低于首锚按首锚、高于末锚按末锚）
-  function bossExpectedAbility(level) {
-    const a = CFG.boss.abilityAnchors;
+  // Boss 总能力（表 A，用户选 A）：1–100 关锚点直线插值（取整），101 关起每级 +totalAfter100Step
+  function bossTotalFor(level) {
+    const a = CFG.boss.totalAnchors;
     if (level <= a[0][0]) return a[0][1];
     for (let i = 1; i < a.length; i++) {
       if (level <= a[i][0]) {
         const [l0, v0] = a[i - 1], [l1, v1] = a[i];
-        return v0 + (v1 - v0) * (level - l0) / (l1 - l0);
+        return Math.round(v0 + (v1 - v0) * (level - l0) / (l1 - l0));
       }
     }
-    return a[a.length - 1][1];
+    return a[a.length - 1][1] + (level - a[a.length - 1][0]) * CFG.boss.totalAfter100Step;
   }
-  function bossHpFor(level) { return Math.ceil(bossExpectedAbility(level) / 20); }
-  function bossAttackThreshold(level) { return bossHpFor(level) / 10; }
-  function maxStaffAbility(userId) {
-    let m = 0;
-    const bonds = bondBonusMap(userId);
-    for (const r of q.staffAll.all(userId)) m = Math.max(m, abilityOf(r, bonds).value);
-    return m;
+  // 赢公式因子 a：本关每按伙伴经验（旧按压表，见 CFG.boss.winPressExp；现行按压给的是百分比口径，这张表只供赢公式用）
+  function bossPressExpFor(level) {
+    for (const [maxLevel, v] of CFG.boss.winPressExp) if (level <= maxLevel) return v;
+    return CFG.boss.winPressExp[CFG.boss.winPressExp.length - 1][1];
   }
-  function bossPlayerAttack(userId) {
-    return maxStaffAbility(userId) / CFG.boss.attackDivisor;
+  // 赢了给的伙伴经验（三因子公式）：每按 × 20 ×（1 + Boss 总能力/100000）×（1 + 超出加成，封顶 +100%）；
+  // 超出按玩家总能力（未鼓舞）对 Boss 总能力的超出比例算，低于不扣（给标准值）。
+  // 取整：先把标准值（不超出时）四舍五入取整，再乘超出因子向下取整——这样算出的数与设计 §二表全对得上
+  //（L10 标准值 267、超出 50% 400、超出 100% 534；一步 floor 会把 L10 算成 266、534 算成 533）。
+  function bossWinPartnerExp(level, bossTotal, playerTotal) {
+    const perPress = bossPressExpFor(level);
+    const bossFactor = 1 + bossTotal / CFG.boss.winExpRef;
+    const standard = Math.round(perPress * CFG.boss.winExpBase * bossFactor);
+    const excess = Math.min(CFG.boss.winExcessCap, Math.max(0, (playerTotal - bossTotal) / bossTotal));
+    return Math.floor(standard * (1 + excess));
   }
-  // 鼓舞（Batch 3-1）：inspire_boost>0 时攻击力 × (1+boost%)，只看下一次对决
-  function bossPlayerAttackBoosted(userId, f) {
-    const base = bossPlayerAttack(userId);
+  // 门开不开：120 次按压满 或 培训进度满 100 点
+  function bossGateOpen(f) {
+    return f.presses >= CFG.factory.pressesPerLevel || (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel;
+  }
+  // Boss 视图（一次比口径；门没开时调用方返回 null，不建行、不结算）。
+  // player_total = 玩家总能力（未鼓舞）；effective_total = 鼓舞后有效总能力；gap = 有效总能力 − Boss 总能力（负数标红）。
+  function bossView(userId, f) {
+    const band = bossBandFor(f.level);
+    const playerTotal = loadEconomy(userId).totalAbility;
+    const bossTotal = bossTotalFor(f.level);
     const boost = (f && f.inspire_boost) || 0;
-    return base * (1 + boost / 100);
-  }
-  function bossPlayerHpMax(factoryLevel) {
-    return CFG.boss.playerHpBase + factoryLevel * CFG.boss.playerHpPerLevel;
-  }
-  function round1(x) { return Math.round(x * 10) / 10; }
-  // 建 Boss 行（满 120 次时调用；已存在则不动）。玩家血按建行时的工厂关卡等级满血。
-  function ensureBossRow(userId, f) {
-    let row = q.bossGet.get(userId, CFG.factory.key, f.level);
-    if (row) return row;
-    const band = bossBandFor(f.level);
-    const t = now();
-    const hp = bossHpFor(f.level);
-    q.bossIns.run(userId, CFG.factory.key, f.level, band.key, hp, hp, bossPlayerHpMax(f.level), 'fighting', t, t, t);
-    return q.bossGet.get(userId, CFG.factory.key, f.level);
-  }
-  // 懒结算 Boss 攻击：按 last_boss_tick_at 起每 10 秒一次，扣技能伤害；玩家血归零 → stuck（停表）。
-  function settleBoss(userId, f, row) {
-    if (!row || row.status !== 'fighting') return row;
-    const band = bossBandFor(f.level);
-    const ticks = Math.floor((now() - row.last_boss_tick_at) / (CFG.boss.attackIntervalSec * 1000));
-    if (ticks <= 0) return row;
-    const playerHp = Math.max(0, row.player_hp - ticks * band.skillDamage);
-    const status = playerHp <= 0 ? 'stuck' : 'fighting';
-    q.bossUpd.run(row.boss_hp, playerHp, status, row.last_boss_tick_at + ticks * CFG.boss.attackIntervalSec * 1000, now(), userId, CFG.factory.key, f.level);
-    return q.bossGet.get(userId, CFG.factory.key, f.level);
-  }
-  // Boss 视图（前端 Boss 战界面用；Boss 血按行里剩的，攻击/门槛按最高单人才能力算）。
-  function bossView(userId, f, row) {
-    if (!row) return null;
-    const band = bossBandFor(f.level);
-    const maxAbility = maxStaffAbility(userId);
-    const attack = bossPlayerAttackBoosted(userId, f);
-    const threshold = bossAttackThreshold(f.level);
+    const effective = playerTotal * (1 + boost / 100);
     return {
       factory_level: f.level, boss_key: band.key, boss_name: band.name, skill: band.skill,
-      skill_damage: band.skillDamage, boss_image: band.image,
-      boss_hp: round1(row.boss_hp), boss_hp_max: row.boss_hp_max,
-      player_hp: row.player_hp, player_hp_max: bossPlayerHpMax(f.level),
-      player_attack: round1(attack), status: row.status,
-      // 奸商对决 V2：门槛（攻击力）+ 玩家最高单人才能力 + 是否达标；鼓舞（Batch 3-1）加在攻击力里
-      base_attack: round1(maxAbility / CFG.boss.attackDivisor), inspire_boost: (f && f.inspire_boost) || 0,
-      attack_threshold: round1(threshold), max_ability: Math.round(maxAbility),
-      threshold_met: attack + 1e-9 >= threshold,
+      boss_image: band.image, boss_total: bossTotal, player_total: Math.round(playerTotal),
+      effective_total: Math.round(effective), gap: Math.round(effective - bossTotal),
+      inspire_boost: boost, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel,
     };
   }
   // 特训每日计数（迁移 095，用户 23:44 决定⑦：每人每天 5 次；按上海日记数；mock 同口径——
@@ -2783,13 +2741,9 @@ export function createGame(db, {now, audit}) {
 
   function applyOnePress(userId, idemKey, reason, training) {
     const f = ensureFactory(userId);
-    // Boss 战 V1：已到门口（120 次、Boss 没打完）——按压拦住，不扣费；自动研发 tick 见到 !ok 即停，锚点照常推进。
-    if (f.presses >= CFG.factory.pressesPerLevel) {
-      const brow = q.bossGet.get(userId, CFG.factory.key, f.level);
-      if (!brow) ensureBossRow(userId, f);
-      const row2 = q.bossGet.get(userId, CFG.factory.key, f.level);
-      if (!row2 || row2.status !== 'won') return {ok: false, code: 'BOSS_GATE'};
-    }
+    // Boss 门开了（120 次按满）——按压拦住，不扣费；自动研发 tick 见到 !ok 即停，锚点照常推进。
+    // 一次比：门开着就得先去打赢 Boss（赢了按压清零、门关上），输了门还开着、随时再比。
+    if (f.presses >= CFG.factory.pressesPerLevel) return {ok: false, code: 'BOSS_GATE'};
     // 特训每日上限（mock 同顺序：门 → 上限 → 感悟 → 钞票；超了不扣费、不耗感悟）
     let trainingUsed = 0;
     if (training) {
@@ -2813,15 +2767,8 @@ export function createGame(db, {now, audit}) {
     let expGained = 0, leveledUp = false, level = f.level, bossGate = false;
     if (presses % 20 === 0) { p = grantExp(p, 10); expGained = 10; }
     if (presses >= CFG.factory.pressesPerLevel) {
-      const brow = q.bossGet.get(userId, CFG.factory.key, f.level);
-      if (brow && brow.status === 'won') {
-        // 防御：Boss 已赢但 presses 仍 120（正常流程不会出现）——按旧规则升关。
-        level = f.level + 1; leveledUp = true;
-      } else {
-        // 满 120 次：进 Boss 战，不直接升关；Boss 行当场建好（Boss 血/玩家血满，计时从此刻起）。
-        bossGate = true;
-        ensureBossRow(userId, f);
-      }
+      // 满 120 次：进 Boss 战，不直接升关；一次比，门开着等玩家去比（赢了升关、按压清零）。
+      bossGate = true;
     }
     q.updFactoryPress.run(level, leveledUp ? 0 : presses, now(), userId, f.factory_key);
     const usedAfter = training ? trainingUsed + 1 : trainingUsedToday(userId);
@@ -3309,83 +3256,68 @@ export function createGame(db, {now, audit}) {
       return {trip_id: tripId, city: city ? travelCityView(user.id, city) : null, reward: note ? note.r : null};
     });
   }
+  // 奸商对决视图（一次比口径）：门开了（120 按或培训进度 100）才有 boss 段，否则 boss: null；不建行、不结算。
   function bossGet(user) {
     return withTx(() => {
       ensureProfile(user.id);
       const f = ensureFactory(user.id);
-      let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      // 开门（Batch 3-1 并行）：按压满 120 次 或 培训进度满 100 点，任一到门即建 Boss 行
-      if (!row && (f.presses >= CFG.factory.pressesPerLevel || (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel)) row = ensureBossRow(user.id, f);
-      if (row) row = settleBoss(user.id, f, row);
-      return {boss: row ? bossView(user.id, f, row) : null, factory_level: f.level, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel,
+      return {boss: bossGateOpen(f) ? bossView(user.id, f) : null, factory_level: f.level, presses: f.presses, presses_per_level: CFG.factory.pressesPerLevel,
         progress: f.progress || 0, progress_per_level: CFG.factoryRecruitTrain.progressPerLevel};
     });
   }
+  // 奸商对决：一次比（总能力直比，用户 2026-12-04 定）。门没开 → 404 BOSS_NONE；当场分胜负：
+  // 赢了：伙伴经验（三因子公式）+ 20 阅历 + 1 小时全店总收入 + 升 1 关 + 按压/进度清零；输了：0，什么都不变，门还开着、随时再比。
+  // 鼓舞对决完成即清零（赢了输了都清）。平局算赢（与商战同口径）。
   function bossAttack(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const f = ensureFactory(user.id);
       let p = q.profile.get(user.id);
-      let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      if (!row) fail(404, 'BOSS_NONE', '还没到 Boss 战');
-      row = settleBoss(user.id, f, row);
-      if (row.status === 'stuck') fail(400, 'BOSS_STUCK', '打不过 Boss，卡住了，先回去升级再回来打');
-      if (row.status === 'won') fail(400, 'BOSS_WON', 'Boss 已打败');
-      // 奸商对决 V2 门槛：最高单人才能力不够，打不动（不扣血、不耗次数，回去提升能力再来）
-      // 鼓舞（Batch 3-1）：门槛与伤害都按鼓舞后攻击力算；门槛过了才消耗鼓舞（没过门槛不扣）。
-      const attack = bossPlayerAttackBoosted(user.id, f);
-      if (attack + 1e-9 < bossAttackThreshold(f.level)) fail(400, 'DUEL_THRESHOLD', '人才能力不足，未达到奸商对决门槛');
-      const damage = attack;
-      const bossHp = Math.max(0, row.boss_hp - damage);
+      if (!bossGateOpen(f)) fail(404, 'BOSS_NONE', '还没到 Boss 战');
+      const bossTotal = bossTotalFor(f.level);
+      const playerTotal = loadEconomy(user.id).totalAbility;
+      const boost = f.inspire_boost || 0;
+      const effective = playerTotal * (1 + boost / 100);
+      const won = effective + 1e-9 >= bossTotal;
+      const gap = effective - bossTotal;
       const t = now();
-      // 对决奖励（Batch 3-1，总指挥 2026-12-03 17:40 定 (a)）：每下给 Boss 血量上限/100 伙伴经验（L2 是 1，L100 是 34），10 下合计血量/10
-      const partnerExpGain = Math.max(1, Math.floor(row.boss_hp_max / 100));
-      if (f.inspire_boost) q.updFactoryBoost.run(0, t, user.id, f.factory_key);
-      addMaterial(user.id, 'partner_exp', partnerExpGain);
-      if (bossHp <= 0) {
-        // 打赢：Boss +20 阅历，升 1 关，按压与进度清零（Boss 行留 won 备查）；通关奖 1 小时全店总收入（与考试同口径）。
-        p = grantExp(p, CFG.boss.expOnWin);
-        const cashReward = Math.floor(loadEconomy(user.id).epsTotal * 3600);
-        if (cashReward > 0) p = applyDelta(p, {cash: cashReward}, 'factory_duel_win', f.factory_key, idemKey);
-        const level = f.level + 1;
-        q.updFactoryLevelReset.run(level, 0, 0, t, user.id, f.factory_key);
-        q.bossUpd.run(0, row.player_hp, 'won', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
-        return {boss_hp: 0, boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'won',
-          damage: round1(damage), leveled_up: true, level, presses: 0, progress: 0, exp_gained: CFG.boss.expOnWin,
-          partner_exp_gained: partnerExpGain, cash_reward: cashReward};
+      if (boost) q.updFactoryBoost.run(0, t, user.id, f.factory_key);
+      if (!won) {
+        return {won: false, factory_level: f.level, boss_total: bossTotal, player_total: Math.round(playerTotal),
+          effective_total: Math.round(effective), gap: Math.round(gap), inspire_boost: boost,
+          leveled_up: false, level: f.level, presses: f.presses, progress: f.progress || 0,
+          exp_gained: 0, partner_exp_gained: 0, cash_reward: 0};
       }
-      q.bossUpd.run(bossHp, row.player_hp, 'fighting', row.last_boss_tick_at, t, user.id, CFG.factory.key, f.level);
-      return {boss_hp: round1(bossHp), boss_hp_max: row.boss_hp_max, player_hp: row.player_hp, status: 'fighting',
-        damage: round1(damage), leveled_up: false, level: f.level, presses: f.presses, progress: f.progress || 0, exp_gained: 0,
-        partner_exp_gained: partnerExpGain, cash_reward: 0};
+      const partnerExpGain = bossWinPartnerExp(f.level, bossTotal, playerTotal);
+      addMaterial(user.id, 'partner_exp', partnerExpGain);
+      p = grantExp(p, CFG.boss.expOnWin);
+      const cashReward = Math.floor(loadEconomy(user.id).epsTotal * 3600);
+      if (cashReward > 0) p = applyDelta(p, {cash: cashReward}, 'factory_duel_win', f.factory_key, idemKey);
+      const level = f.level + 1;
+      q.updFactoryLevelReset.run(level, 0, 0, t, user.id, f.factory_key);
+      return {won: true, factory_level: f.level, boss_total: bossTotal, player_total: Math.round(playerTotal),
+        effective_total: Math.round(effective), gap: Math.round(gap), inspire_boost: boost,
+        leveled_up: true, level, presses: 0, progress: 0, exp_gained: CFG.boss.expOnWin,
+        partner_exp_gained: partnerExpGain, cash_reward: cashReward};
     }, () => {
       const f = ensureFactory(user.id);
-      const row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      const v = row ? bossView(user.id, f, row) : null;
-      return v ? {...v, leveled_up: false, exp_gained: 0} : {boss: null, factory_level: f.level, presses: f.presses};
+      const v = bossGateOpen(f) ? bossView(user.id, f) : null;
+      return v ? {...v, won: null, leveled_up: false, level: f.level, exp_gained: 0, partner_exp_gained: 0, cash_reward: 0}
+        : {won: null, factory_level: f.level, boss: null, leveled_up: false, level: f.level, presses: f.presses, progress: f.progress || 0, exp_gained: 0, partner_exp_gained: 0, cash_reward: 0};
     });
   }
+  // enter 口（用户 2026-12-04 定 A）：只返回 Boss 视图（没有血条可回满，enter 只剩“看看 Boss”的作用）。
   function bossEnter(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
       ensureProfile(user.id);
       const f = ensureFactory(user.id);
-      let row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      if (!row) fail(404, 'BOSS_NONE', '还没到 Boss 战');
-      row = settleBoss(user.id, f, row);
-      if (row.status === 'won') fail(400, 'BOSS_WON', 'Boss 已打败');
-      if (row.status === 'fighting') return {...bossView(user.id, f, row), reentered: false};
-      // stuck → 再打一次：只回满玩家血（按当前工厂关卡等级上限），Boss 血不动，计时重起。
-      const t = now();
-      q.bossEnter.run(bossPlayerHpMax(f.level), t, t, user.id, CFG.factory.key, f.level);
-      row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      return {...bossView(user.id, f, row), reentered: true};
+      if (!bossGateOpen(f)) fail(404, 'BOSS_NONE', '还没到 Boss 战');
+      return bossView(user.id, f);
     }, () => {
       const f = ensureFactory(user.id);
-      const row = q.bossGet.get(user.id, CFG.factory.key, f.level);
-      const v = row ? bossView(user.id, f, row) : null;
-      return v ? {...v, reentered: false} : {boss: null, factory_level: f.level, presses: f.presses};
+      return bossGateOpen(f) ? bossView(user.id, f) : {boss: null, factory_level: f.level, presses: f.presses};
     });
   }
 
@@ -3409,17 +3341,15 @@ export function createGame(db, {now, audit}) {
     const frt = CFG.factoryRecruitTrain;
     const trainUsed = factoryTrainUsedToday(user.id);
     const inspireUsed = factoryInspireUsedToday(user.id);
-    let brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
-    if (brow) brow = settleBoss(user.id, f, brow);
     return {
       factory_key: f.factory_key, name: CFG.factory.name, level: f.level,
       workers: f.workers || 0, workers_cap: f.level * frt.workersPerLevel,
       train_level: f.level, progress: f.progress || 0, progress_per_level: frt.progressPerLevel,
-      duel_threshold: round1(bossAttackThreshold(f.level)),
       inspire_boost: f.inspire_boost || 0,
       train_used_today: trainUsed, train_left: frt.trainDailyLimit - trainUsed, train_max: frt.trainDailyLimit,
-      inspire_used_today: inspireUsed, inspire_left: frt.inspireDailyLimit - inspireUsed, inspire_max: frt.inspireDailyLimit,
-      boss: brow ? bossView(user.id, f, brow) : null,
+      // 鼓舞每天次数限制已作废（重做，用户 2026-12-04 定）：inspire_left/inspire_max 字段已删，只留今日已用次数（展示用，不限流）。
+      inspire_used_today: inspireUsed,
+      boss: bossGateOpen(f) ? bossView(user.id, f) : null,
     };
   }
   function factoryState(user) {
@@ -3491,8 +3421,7 @@ export function createGame(db, {now, audit}) {
       q.updFactoryProgress.run(progress, t, user.id, f.factory_key);
       let bossGate = false;
       if (progress >= frt.progressPerLevel) {
-        const brow = q.bossGet.get(user.id, CFG.factory.key, f.level);
-        if (!brow) ensureBossRow(user.id, f);
+        // 进度满 100 点：Boss 门开（一次比，门开着等玩家去比；不建行）。
         bossGate = true;
       }
       return {ok: true, factory_key: f.factory_key, level: f.level, progress, progress_per_level: frt.progressPerLevel,
@@ -3509,7 +3438,8 @@ export function createGame(db, {now, audit}) {
         train_used_today: used, train_left: CFG.factoryRecruitTrain.trainDailyLimit - used, boss_gate: (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel, cash: p.cash};
     });
   }
-  // 鼓舞：1,000 钞票/次，临时 +10% 攻击力，下一次对决（手动或年卡自动）用掉清零；每天最多 3 次。
+  // 鼓舞（奸商对决重做）：1,000 钞票/次，对决前先选，每次 +10% 总能力、最高叠到 +50%（5 下封顶），对决完成即清零（赢了输了都清）；
+  // 每天次数限制已作废（用户 2026-12-04 定），只留今日已用次数（展示用，不限流）；钞票不足返 CASH_SHORT。
   function factoryInspire(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
@@ -3517,8 +3447,6 @@ export function createGame(db, {now, audit}) {
       const f = ensureFactory(user.id);
       const frt = CFG.factoryRecruitTrain;
       const used = factoryInspireUsedToday(user.id);
-      if (used >= frt.inspireDailyLimit) fail(400, 'DAILY_LIMIT', `今日鼓舞次数已用完（每天 ${frt.inspireDailyLimit} 次）`);
-      // 鼓舞叠加（用户 2026-12-04 定）：每次 +10%、上限 +50%、5 次封顶；加成 1 次对决有效、用完清零。
       const cur = f.inspire_boost || 0;
       if (cur >= frt.inspireBoostMaxPct) fail(400, 'INSPIRE_MAXED', '鼓舞已到上限 +50%，先打一场对决再鼓舞');
       let p = q.profile.get(user.id);
@@ -3528,14 +3456,14 @@ export function createGame(db, {now, audit}) {
       q.factoryDailyBump.run(user.id, dayKey(now()), 0, 1);
       const boosted = Math.min(cur + frt.inspireBoostPct, frt.inspireBoostMaxPct);
       q.updFactoryBoost.run(boosted, t, user.id, f.factory_key);
-      return {ok: true, factory_key: f.factory_key, attack_boost: boosted, expires_at: null,
-        inspire_used_today: used + 1, inspire_left: frt.inspireDailyLimit - used - 1, cash: p.cash};
+      return {ok: true, factory_key: f.factory_key, inspire_boost: boosted, attack_boost: boosted, expires_at: null,
+        inspire_used_today: used + 1, cash: p.cash};
     }, () => {
       const f = ensureFactory(user.id);
       const p = q.profile.get(user.id);
       const used = factoryInspireUsedToday(user.id);
-      return {factory_key: f.factory_key, attack_boost: f.inspire_boost || 0, expires_at: null,
-        inspire_used_today: used, inspire_left: CFG.factoryRecruitTrain.inspireDailyLimit - used, cash: p.cash};
+      return {factory_key: f.factory_key, inspire_boost: f.inspire_boost || 0, attack_boost: f.inspire_boost || 0, expires_at: null,
+        inspire_used_today: used, cash: p.cash};
     });
   }
 
@@ -3619,6 +3547,8 @@ export function createGame(db, {now, audit}) {
     }
     return team;
   }
+  // round1：保留一位小数（cd92250 重做删旧 Boss 代码时误删，warChallenge 仍在用；补回）。
+  function round1(x) { return Math.round(x * 10) / 10; }
   function warChallenge(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
@@ -3855,44 +3785,35 @@ export function createGame(db, {now, audit}) {
     const interval = cards.yearly ? CFG.autoRd.intervalSec.yearly : (cards.monthly ? CFG.autoRd.intervalSec.monthly : 0);
     const row = q.autoRdGet.get(userId);
     const enabled = row ? !!row.enabled : true;
-    // 年卡自动打 Boss（2026-12-03 用户定）：卡在 Boss 门时带 Boss 视图（与 levels() factories[0].boss 同值）；
-    // auto_fighting_boss = 本次读口期间年卡自动打了 Boss 且 Boss 还活着；paused_reason = 自动研发当前停住的原因
-    //（boss_gate 月卡/无年卡卡在门、boss_stuck 玩家血归零、boss_threshold 攻击力未达门槛、cash_short 钞票不够）。
+    // 年卡自动打 Boss（2026-12-03 用户定）：卡在 Boss 门时带 Boss 视图（与 levels() factories[0].boss 同值，一次比口径）；
+    // auto_fighting_boss = 本次读口期间年卡自动打了 Boss 且门还开着（Boss 还在）；paused_reason = 自动研发当前停住的原因
+    //（boss_gate 月卡/无年卡卡在门、boss_lost 年卡自动比输了、cash_short 钞票不够）。
     let boss = null;
     const f = q.factoryGet.get(userId, CFG.factory.key);
-    // 开门（Batch 3-1 并行）：按压满 120 次 或 培训进度满 100 点，任一到门即显示 Boss 态
-    const atBossGate = f && (f.presses >= CFG.factory.pressesPerLevel || (f.progress || 0) >= CFG.factoryRecruitTrain.progressPerLevel);
-    if (f && atBossGate) {
-      let brow = q.bossGet.get(userId, CFG.factory.key, f.level);
-      if (brow) { brow = settleBoss(userId, f, brow); boss = bossView(userId, f, brow); }
-    }
+    const atBossGate = f && bossGateOpen(f);
+    if (f && atBossGate) boss = bossView(userId, f);
     let pausedReason = null;
     if (interval > 0 && enabled && f) {
-      if (atBossGate && boss && boss.status !== 'won') {
-        if (boss.status === 'stuck') pausedReason = 'boss_stuck';
-        else if (!cards.yearly) pausedReason = 'boss_gate';
-        else if (!boss.threshold_met) pausedReason = 'boss_threshold';
+      if (atBossGate && boss) {
+        if (!cards.yearly) pausedReason = 'boss_gate';
+        else if (boss.effective_total + 1e-9 < boss.boss_total) pausedReason = 'boss_lost';
       } else if (p && p.cash < factoryNextPressCost(f.level, f.presses)) pausedReason = 'cash_short';
     }
     return {available: interval > 0, enabled, interval_sec: interval, scope: autoRdScope(cards),
       presses_today: pressesTodayCount(userId),
       next_press_at: (interval > 0 && enabled && row && row.last_press_at) ? row.last_press_at + interval * 1000 : null,
       last_press_at: row ? row.last_press_at : null,
-      boss, auto_fighting_boss: !!(tick && tick.boss_fights > 0 && boss && boss.status === 'fighting'),
+      boss, auto_fighting_boss: !!(tick && tick.boss_fights > 0 && boss),
       paused_reason: pausedReason};
   }
-  // 年卡自动打 Boss：复用 bossAttack（奸商对决 V2 口径不变，含门槛检查）；业务失败转暂停，不抛错
-  //（抛错会回滚整个 levels()/state() 读口）；未知错原样抛出。
+  // 年卡自动打 Boss：复用 bossAttack（一次比口径）；输了/门没开 → 停住（不抛错，抛错会回滚整个 levels()/state() 读口）；
+  // 赢了 → 继续自动按压。fought = 打过一把（赢/输都算，供 tick 计 boss_fights）。
   function autoBossFight(userId, t, i) {
     try {
       const r = bossAttack({id: userId}, {idem_key: `auto_boss:${userId}:${t}:${i}`});
-      return {ok: true, won: r.status === 'won'};
+      return {ok: r.won, won: r.won, fought: true};
     } catch (e) {
-      if (e instanceof ApiError) {
-        if (e.code === 'BOSS_STUCK' || e.code === 'DUEL_THRESHOLD' || e.code === 'BOSS_NONE' || e.code === 'BOSS_WON') {
-          return {ok: false};
-        }
-      }
+      if (e instanceof ApiError && e.code === 'BOSS_NONE') return {ok: false, won: false, fought: false};
       throw e;
     }
   }
@@ -3926,8 +3847,8 @@ export function createGame(db, {now, audit}) {
       // Boss 门：月卡照旧停住；年卡自动打一次 Boss（1 秒 1 次，复用 bossAttack 奸商对决 V2 口径）。
       if (!cards.yearly) break;
       const b = autoBossFight(userId, t, i);
-      if (!b.ok) break; // 门槛未达 / 玩家血归零：停住，等玩家手动回血或提升能力（不死循环）
-      bossFights++;
+      if (b.fought) bossFights++; // 打过一把（赢/输都算）
+      if (!b.ok) break; // 输了/门没开：停住，等玩家手动练人才再比（不死循环——输了门还开着，再撞门会一直输）
       if (b.won) bossWon++;
       applied++;
     }
@@ -3965,7 +3886,7 @@ export function createGame(db, {now, audit}) {
       const diamondCost = lvl < 10 ? 0 : lvl < 30 ? 50 : lvl < 50 ? 100 : lvl < 70 ? 150 : lvl < 90 ? 200 : 300;
       const popRequired = 50000 * lvl;
       const popForCond = Math.min(pop, cap);
-      return {mall_level: lvl, popularity: pop, popularity_cap: cap, shop_limit, shop_limit_defined: defined,
+      return {mall_level: lvl, level_cap: null, popularity: pop, popularity_cap: cap, shop_limit, shop_limit_defined: defined,
         income_bonus_pct: lvl,
         upgrade: {cash_cost: cashCost, diamond_cost: diamondCost, popularity_required: popRequired,
           can_upgrade: popForCond >= popRequired && p.cash >= cashCost && p.diamond >= diamondCost}};
@@ -3973,14 +3894,14 @@ export function createGame(db, {now, audit}) {
   }
 
   // 商场升级（商场升级 V1 §四，主聊 2026-12-02 22:23 派单）：扣钞票 + 钻石，商场等级 +1。
-  // 校验顺序：满级 → 人气 → 钞票 → 钻石（与 mall() 的 can_upgrade 同序）；幂等走 writeOp（重复点不重复扣费）。
+  // 校验顺序：人气 → 钞票 → 钻石（与 mall() 的 can_upgrade 同序）；幂等走 writeOp（重复点不重复扣费）。
+  // 商场等级不封顶（用户 2026-12-04 定“商城不封顶”，100 级满级门已拆，level_cap 恒 null，与店铺等级无上限同口径）。
   // 人气门用人气 = min(算出的人气, 人气上限）（OQ-02，与 mall() 同口径）；升级费与 mall() 同公式（含商场加成的每分钟总收益）。
   function mallUpgrade(user, b = {}) {
     const idemKey = reqIdem(b);
     return writeOp(user.id, idemKey, () => {
       const p = ensureProfile(user.id);
       const lvl = getMall(user.id).mall_level;
-      if (lvl >= 100) fail(400, 'MALL_MAX_LEVEL', '商场已满级');
       const pop = q.popularityOf.get(user.id, user.id, user.id, user.id).popularity;
       const cap = 100000 * lvl;
       const popRequired = 50000 * lvl;
@@ -3993,14 +3914,14 @@ export function createGame(db, {now, audit}) {
       const p2 = applyDelta(p, {cash: -cashCost, diamond: -diamondCost}, 'mall_upgrade', `mall:${lvl}`, idemKey);
       q.updMallLevel.run(lvl + 1, user.id);
       const newLvl = lvl + 1;
-      return {mall_level: newLvl, popularity: pop, popularity_cap: 100000 * newLvl,
+      return {mall_level: newLvl, level_cap: null, popularity: pop, popularity_cap: 100000 * newLvl,
         shop_limit: Math.min(6 + Math.floor((newLvl - 1) / 5), Object.keys(CFG.shops).length),
         cash: p2.cash, diamond: p2.diamond};
     }, () => {
       const lvl = getMall(user.id).mall_level;
       const p = q.profile.get(user.id);
       const pop = q.popularityOf.get(user.id, user.id, user.id, user.id).popularity;
-      return {mall_level: lvl, popularity: pop, popularity_cap: 100000 * lvl,
+      return {mall_level: lvl, level_cap: null, popularity: pop, popularity_cap: 100000 * lvl,
         shop_limit: Math.min(6 + Math.floor((lvl - 1) / 5), Object.keys(CFG.shops).length),
         cash: p.cash, diamond: p.diamond};
     });
