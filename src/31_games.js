@@ -17,6 +17,7 @@ const GAMES = [
   {id:'solitaire', name:'纸牌接龙', desc:'把牌按花色收齐。', score:false, category:'puzzle'},
   {id:'snake', name:'贪吃蛇', desc:'吃到食物就变长。', score:true, category:'casual'},
   {id:'tower', name:'盖楼', desc:'把楼层叠得越高越好。', score:true, category:'casual'},
+  {id:'fashion-city', name:'时尚都市', desc:'开店赚钱，打造你的商业帝国。', score:false, category:'casual'},
 ];
 function gamesInCategory(cat){
   if(!cat || cat==='all') return GAMES.slice();
@@ -43,7 +44,8 @@ const GAME_ICO={
   calc24:'<rect x="3.2" y="3.2" width="8" height="8" rx="1.5"/><rect x="12.8" y="3.2" width="8" height="8" rx="1.5"/><rect x="3.2" y="12.8" width="8" height="8" rx="1.5"/><rect x="12.8" y="12.8" width="8" height="8" rx="1.5"/><path d="M5.4 7.2h3.6M14.8 6.2v3.6M5.4 16.8h3.6M16.8 14.6v4.4M14.6 16.8h4.4"/>',
   mines:'<circle cx="12" cy="12" r="4.1"/><path d="M12 3.2v3.1M12 17.7v3.1M3.2 12h3.1M17.7 12h3.1M5.7 5.7l2.2 2.2M16.1 16.1l2.2 2.2M18.3 5.7l-2.2 2.2M7.9 16.1l-2.2 2.2"/><circle cx="10.6" cy="10.6" r=".8" fill="currentColor" stroke="none"/>',
   sudoku:'<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="2"/><path d="M9.1 3.2v17.6M14.9 3.2v17.6M3.2 9.1h17.6M3.2 14.9h17.6"/><rect x="4.5" y="4.5" width="3.2" height="3.2" rx=".4" fill="currentColor" stroke="none"/><rect x="10.4" y="10.4" width="3.2" height="3.2" rx=".4" fill="currentColor" stroke="none"/><rect x="16.3" y="16.3" width="3.2" height="3.2" rx=".4" fill="currentColor" stroke="none"/>',
-  c4:'<rect x="3.4" y="3.4" width="17.2" height="17.2" rx="2"/><circle cx="7.2" cy="8" r="1.65"/><circle cx="12" cy="8" r="1.65"/><circle cx="16.8" cy="8" r="1.65"/><circle cx="7.2" cy="12.6" r="1.65" fill="currentColor" stroke="none"/><circle cx="12" cy="12.6" r="1.65" fill="currentColor" stroke="none"/><circle cx="16.8" cy="12.6" r="1.65" fill="currentColor" stroke="none"/><circle cx="7.2" cy="17.2" r="1.65" fill="currentColor" stroke="none"/><circle cx="12" cy="17.2" r="1.65"/><circle cx="16.8" cy="17.2" r="1.65"/>'
+  c4:'<rect x="3.4" y="3.4" width="17.2" height="17.2" rx="2"/><circle cx="7.2" cy="8" r="1.65"/><circle cx="12" cy="8" r="1.65"/><circle cx="16.8" cy="8" r="1.65"/><circle cx="7.2" cy="12.6" r="1.65" fill="currentColor" stroke="none"/><circle cx="12" cy="12.6" r="1.65" fill="currentColor" stroke="none"/><circle cx="16.8" cy="12.6" r="1.65" fill="currentColor" stroke="none"/><circle cx="7.2" cy="17.2" r="1.65" fill="currentColor" stroke="none"/><circle cx="12" cy="17.2" r="1.65"/><circle cx="16.8" cy="17.2" r="1.65"/>',
+  'fashion-city':'<path d="M4 8.5L5.5 4h13L20 8.5"/><path d="M4 8.5h16"/><path d="M5.5 8.5V20h13V8.5"/><path d="M10 20v-5h4v5"/>'
 };
 function gameIcon(id){
   const inner=GAME_ICO[id]||'';
@@ -82,13 +84,49 @@ function pGame(id){
   try{console.info('[vexo-games] lazy-load', g.id, url)}catch(e){}
   return `<div class="pg game-pg">${sub(esc(g.name))}<div class="sc game-frame"><iframe title="${esc(g.name)}" src="${esc(url)}" data-game="${esc(g.id)}" loading="lazy"></iframe></div></div>`;
 }
+/* 2.1.4：把登录 token 传给时尚都市 iframe（postMessage，不走 URL 参数——
+   token 进 URL 会被记进 nginx 访问日志）。只针对 fashion-city，其他游戏不动。
+   两条路互相兜底：① iframe 加载完主动发一次；② 游戏启动时主动要，收到请求再回一次。 */
+function gameToken(){
+  try{ if(typeof SESSION!=='undefined'&&SESSION&&SESSION.token) return SESSION.token; }catch(e){}
+  try{ if(typeof readTok==='function'){ return readTok()||''; } }catch(e){}
+  return '';
+}
+function gameOrigin(){
+  const b=gameBase();
+  if(/^https?:\/\//i.test(b)){ try{ return new URL(b).origin; }catch(e){ return ''; } }
+  return window.location.origin;
+}
+function postGameToken(win){
+  const t=gameToken();
+  if(!t||!win) return;
+  const o=gameOrigin();
+  try{ win.postMessage({type:'nova-token', token:t}, o||'*'); }catch(e){}
+}
 if(typeof window!=='undefined' && !window.__novaGameScore){
   window.__novaGameScore=1;
   window.addEventListener('message', e=>{
     const d=e.data;
-    if(!d || d.type!=='nova-score')return;
-    const id=d.game||S.gameId;
-    if(!id)return;
-    saveGameBest(id, d.score);
+    if(!d) return;
+    if(d.type==='nova-score'){
+      const id=d.game||S.gameId;
+      if(!id)return;
+      saveGameBest(id, d.score);
+      return;
+    }
+    /* 时尚都市向父页面要登录 token：只认游戏源 + fashion-city，才回 token。 */
+    if(d.type==='nova-token-request' && d.game==='fashion-city'){
+      if(e.origin!==gameOrigin()) return;
+      const t=gameToken();
+      if(!t || !e.source) return;
+      try{ e.source.postMessage({type:'nova-token', token:t}, e.origin); }catch(err){}
+    }
   });
+  /* iframe 加载完主动发一次 token（capture 阶段能收到 iframe 的 load 事件）。 */
+  window.addEventListener('load', e=>{
+    const t=e.target;
+    if(!t || t.tagName!=='IFRAME') return;
+    if(t.getAttribute('data-game')!=='fashion-city') return;
+    try{ postGameToken(t.contentWindow); }catch(err){}
+  }, true);
 }
