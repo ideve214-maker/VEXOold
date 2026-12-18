@@ -8,7 +8,7 @@
 // window 上已有的值优先（构建注入用 ||，不会覆盖页面里先写的配置）。
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {dirname, join} from 'node:path';
 import {vodozemacIife} from './embed-vodozemac.mjs';
 
@@ -31,6 +31,7 @@ export function parseBuildOpts(argv = process.argv.slice(2), env = process.env) 
     bugsink: on('bugsink', 'NOVA_BUGSINK'),
     bugsinkDsn: String(get('bugsink-dsn', 'NOVA_BUGSINK_DSN') || '').trim(),
     updateManifestUrl: String(get('update-manifest-url', 'NOVA_UPDATE_MANIFEST_URL') || '').trim(),
+    gamesBase: (() => { const g = String(get('games-base', 'NOVA_GAMES_BASE') || '').trim(); return g ? g.replace(/\/?$/, '/') : ''; })(),
     shareUrl: String(get('share-url', 'NOVA_SHARE_URL') || '').trim().replace(/\/+$/, ''),
   };
 }
@@ -44,7 +45,7 @@ function packageVersion() {
   }
 }
 
-export function build({apiBase = '', disableDemo = false, secureTransport = false, bugsink = false, bugsinkDsn = '', updateManifestUrl = '', shareUrl = '', destDir} = {}) {
+export function build({apiBase = '', disableDemo = false, secureTransport = false, bugsink = false, bugsinkDsn = '', updateManifestUrl = '', gamesBase = '', shareUrl = '', destDir} = {}) {
   const dir = new URL('../src/', import.meta.url);
   const files = fs.readdirSync(dir).sort();
   const head = files.filter(f => f.endsWith('.html')).map(f => fs.readFileSync(new URL(f, dir), 'utf8')).join('');
@@ -65,6 +66,7 @@ export function build({apiBase = '', disableDemo = false, secureTransport = fals
   const share = shareUrl || (/^https:\/\//i.test(apiBase) ? apiBase : '');
   if (share) cfg.push('window.NOVA_SHARE_URL = window.NOVA_SHARE_URL || ' + JSON.stringify(share) + ';');
   if (updateManifestUrl) cfg.push('window.NOVA_UPDATE_MANIFEST_URL = window.NOVA_UPDATE_MANIFEST_URL || ' + JSON.stringify(updateManifestUrl) + ';');
+  if (gamesBase) cfg.push('window.NOVA_GAMES_BASE = window.NOVA_GAMES_BASE || ' + JSON.stringify(gamesBase) + ';');
   const configScript = cfg.length > 1 ? '<script>\n' + cfg.join('\n') + '\n</script>\n' : '';
   const here = dirname(fileURLToPath(import.meta.url));
   spawnSync(process.execPath, [join(here, 'bundle-vendor.mjs')], {stdio: 'inherit'});
@@ -110,7 +112,7 @@ export function build({apiBase = '', disableDemo = false, secureTransport = fals
   return {html: out, apiBase, disableDemo, bytes: out.length};
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const r = build(parseBuildOpts());
   console.log('built dist/nova_v5.html', r.bytes, 'bytes');
 }
