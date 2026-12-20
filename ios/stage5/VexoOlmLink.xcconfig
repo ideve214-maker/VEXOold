@@ -1,0 +1,4 @@
+// Include after existing Runner config only when generated Rust static libraries exist.
+// Links selected archives directly. Do not also link the same archive/xcframework.
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -force_load "$(SRCROOT)/../rust/target/aarch64-apple-ios/release/libvexo_olm_bridge.a" -Wl,-export_dynamic
+OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) -force_load "$(SRCROOT)/stage5/simulator/libvexo_olm_bridge.a" -Wl,-export_dynamic

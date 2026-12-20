@@ -1,0 +1,17 @@
+# Merge these EXACT constraints into existing dependencies; do not replace pubspec.yaml.
+dependencies:
+  flutter_rust_bridge: 2.11.1
+  juggle_im: 0.10.72
+  firebase_core: 4.1.1
+  firebase_messaging: 16.0.1
+  flutter_local_notifications: 19.4.2
+# Existing exact constraints, retain unchanged:
+# flutter_riverpod: 2.6.1
+# go_router: 16.2.4
+# dio: 5.9.0
+# flutter_secure_storage: 9.2.4
+# drift: 2.31.0
+# sqlite3: 2.9.4
+# sqlcipher_flutter_libs: 0.6.8
+# Preserve existing dev_dependencies, assets, platforms and lockfile; regenerate
+# pubspec.lock only on the actual merged branch and commit it.

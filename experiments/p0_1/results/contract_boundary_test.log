@@ -1,0 +1,2 @@
+PASS typed private client default-off and same ciphertext retry
+PASS typed SSE adapter real lifecycle and dedup with test-only event fixtures

@@ -1,0 +1,1 @@
+PASS Dio fake HTTP adapter: stream, headers, statuses, redirect refusal, MIME, logout, no network

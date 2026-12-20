@@ -1,0 +1,20 @@
+PASS default disabled; no state minted
+PASS missing identity never creates account
+PASS explicit provisioning and key upload idempotency
+PASS no peer keys and first-contact explicit trust
+PASS real encrypted envelope and commit before return
+PASS wrong device rejected and no ratchet mutation
+PASS receipt and ratchet atomic: failed commit then retry
+PASS restart preserves ratchet and encrypted receipt
+PASS changed identity emits event, never mutates or trusts automatically
+PASS key rotation, old key retained, wrong key and cross-account fail
+PASS authenticated legacy migration, fail-closed validation
+PASS AEAD attachment gate, no filename or plaintext uploaded, fresh forward key
+PASS private feature flags disabled and plaintext envelope rejected
+PASS JIM transient/canonical alias merge, separate recall, repeat dedup
+PASS SSE canonical ciphertext is byte-for-byte; DM plaintext rejected
+PASS ciphertext outbox serialization rejects injected plaintext fields
+PASS sealed migration import refuses wrong account and no writer freeze
+PASS private notification rejects body, account filters, duplicate taps and logout
+PASS push server and WNS default fail closed
+TOTAL 19 PASS

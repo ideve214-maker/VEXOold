@@ -1,0 +1,4 @@
+PASS restore refused locally modified target, no partial writes
+PASS restored all original hashes
+PASS unknown schema stopped
+PASS preview and apply reproducible

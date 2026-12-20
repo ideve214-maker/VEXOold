@@ -1,0 +1,15 @@
+[2026-12-19T20:29:22.497Z INFO frb_codegen/src/library/commands/fvm.rs:15] Has .fvmrc but no fvm binary installation, thus skip using fvm.
+[2026-12-19T20:29:22.849Z WARN frb_codegen/src/library/commands/command_runner.rs:161] command=cd "/workspace/scratch/54ba83a3dca9/p0_1_delivery/overlay/rust" && RUSTFLAGS="--cfg frb_expand" "cargo" "expand" "--lib" "--theme=none" "--ugly" stdout= stderr=error: no such command: `expand`
+
+help: view all installed commands with `cargo --list`
+help: find a package to install `expand` with `cargo search cargo-expand`
+
+[2026-12-19T20:29:22.849Z INFO frb_codegen/src/library/commands/cargo_expand/real.rs:111] Cargo expand is not installed. Automatically install and re-run.
+[2026-12-19T20:29:22.923Z WARN frb_codegen/src/library/commands/command_runner.rs:161] command="cargo" "install" "cargo-expand" stdout= stderr=error: could not find `cargo-expand` in registry `crates-io` with version `*`
+
+[2026-12-19T20:29:22.938Z WARN frb_codegen/src/library/commands/command_runner.rs:161] command=cd "/workspace/scratch/54ba83a3dca9/p0_1_delivery/overlay/rust" && RUSTFLAGS="--cfg frb_expand" "cargo" "expand" "--lib" "--theme=none" "--ugly" stdout= stderr=error: no such command: `expand`
+
+help: view all installed commands with `cargo --list`
+help: find a package to install `expand` with `cargo search cargo-expand`
+
+Error: cargo expand returned empty output

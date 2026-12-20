@@ -1,0 +1,17 @@
+PASS fallback and controller provider
+PASS DTO / tuple / prekey / disabled engine, requests, attachments and forwards: zero IO
+PASS receiver: single attach, canonical + recall, dedup, plaintext rejection, closed subscription
+PASS generated controller wiring in contract fixture: adapter injected + 1 attachment + 2 canonical events + 0 SDK starts
+WARNING (drift): It looks like you've created the database class ProbeDb multiple times. When these two databases use the same QueryExecutor, race conditions will occur and might corrupt the database. 
+Try to follow the advice at https://drift.simonbinder.eu/faq/#using-the-database or, if you know what you're doing, set driftRuntimeOptions.dontWarnAboutMultipleDatabases = true
+Here is the stacktrace from when the database was opened a second time:
+#0      GeneratedDatabase._handleInstantiated (package:drift/src/runtime/api/db_base.dart:96:30)
+#1      GeneratedDatabase._whenConstructed (package:drift/src/runtime/api/db_base.dart:73:12)
+#2      new GeneratedDatabase (package:drift/src/runtime/api/db_base.dart:64:5)
+#3      new ProbeDb (file:///workspace/scratch/54ba83a3dca9/verify5/test/stage5_integration/database_probe.dart:14:7)
+#4      runNativeProbe (file:///workspace/scratch/54ba83a3dca9/verify5/test/stage5_integration/native_probe.dart:46:11)
+<asynchronous suspension>
+#5      main (file:///workspace/scratch/54ba83a3dca9/verify5/engine_driver.dart:36:2)
+<asynchronous suspension>
+This warning will only appear on debug builds.
+PASS real FRB + SQLCipher: explicit trust, invalid import, send/receipt abort, byte-identical retry, decrypt and replay

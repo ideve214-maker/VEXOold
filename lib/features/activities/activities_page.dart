@@ -1,0 +1,367 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/theme/vexo_theme.dart';
+import '../chat/chat_widgets.dart';
+import '../profile/profile_widgets.dart';
+import 'data/activities_dto.dart';
+import 'state/activities_controller.dart';
+
+/// 活动列表。活动列表接口未证实（API 清单只有详情/报名），
+/// 本页呈现调用方传入/已缓存的活动，不编造列表请求（TODO）。
+class ActivitiesPage extends ConsumerWidget {
+  const ActivitiesPage({super.key, this.activities = const []});
+
+  final List<ActivityDto> activities;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = ref.watch(activitiesControllerProvider);
+    final items = [for (final a in activities) controller.activity(a.id) ?? a];
+    return Scaffold(
+      appBar: AppBar(title: const Text('活动')),
+      body: PreviewGuard(
+        child: WideContent(
+          child: items.isEmpty
+              ? const StateMessage(text: '暂无活动')
+              : ListView.separated(
+                  itemCount: items.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, i) => ActivityTile(
+                    activity: items[i],
+                    onTap: () => context.push('/activity/${items[i].id}'),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+String activityStateLabel(ActivityState state) => switch (state) {
+  ActivityState.upcoming => '未开始',
+  ActivityState.ongoing => '进行中',
+  ActivityState.ended => '已结束',
+  ActivityState.unknown => '状态未确认',
+};
+
+class ActivityTile extends StatelessWidget {
+  const ActivityTile({super.key, required this.activity, this.onTap});
+
+  final ActivityDto activity;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = activity;
+    return ListTile(
+      minTileHeight: VexoMetrics.tap,
+      title: Text(
+        a.title.isEmpty ? '活动' : a.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        [
+          activityStateLabel(a.state),
+          if (a.startsAt != null) formatChatTime(a.startsAt),
+          a.online ? '线上' : (a.place.isNotEmpty ? a.place : ''),
+          '${a.count}人报名${a.cap != null ? ' / ${a.cap}' : ''}',
+          if (a.joined) '已报名',
+          if (a.full && !a.joined) '已满员',
+        ].where((s) => s.isNotEmpty).join(' · '),
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
+    );
+  }
+}
+
+/// 活动详情：报名/取消报名（乐观单条 patch，失败回滚在 controller）。
+class ActivityDetailPage extends ConsumerStatefulWidget {
+  const ActivityDetailPage({super.key, required this.activityId});
+
+  final String activityId;
+
+  @override
+  ConsumerState<ActivityDetailPage> createState() => _ActivityDetailPageState();
+}
+
+class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(activitiesControllerProvider).loadActivity(widget.activityId);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = ref.watch(activitiesControllerProvider);
+    final a = controller.activity(widget.activityId);
+    final signups = controller.signups(widget.activityId);
+    return Scaffold(
+      appBar: AppBar(title: const Text('活动详情')),
+      body: PreviewGuard(
+        child: WideContent(
+          child: a == null
+              ? StateMessage(
+                  text: controller.error == null ? '活动未加载' : '加载失败',
+                  onRetry: () => controller.loadActivity(widget.activityId),
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Text(
+                      a.title.isEmpty ? '活动' : a.title,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      [
+                        activityStateLabel(a.state),
+                        if (a.startsAt != null)
+                          '开始 ${formatChatTime(a.startsAt)}',
+                        if (a.endsAt != null) '结束 ${formatChatTime(a.endsAt)}',
+                        a.online ? '线上' : (a.place.isNotEmpty ? a.place : ''),
+                      ].where((s) => s.isNotEmpty).join(' · '),
+                      style: const TextStyle(color: VexoColors.secondary),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${a.count}人报名${a.cap != null ? ' / 上限 ${a.cap}' : ''}'
+                      '${a.full ? ' · 已满员' : ''}',
+                      style: const TextStyle(color: VexoColors.secondary),
+                    ),
+                    if (a.description.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text(a.description, style: const TextStyle(height: 1.5)),
+                    ],
+                    if (controller.error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          controller.error!,
+                          style: const TextStyle(color: VexoColors.danger),
+                        ),
+                      ),
+                    const SizedBox(height: 20),
+                    if (a.mine)
+                      const Text(
+                        '我发起的活动',
+                        style: TextStyle(color: VexoColors.secondary),
+                      )
+                    else if (a.joined)
+                      OutlinedButton(
+                        onPressed: controller.busy || !a.canCancel
+                            ? null
+                            : () => controller.cancelSignup(a.id),
+                        child: const Text('取消报名'),
+                      )
+                    else
+                      FilledButton(
+                        onPressed: controller.busy || !a.canJoin
+                            ? null
+                            : () => controller.signup(a.id),
+                        child: Text(
+                          a.state == ActivityState.ended
+                              ? '活动已结束'
+                              : a.full
+                              ? '已满员'
+                              : '报名',
+                        ),
+                      ),
+                    if (a.mine && signups != null) ...[
+                      const SizedBox(height: 20),
+                      Text(
+                        '报名名单 ${signups.length}',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      for (final s in signups)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(s.userId),
+                          subtitle: s.at == null
+                              ? null
+                              : Text(formatChatTime(s.at)),
+                          onTap: () => context.push('/user/${s.userId}'),
+                        ),
+                    ],
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 投票：单选点选即投，多选勾选后提交；已投/过期只呈现结果事实。
+/// 投票详情接口未证实，poll 由调用方 upsert 注入（TODO）。
+class PollPage extends ConsumerWidget {
+  const PollPage({super.key, required this.pollId});
+
+  final String pollId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = ref.watch(activitiesControllerProvider);
+    final poll = controller.poll(pollId);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    return Scaffold(
+      appBar: AppBar(title: const Text('投票')),
+      body: PreviewGuard(
+        child: WideContent(
+          child: poll == null
+              ? const StateMessage(text: '投票未加载')
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Text(
+                      poll.question,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      [
+                        poll.allowMultiple ? '多选' : '单选',
+                        '${poll.totalVotes}票',
+                        if (poll.voted) '已投票',
+                        if (poll.isExpiredAt(nowMs)) '已截止',
+                        if (poll.closesAt != null)
+                          '截止 ${formatChatTime(poll.closesAt)}',
+                      ].join(' · '),
+                      style: const TextStyle(color: VexoColors.secondary),
+                    ),
+                    if (controller.error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          controller.error!,
+                          style: const TextStyle(color: VexoColors.danger),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    for (final option in poll.options)
+                      _PollOptionTile(
+                        option: option,
+                        poll: poll,
+                        picked: controller.picks(poll.id).contains(option.id),
+                        busy: controller.busy,
+                        onTap: () {
+                          if (!poll.canVoteAt(nowMs) || controller.busy) {
+                            return;
+                          }
+                          if (poll.allowMultiple) {
+                            controller.togglePick(poll.id, option.id);
+                          } else {
+                            controller.vote(poll.id, [option.id]);
+                          }
+                        },
+                      ),
+                    if (poll.allowMultiple && poll.canVoteAt(nowMs))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: FilledButton(
+                          onPressed:
+                              controller.busy ||
+                                  controller.picks(poll.id).isEmpty
+                              ? null
+                              : () => controller.vote(poll.id),
+                          child: const Text('投票'),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PollOptionTile extends StatelessWidget {
+  const _PollOptionTile({
+    required this.option,
+    required this.poll,
+    required this.picked,
+    required this.busy,
+    required this.onTap,
+  });
+
+  final PollOption option;
+  final PollDto poll;
+  final bool picked;
+  final bool busy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final showResult =
+        poll.voted || poll.isExpiredAt(DateTime.now().millisecondsSinceEpoch);
+    final votes = option.votes;
+    final ratio = votes != null && poll.totalVotes > 0
+        ? (votes / poll.totalVotes).clamp(0, 1).toDouble()
+        : 0.0;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: VexoColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: picked || option.voted ? VexoColors.accent : VexoColors.line,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (poll.allowMultiple && !showResult)
+                    Icon(
+                      picked ? Icons.check_box : Icons.check_box_outline_blank,
+                      size: 20,
+                      color: picked ? VexoColors.accent : VexoColors.secondary,
+                    ),
+                  if (poll.allowMultiple && !showResult)
+                    const SizedBox(width: 8),
+                  Expanded(child: Text(option.text)),
+                  if (option.voted)
+                    const Icon(Icons.check, size: 18, color: VexoColors.accent),
+                  if (showResult && votes != null)
+                    Text(
+                      '$votes票',
+                      style: const TextStyle(color: VexoColors.secondary),
+                    ),
+                ],
+              ),
+              if (showResult && votes != null) ...[
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: ratio,
+                  backgroundColor: VexoColors.surface3,
+                  color: VexoColors.accent,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,130 @@
+[2026-12-19T20:42:14.832Z INFO frb_codegen/src/library/commands/fvm.rs:15] Has .fvmrc but no fvm binary installation, thus skip using fvm.
+[2026-12-19T20:42:30.265Z WARN frb_codegen/src/library/commands/command_runner.rs:161] command=cd "/workspace/scratch/54ba83a3dca9/p0_1_delivery/overlay/rust" && "sh" "-c" "\"rustfmt\" \"--edition\" \"2018\" \"src/frb_generated.rs\"" stdout= stderr=error: 'rustfmt' is not installed for the toolchain '1.91.1-x86_64-unknown-linux-gnu'.
+help: run `rustup component add rustfmt` to install it
+
+[2026-12-19T20:42:30.265Z WARN frb_codegen/src/library/codegen/polisher/mod.rs:117] Fail to execute_rust_format, but continue to run.
+Error details: Err(Command execution failed: error: 'rustfmt' is not installed for the toolchain '1.91.1-x86_64-unknown-linux-gnu'.
+help: run `rustup component add rustfmt` to install it
+)
+[2026-12-19T20:42:30.266Z WARN frb_codegen/src/library/utils/dart_repository/dart_repo.rs:98] Skip checking presence of flutter_rust_bridge in dependencies at "/workspace/scratch/54ba83a3dca9/p0_1_delivery/overlay" since pubspec.lock does not exist. Please check manually.
+Done!
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling version_check v0.9.5
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling typenum v1.20.1
+   Compiling subtle v2.6.1
+   Compiling cpufeatures v0.2.17
+   Compiling serde_core v1.0.228
+   Compiling memchr v2.8.4
+   Compiling cc v1.1.10
+   Compiling serde v1.0.228
+   Compiling anyhow v1.0.105
+   Compiling generic-array v0.14.7
+   Compiling semver v1.0.28
+   Compiling zerocopy v0.8.66
+   Compiling hashbrown v0.17.2
+   Compiling rustc_version v0.4.1
+   Compiling equivalent v1.0.3
+   Compiling opaque-debug v0.3.1
+   Compiling indexmap v2.15.0
+   Compiling curve25519-dalek v4.1.3
+   Compiling object v0.36.7
+   Compiling syn v2.0.119
+   Compiling syn v3.0.10
+   Compiling winnow v0.7.15
+   Compiling block-buffer v0.10.4
+   Compiling block-padding v0.3.3
+   Compiling futures-sink v0.3.34
+   Compiling getrandom v0.2.17
+   Compiling inout v0.1.4
+   Compiling futures-core v0.3.34
+   Compiling toml_datetime v0.6.11
+   Compiling rand_core v0.6.4
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-channel v0.3.34
+   Compiling backtrace v0.3.73
+   Compiling crypto-common v0.1.7
+   Compiling proc-macro-error-attr2 v2.0.0
+   Compiling futures-io v0.3.34
+   Compiling either v1.19.0
+   Compiling digest v0.10.7
+   Compiling universal-hash v0.5.1
+   Compiling gimli v0.29.0
+   Compiling thiserror v1.0.69
+   Compiling futures-task v0.3.34
+   Compiling adler v1.0.2
+   Compiling slab v0.4.12
+   Compiling miniz_oxide v0.7.4
+   Compiling proc-macro-error2 v2.0.1
+   Compiling itertools v0.14.0
+   Compiling aead v0.5.2
+   Compiling dart-sys v4.1.5
+   Compiling rustc-demangle v0.1.28
+   Compiling build-target v0.4.0
+   Compiling portable-atomic v1.15.0
+   Compiling toml_edit v0.22.27
+   Compiling thiserror v2.0.21
+   Compiling signature v2.2.0
+   Compiling serde_json v1.0.145
+   Compiling flutter_rust_bridge v2.11.1
+   Compiling md-5 v0.10.6
+   Compiling poly1305 v0.8.0
+   Compiling polyval v0.6.2
+   Compiling hmac v0.12.1
+   Compiling sha2 v0.10.9
+   Compiling num_cpus v1.17.0
+   Compiling itoa v1.0.19
+   Compiling addr2line v0.22.0
+   Compiling atomic v0.5.3
+   Compiling ryu v1.0.23
+   Compiling hex v0.4.3
+   Compiling bytes v1.12.2
+   Compiling threadpool v1.8.1
+   Compiling ghash v0.5.1
+   Compiling hkdf v0.12.4
+   Compiling serde_bytes v0.11.19
+   Compiling proc-macro-crate v3.3.0
+   Compiling tokio v1.54.2
+   Compiling byteorder v1.5.1
+   Compiling base64 v0.22.1
+   Compiling base64ct v1.8.3
+   Compiling lazy_static v1.5.1
+   Compiling log v0.4.35
+   Compiling allo-isolate v0.1.27
+   Compiling ppv-lite86 v0.2.21
+   Compiling zeroize_derive v1.5.0
+   Compiling serde_derive v1.0.228
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling thiserror-impl v1.0.69
+   Compiling rand_chacha v0.3.1
+   Compiling prost-derive v0.13.5
+   Compiling matrix-pickle-derive v0.2.1
+   Compiling zeroize v1.9.2
+   Compiling rand v0.8.5
+   Compiling cipher v0.4.4
+   Compiling flutter_rust_bridge_macros v2.11.1
+   Compiling aes v0.8.4
+   Compiling chacha20 v0.9.1
+   Compiling chacha20poly1305 v0.10.1
+   Compiling ctr v0.9.2
+   Compiling matrix-pickle v0.2.1
+   Compiling cbc v0.1.2
+   Compiling aes-gcm v0.10.3
+   Compiling futures-macro v0.3.34
+   Compiling thiserror-impl v2.0.21
+   Compiling delegate-attr v0.3.1
+   Compiling prost v0.13.5
+   Compiling futures-util v0.3.34
+   Compiling ed25519 v2.2.3
+   Compiling arrayvec v0.7.9
+   Compiling x25519-dalek v2.0.1
+   Compiling ed25519-dalek v2.2.0
+   Compiling vodozemac v0.9.0
+   Compiling futures-executor v0.3.34
+   Compiling futures v0.3.34
+   Compiling vexo_olm_bridge v0.1.0 (/workspace/scratch/54ba83a3dca9/p0_1_delivery/overlay/rust)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 18.83s
+Generated API. Keep production OlmActivation.disabled until target smoke and all release gates pass.

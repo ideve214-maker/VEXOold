@@ -1,0 +1,32 @@
+{
+  "_note": "mock fixture，字段照旧源码实读键构造，非生产响应",
+  "vipCatalog": {
+    "plans": {
+      "basic": {"name": "Basic", "tagline": "免费"},
+      "vip": {
+        "name": "VEXO VIP",
+        "tagline": "会员",
+        "prices": [{"period": "month", "label": "月卡"}],
+        "purchase": {"enabled": true, "label": "开通", "reason": ""},
+        "priceNote": ""
+      }
+    },
+    "pay": {"methods": [{"id": "wechat", "name": "微信支付", "enabled": true}]},
+    "entitlements": [
+      {"key": "vip_badge", "title": "会员标识", "status": "live", "kind": "flag", "basic": false, "vip": true}
+    ],
+    "testToggle": {"enabled": true}
+  },
+  "vipMe": {
+    "vip": {"state": "active", "active": true, "daysLeft": 20},
+    "entitlements": {"vip_badge": {"enabled": true}}
+  },
+  "boostCatalog": {
+    "enabled": true,
+    "plans": [
+      {"id": 1, "name": "体验", "priceLabel": "¥1", "impressions": 100, "days": 1},
+      {"id": 2, "name": "标准", "priceLabel": "¥5", "impressions": 1000, "days": 3}
+    ],
+    "methods": [{"id": "wechat", "name": "微信支付"}]
+  }
+}

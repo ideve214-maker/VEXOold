@@ -1,0 +1,21 @@
+platform :ios, '15.0'
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+project 'Runner', { 'Debug' => :debug, 'Profile' => :release, 'Release' => :release }
+config = File.join(__dir__, 'Flutter', 'Generated.xcconfig')
+abort 'Run flutter pub get first' unless File.file?(config)
+sdk = File.readlines(config, chomp: true).find { |line| line.start_with?('FLUTTER_ROOT=') }
+abort 'FLUTTER_ROOT missing' if sdk.nil?
+require File.join(sdk.split('=', 2).last, 'packages', 'flutter_tools', 'bin', 'podhelper')
+flutter_ios_podfile_setup
+target 'Runner' do
+  use_frameworks!
+  flutter_install_all_ios_pods __dir__
+  if File.directory?(File.join(__dir__, 'RunnerTests'))
+    target 'RunnerTests' do
+      inherit! :search_paths
+    end
+  end
+end
+post_install do |installer|
+  installer.pods_project.targets.each { |pod| flutter_additional_ios_build_settings(pod) }
+end

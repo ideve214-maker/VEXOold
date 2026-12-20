@@ -1,0 +1,23 @@
+WASM 0.4.2 browser package SHA256 b05699476752705a95100a9c54874be89b636bd361497b524b798944b401ba12
+PASS old->new prekey
+PASS new->old normal on same session
+PASS old->new ratchet continuation
+PASS replay rejected without new state
+PASS new->old prekey
+PASS old->new reply
+PASS new->new prekey
+PASS new->new reply
+PASS import old account identity preserved
+PASS import old session id preserved
+PASS old migrated ratchet receives new ciphertext
+PASS migrated ratchet replies
+PASS import invalid account fails closed
+PASS invalid session fails closed
+PASS wrong identity rejected
+PASS wrong session id rejected
+PASS tampered ciphertext rejected
+PASS legacy safety number matches SHA256 formula
+PASS file AEAD authentication and tamper
+PASS old WebCrypto AES-GCM export opens in Rust
+PASS migration wrong account AAD rejected
+TOTAL 21 PASS

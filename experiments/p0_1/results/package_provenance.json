@@ -1,0 +1,56 @@
+{
+  "wasm": {
+    "name": "@kinsh/vodozemac-wasm",
+    "version": "0.4.2",
+    "npmDistIntegrity": "sha512-m3LGnfPFBFc7GX6aCM65+dsvuFbTioBOH5EOR6fITlkYm0rU4G672tfNoeoLja0w/Ir7RLmtG4f9oGmV8+/YzA==",
+    "archiveSha256": "83dc6e4afd0317bfb7c1791562a16ca6eef507da5158fc8f3eb0d032aad06690",
+    "webWasmSha256": "b05699476752705a95100a9c54874be89b636bd361497b524b798944b401ba12",
+    "nodeWasmSha256": "b05699476752705a95100a9c54874be89b636bd361497b524b798944b401ba12"
+  },
+  "pub": [
+    {
+      "name": "flutter_rust_bridge",
+      "version": "2.11.1",
+      "sha256": "37ef40bc6f863652e865f0b2563ea07f0d3c58d8efad803cc01933a4b2ee067e",
+      "environment": {
+        "sdk": ">=3.4.0 <4.0.0"
+      }
+    },
+    {
+      "name": "juggle_im",
+      "version": "0.10.72",
+      "sha256": "62ed40961fcecdb062bf7558d1c510a50d3b2b47395b83264f5cb396a78dd447",
+      "environment": {
+        "sdk": "^3.7.2",
+        "flutter": ">=3.3.0"
+      }
+    },
+    {
+      "name": "firebase_core",
+      "version": "4.1.1",
+      "sha256": "4dd96f05015c0dcceaa47711394c32971aee70169625d5e2477e7676c01ce0ee",
+      "environment": {
+        "sdk": ">=3.2.0 <4.0.0",
+        "flutter": ">=3.3.0"
+      }
+    },
+    {
+      "name": "firebase_messaging",
+      "version": "16.0.1",
+      "sha256": "aad5dcdea5698499b70d74d5a53b1f6a9972f85f97225e4b7ac006dd8d4f9bac",
+      "environment": {
+        "sdk": ">=3.2.0 <4.0.0",
+        "flutter": ">=3.3.0"
+      }
+    },
+    {
+      "name": "flutter_local_notifications",
+      "version": "19.4.2",
+      "sha256": "7ed76be64e8a7d01dfdf250b8434618e2a028c9dfa2a3c41dc9b531d4b3fc8a5",
+      "environment": {
+        "sdk": "^3.4.0",
+        "flutter": ">=3.22.0"
+      }
+    }
+  ]
+}
