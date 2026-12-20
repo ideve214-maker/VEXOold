@@ -2700,6 +2700,1150 @@ class EncryptedDraftsCompanion extends UpdateCompanion<EncryptedDraft> {
   }
 }
 
+class $OlmStateTable extends OlmState
+    with TableInfo<$OlmStateTable, OlmStateData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OlmStateTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sealedBlobMeta = const VerificationMeta(
+    'sealedBlob',
+  );
+  @override
+  late final GeneratedColumn<String> sealedBlob = GeneratedColumn<String>(
+    'sealed_blob',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [accountId, sealedBlob];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'vexo_olm_state';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OlmStateData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('sealed_blob')) {
+      context.handle(
+        _sealedBlobMeta,
+        sealedBlob.isAcceptableOrUnknown(data['sealed_blob']!, _sealedBlobMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sealedBlobMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId};
+  @override
+  OlmStateData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OlmStateData(
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      sealedBlob: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sealed_blob'],
+      )!,
+    );
+  }
+
+  @override
+  $OlmStateTable createAlias(String alias) {
+    return $OlmStateTable(attachedDatabase, alias);
+  }
+}
+
+class OlmStateData extends DataClass implements Insertable<OlmStateData> {
+  final String accountId;
+  final String sealedBlob;
+  const OlmStateData({required this.accountId, required this.sealedBlob});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['sealed_blob'] = Variable<String>(sealedBlob);
+    return map;
+  }
+
+  OlmStateCompanion toCompanion(bool nullToAbsent) {
+    return OlmStateCompanion(
+      accountId: Value(accountId),
+      sealedBlob: Value(sealedBlob),
+    );
+  }
+
+  factory OlmStateData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OlmStateData(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      sealedBlob: serializer.fromJson<String>(json['sealedBlob']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'sealedBlob': serializer.toJson<String>(sealedBlob),
+    };
+  }
+
+  OlmStateData copyWith({String? accountId, String? sealedBlob}) =>
+      OlmStateData(
+        accountId: accountId ?? this.accountId,
+        sealedBlob: sealedBlob ?? this.sealedBlob,
+      );
+  OlmStateData copyWithCompanion(OlmStateCompanion data) {
+    return OlmStateData(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      sealedBlob: data.sealedBlob.present
+          ? data.sealedBlob.value
+          : this.sealedBlob,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OlmStateData(')
+          ..write('accountId: $accountId, ')
+          ..write('sealedBlob: $sealedBlob')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(accountId, sealedBlob);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OlmStateData &&
+          other.accountId == this.accountId &&
+          other.sealedBlob == this.sealedBlob);
+}
+
+class OlmStateCompanion extends UpdateCompanion<OlmStateData> {
+  final Value<String> accountId;
+  final Value<String> sealedBlob;
+  final Value<int> rowid;
+  const OlmStateCompanion({
+    this.accountId = const Value.absent(),
+    this.sealedBlob = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OlmStateCompanion.insert({
+    required String accountId,
+    required String sealedBlob,
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       sealedBlob = Value(sealedBlob);
+  static Insertable<OlmStateData> custom({
+    Expression<String>? accountId,
+    Expression<String>? sealedBlob,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (sealedBlob != null) 'sealed_blob': sealedBlob,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OlmStateCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? sealedBlob,
+    Value<int>? rowid,
+  }) {
+    return OlmStateCompanion(
+      accountId: accountId ?? this.accountId,
+      sealedBlob: sealedBlob ?? this.sealedBlob,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (sealedBlob.present) {
+      map['sealed_blob'] = Variable<String>(sealedBlob.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OlmStateCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('sealedBlob: $sealedBlob, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $OlmReceiptTable extends OlmReceipt
+    with TableInfo<$OlmReceiptTable, OlmReceiptData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OlmReceiptTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _receiptIdMeta = const VerificationMeta(
+    'receiptId',
+  );
+  @override
+  late final GeneratedColumn<String> receiptId = GeneratedColumn<String>(
+    'receipt_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sealedBlobMeta = const VerificationMeta(
+    'sealedBlob',
+  );
+  @override
+  late final GeneratedColumn<String> sealedBlob = GeneratedColumn<String>(
+    'sealed_blob',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [accountId, receiptId, sealedBlob];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'vexo_olm_receipt';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OlmReceiptData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('receipt_id')) {
+      context.handle(
+        _receiptIdMeta,
+        receiptId.isAcceptableOrUnknown(data['receipt_id']!, _receiptIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_receiptIdMeta);
+    }
+    if (data.containsKey('sealed_blob')) {
+      context.handle(
+        _sealedBlobMeta,
+        sealedBlob.isAcceptableOrUnknown(data['sealed_blob']!, _sealedBlobMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sealedBlobMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, receiptId};
+  @override
+  OlmReceiptData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OlmReceiptData(
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      receiptId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}receipt_id'],
+      )!,
+      sealedBlob: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sealed_blob'],
+      )!,
+    );
+  }
+
+  @override
+  $OlmReceiptTable createAlias(String alias) {
+    return $OlmReceiptTable(attachedDatabase, alias);
+  }
+}
+
+class OlmReceiptData extends DataClass implements Insertable<OlmReceiptData> {
+  final String accountId;
+  final String receiptId;
+  final String sealedBlob;
+  const OlmReceiptData({
+    required this.accountId,
+    required this.receiptId,
+    required this.sealedBlob,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['receipt_id'] = Variable<String>(receiptId);
+    map['sealed_blob'] = Variable<String>(sealedBlob);
+    return map;
+  }
+
+  OlmReceiptCompanion toCompanion(bool nullToAbsent) {
+    return OlmReceiptCompanion(
+      accountId: Value(accountId),
+      receiptId: Value(receiptId),
+      sealedBlob: Value(sealedBlob),
+    );
+  }
+
+  factory OlmReceiptData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OlmReceiptData(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      receiptId: serializer.fromJson<String>(json['receiptId']),
+      sealedBlob: serializer.fromJson<String>(json['sealedBlob']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'receiptId': serializer.toJson<String>(receiptId),
+      'sealedBlob': serializer.toJson<String>(sealedBlob),
+    };
+  }
+
+  OlmReceiptData copyWith({
+    String? accountId,
+    String? receiptId,
+    String? sealedBlob,
+  }) => OlmReceiptData(
+    accountId: accountId ?? this.accountId,
+    receiptId: receiptId ?? this.receiptId,
+    sealedBlob: sealedBlob ?? this.sealedBlob,
+  );
+  OlmReceiptData copyWithCompanion(OlmReceiptCompanion data) {
+    return OlmReceiptData(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      receiptId: data.receiptId.present ? data.receiptId.value : this.receiptId,
+      sealedBlob: data.sealedBlob.present
+          ? data.sealedBlob.value
+          : this.sealedBlob,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OlmReceiptData(')
+          ..write('accountId: $accountId, ')
+          ..write('receiptId: $receiptId, ')
+          ..write('sealedBlob: $sealedBlob')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(accountId, receiptId, sealedBlob);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OlmReceiptData &&
+          other.accountId == this.accountId &&
+          other.receiptId == this.receiptId &&
+          other.sealedBlob == this.sealedBlob);
+}
+
+class OlmReceiptCompanion extends UpdateCompanion<OlmReceiptData> {
+  final Value<String> accountId;
+  final Value<String> receiptId;
+  final Value<String> sealedBlob;
+  final Value<int> rowid;
+  const OlmReceiptCompanion({
+    this.accountId = const Value.absent(),
+    this.receiptId = const Value.absent(),
+    this.sealedBlob = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OlmReceiptCompanion.insert({
+    required String accountId,
+    required String receiptId,
+    required String sealedBlob,
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       receiptId = Value(receiptId),
+       sealedBlob = Value(sealedBlob);
+  static Insertable<OlmReceiptData> custom({
+    Expression<String>? accountId,
+    Expression<String>? receiptId,
+    Expression<String>? sealedBlob,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (receiptId != null) 'receipt_id': receiptId,
+      if (sealedBlob != null) 'sealed_blob': sealedBlob,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OlmReceiptCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? receiptId,
+    Value<String>? sealedBlob,
+    Value<int>? rowid,
+  }) {
+    return OlmReceiptCompanion(
+      accountId: accountId ?? this.accountId,
+      receiptId: receiptId ?? this.receiptId,
+      sealedBlob: sealedBlob ?? this.sealedBlob,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (receiptId.present) {
+      map['receipt_id'] = Variable<String>(receiptId.value);
+    }
+    if (sealedBlob.present) {
+      map['sealed_blob'] = Variable<String>(sealedBlob.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OlmReceiptCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('receiptId: $receiptId, ')
+          ..write('sealedBlob: $sealedBlob, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PrivateOutboxTable extends PrivateOutbox
+    with TableInfo<$PrivateOutboxTable, PrivateOutboxData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PrivateOutboxTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _clientIdMeta = const VerificationMeta(
+    'clientId',
+  );
+  @override
+  late final GeneratedColumn<String> clientId = GeneratedColumn<String>(
+    'client_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _wireRequestMeta = const VerificationMeta(
+    'wireRequest',
+  );
+  @override
+  late final GeneratedColumn<String> wireRequest = GeneratedColumn<String>(
+    'wire_request',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _acknowledgedMeta = const VerificationMeta(
+    'acknowledged',
+  );
+  @override
+  late final GeneratedColumn<int> acknowledged = GeneratedColumn<int>(
+    'acknowledged',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    clientId,
+    wireRequest,
+    acknowledged,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'vexo_private_outbox';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PrivateOutboxData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('client_id')) {
+      context.handle(
+        _clientIdMeta,
+        clientId.isAcceptableOrUnknown(data['client_id']!, _clientIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_clientIdMeta);
+    }
+    if (data.containsKey('wire_request')) {
+      context.handle(
+        _wireRequestMeta,
+        wireRequest.isAcceptableOrUnknown(
+          data['wire_request']!,
+          _wireRequestMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_wireRequestMeta);
+    }
+    if (data.containsKey('acknowledged')) {
+      context.handle(
+        _acknowledgedMeta,
+        acknowledged.isAcceptableOrUnknown(
+          data['acknowledged']!,
+          _acknowledgedMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, clientId};
+  @override
+  PrivateOutboxData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PrivateOutboxData(
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      clientId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_id'],
+      )!,
+      wireRequest: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}wire_request'],
+      )!,
+      acknowledged: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}acknowledged'],
+      )!,
+    );
+  }
+
+  @override
+  $PrivateOutboxTable createAlias(String alias) {
+    return $PrivateOutboxTable(attachedDatabase, alias);
+  }
+}
+
+class PrivateOutboxData extends DataClass
+    implements Insertable<PrivateOutboxData> {
+  final String accountId;
+  final String clientId;
+  final String wireRequest;
+  final int acknowledged;
+  const PrivateOutboxData({
+    required this.accountId,
+    required this.clientId,
+    required this.wireRequest,
+    required this.acknowledged,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['client_id'] = Variable<String>(clientId);
+    map['wire_request'] = Variable<String>(wireRequest);
+    map['acknowledged'] = Variable<int>(acknowledged);
+    return map;
+  }
+
+  PrivateOutboxCompanion toCompanion(bool nullToAbsent) {
+    return PrivateOutboxCompanion(
+      accountId: Value(accountId),
+      clientId: Value(clientId),
+      wireRequest: Value(wireRequest),
+      acknowledged: Value(acknowledged),
+    );
+  }
+
+  factory PrivateOutboxData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PrivateOutboxData(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      clientId: serializer.fromJson<String>(json['clientId']),
+      wireRequest: serializer.fromJson<String>(json['wireRequest']),
+      acknowledged: serializer.fromJson<int>(json['acknowledged']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'clientId': serializer.toJson<String>(clientId),
+      'wireRequest': serializer.toJson<String>(wireRequest),
+      'acknowledged': serializer.toJson<int>(acknowledged),
+    };
+  }
+
+  PrivateOutboxData copyWith({
+    String? accountId,
+    String? clientId,
+    String? wireRequest,
+    int? acknowledged,
+  }) => PrivateOutboxData(
+    accountId: accountId ?? this.accountId,
+    clientId: clientId ?? this.clientId,
+    wireRequest: wireRequest ?? this.wireRequest,
+    acknowledged: acknowledged ?? this.acknowledged,
+  );
+  PrivateOutboxData copyWithCompanion(PrivateOutboxCompanion data) {
+    return PrivateOutboxData(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      clientId: data.clientId.present ? data.clientId.value : this.clientId,
+      wireRequest: data.wireRequest.present
+          ? data.wireRequest.value
+          : this.wireRequest,
+      acknowledged: data.acknowledged.present
+          ? data.acknowledged.value
+          : this.acknowledged,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PrivateOutboxData(')
+          ..write('accountId: $accountId, ')
+          ..write('clientId: $clientId, ')
+          ..write('wireRequest: $wireRequest, ')
+          ..write('acknowledged: $acknowledged')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(accountId, clientId, wireRequest, acknowledged);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PrivateOutboxData &&
+          other.accountId == this.accountId &&
+          other.clientId == this.clientId &&
+          other.wireRequest == this.wireRequest &&
+          other.acknowledged == this.acknowledged);
+}
+
+class PrivateOutboxCompanion extends UpdateCompanion<PrivateOutboxData> {
+  final Value<String> accountId;
+  final Value<String> clientId;
+  final Value<String> wireRequest;
+  final Value<int> acknowledged;
+  final Value<int> rowid;
+  const PrivateOutboxCompanion({
+    this.accountId = const Value.absent(),
+    this.clientId = const Value.absent(),
+    this.wireRequest = const Value.absent(),
+    this.acknowledged = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PrivateOutboxCompanion.insert({
+    required String accountId,
+    required String clientId,
+    required String wireRequest,
+    this.acknowledged = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       clientId = Value(clientId),
+       wireRequest = Value(wireRequest);
+  static Insertable<PrivateOutboxData> custom({
+    Expression<String>? accountId,
+    Expression<String>? clientId,
+    Expression<String>? wireRequest,
+    Expression<int>? acknowledged,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (clientId != null) 'client_id': clientId,
+      if (wireRequest != null) 'wire_request': wireRequest,
+      if (acknowledged != null) 'acknowledged': acknowledged,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PrivateOutboxCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? clientId,
+    Value<String>? wireRequest,
+    Value<int>? acknowledged,
+    Value<int>? rowid,
+  }) {
+    return PrivateOutboxCompanion(
+      accountId: accountId ?? this.accountId,
+      clientId: clientId ?? this.clientId,
+      wireRequest: wireRequest ?? this.wireRequest,
+      acknowledged: acknowledged ?? this.acknowledged,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (clientId.present) {
+      map['client_id'] = Variable<String>(clientId.value);
+    }
+    if (wireRequest.present) {
+      map['wire_request'] = Variable<String>(wireRequest.value);
+    }
+    if (acknowledged.present) {
+      map['acknowledged'] = Variable<int>(acknowledged.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PrivateOutboxCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('clientId: $clientId, ')
+          ..write('wireRequest: $wireRequest, ')
+          ..write('acknowledged: $acknowledged, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PushSeenTable extends PushSeen
+    with TableInfo<$PushSeenTable, PushSeenData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PushSeenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountBindingMeta = const VerificationMeta(
+    'accountBinding',
+  );
+  @override
+  late final GeneratedColumn<String> accountBinding = GeneratedColumn<String>(
+    'account_binding',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _eventIdMeta = const VerificationMeta(
+    'eventId',
+  );
+  @override
+  late final GeneratedColumn<String> eventId = GeneratedColumn<String>(
+    'event_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _purposeMeta = const VerificationMeta(
+    'purpose',
+  );
+  @override
+  late final GeneratedColumn<String> purpose = GeneratedColumn<String>(
+    'purpose',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _seenAtMeta = const VerificationMeta('seenAt');
+  @override
+  late final GeneratedColumn<int> seenAt = GeneratedColumn<int>(
+    'seen_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    accountBinding,
+    eventId,
+    purpose,
+    seenAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'vexo_push_seen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PushSeenData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_binding')) {
+      context.handle(
+        _accountBindingMeta,
+        accountBinding.isAcceptableOrUnknown(
+          data['account_binding']!,
+          _accountBindingMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_accountBindingMeta);
+    }
+    if (data.containsKey('event_id')) {
+      context.handle(
+        _eventIdMeta,
+        eventId.isAcceptableOrUnknown(data['event_id']!, _eventIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_eventIdMeta);
+    }
+    if (data.containsKey('purpose')) {
+      context.handle(
+        _purposeMeta,
+        purpose.isAcceptableOrUnknown(data['purpose']!, _purposeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_purposeMeta);
+    }
+    if (data.containsKey('seen_at')) {
+      context.handle(
+        _seenAtMeta,
+        seenAt.isAcceptableOrUnknown(data['seen_at']!, _seenAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_seenAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountBinding, eventId, purpose};
+  @override
+  PushSeenData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PushSeenData(
+      accountBinding: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_binding'],
+      )!,
+      eventId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}event_id'],
+      )!,
+      purpose: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}purpose'],
+      )!,
+      seenAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}seen_at'],
+      )!,
+    );
+  }
+
+  @override
+  $PushSeenTable createAlias(String alias) {
+    return $PushSeenTable(attachedDatabase, alias);
+  }
+}
+
+class PushSeenData extends DataClass implements Insertable<PushSeenData> {
+  final String accountBinding;
+  final String eventId;
+  final String purpose;
+  final int seenAt;
+  const PushSeenData({
+    required this.accountBinding,
+    required this.eventId,
+    required this.purpose,
+    required this.seenAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_binding'] = Variable<String>(accountBinding);
+    map['event_id'] = Variable<String>(eventId);
+    map['purpose'] = Variable<String>(purpose);
+    map['seen_at'] = Variable<int>(seenAt);
+    return map;
+  }
+
+  PushSeenCompanion toCompanion(bool nullToAbsent) {
+    return PushSeenCompanion(
+      accountBinding: Value(accountBinding),
+      eventId: Value(eventId),
+      purpose: Value(purpose),
+      seenAt: Value(seenAt),
+    );
+  }
+
+  factory PushSeenData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PushSeenData(
+      accountBinding: serializer.fromJson<String>(json['accountBinding']),
+      eventId: serializer.fromJson<String>(json['eventId']),
+      purpose: serializer.fromJson<String>(json['purpose']),
+      seenAt: serializer.fromJson<int>(json['seenAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountBinding': serializer.toJson<String>(accountBinding),
+      'eventId': serializer.toJson<String>(eventId),
+      'purpose': serializer.toJson<String>(purpose),
+      'seenAt': serializer.toJson<int>(seenAt),
+    };
+  }
+
+  PushSeenData copyWith({
+    String? accountBinding,
+    String? eventId,
+    String? purpose,
+    int? seenAt,
+  }) => PushSeenData(
+    accountBinding: accountBinding ?? this.accountBinding,
+    eventId: eventId ?? this.eventId,
+    purpose: purpose ?? this.purpose,
+    seenAt: seenAt ?? this.seenAt,
+  );
+  PushSeenData copyWithCompanion(PushSeenCompanion data) {
+    return PushSeenData(
+      accountBinding: data.accountBinding.present
+          ? data.accountBinding.value
+          : this.accountBinding,
+      eventId: data.eventId.present ? data.eventId.value : this.eventId,
+      purpose: data.purpose.present ? data.purpose.value : this.purpose,
+      seenAt: data.seenAt.present ? data.seenAt.value : this.seenAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PushSeenData(')
+          ..write('accountBinding: $accountBinding, ')
+          ..write('eventId: $eventId, ')
+          ..write('purpose: $purpose, ')
+          ..write('seenAt: $seenAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(accountBinding, eventId, purpose, seenAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PushSeenData &&
+          other.accountBinding == this.accountBinding &&
+          other.eventId == this.eventId &&
+          other.purpose == this.purpose &&
+          other.seenAt == this.seenAt);
+}
+
+class PushSeenCompanion extends UpdateCompanion<PushSeenData> {
+  final Value<String> accountBinding;
+  final Value<String> eventId;
+  final Value<String> purpose;
+  final Value<int> seenAt;
+  final Value<int> rowid;
+  const PushSeenCompanion({
+    this.accountBinding = const Value.absent(),
+    this.eventId = const Value.absent(),
+    this.purpose = const Value.absent(),
+    this.seenAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PushSeenCompanion.insert({
+    required String accountBinding,
+    required String eventId,
+    required String purpose,
+    required int seenAt,
+    this.rowid = const Value.absent(),
+  }) : accountBinding = Value(accountBinding),
+       eventId = Value(eventId),
+       purpose = Value(purpose),
+       seenAt = Value(seenAt);
+  static Insertable<PushSeenData> custom({
+    Expression<String>? accountBinding,
+    Expression<String>? eventId,
+    Expression<String>? purpose,
+    Expression<int>? seenAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountBinding != null) 'account_binding': accountBinding,
+      if (eventId != null) 'event_id': eventId,
+      if (purpose != null) 'purpose': purpose,
+      if (seenAt != null) 'seen_at': seenAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PushSeenCompanion copyWith({
+    Value<String>? accountBinding,
+    Value<String>? eventId,
+    Value<String>? purpose,
+    Value<int>? seenAt,
+    Value<int>? rowid,
+  }) {
+    return PushSeenCompanion(
+      accountBinding: accountBinding ?? this.accountBinding,
+      eventId: eventId ?? this.eventId,
+      purpose: purpose ?? this.purpose,
+      seenAt: seenAt ?? this.seenAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountBinding.present) {
+      map['account_binding'] = Variable<String>(accountBinding.value);
+    }
+    if (eventId.present) {
+      map['event_id'] = Variable<String>(eventId.value);
+    }
+    if (purpose.present) {
+      map['purpose'] = Variable<String>(purpose.value);
+    }
+    if (seenAt.present) {
+      map['seen_at'] = Variable<int>(seenAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PushSeenCompanion(')
+          ..write('accountBinding: $accountBinding, ')
+          ..write('eventId: $eventId, ')
+          ..write('purpose: $purpose, ')
+          ..write('seenAt: $seenAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$VexoDriftDatabase extends GeneratedDatabase {
   _$VexoDriftDatabase(QueryExecutor e) : super(e);
   $VexoDriftDatabaseManager get managers => $VexoDriftDatabaseManager(this);
@@ -2721,6 +3865,10 @@ abstract class _$VexoDriftDatabase extends GeneratedDatabase {
   late final $EncryptedDraftsTable encryptedDrafts = $EncryptedDraftsTable(
     this,
   );
+  late final $OlmStateTable olmState = $OlmStateTable(this);
+  late final $OlmReceiptTable olmReceipt = $OlmReceiptTable(this);
+  late final $PrivateOutboxTable privateOutbox = $PrivateOutboxTable(this);
+  late final $PushSeenTable pushSeen = $PushSeenTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2737,6 +3885,10 @@ abstract class _$VexoDriftDatabase extends GeneratedDatabase {
     weatherCache,
     encryptedHistory,
     encryptedDrafts,
+    olmState,
+    olmReceipt,
+    privateOutbox,
+    pushSeen,
   ];
 }
 
@@ -4487,6 +5639,697 @@ typedef $$EncryptedDraftsTableProcessedTableManager =
       EncryptedDraft,
       PrefetchHooks Function()
     >;
+typedef $$OlmStateTableCreateCompanionBuilder =
+    OlmStateCompanion Function({
+      required String accountId,
+      required String sealedBlob,
+      Value<int> rowid,
+    });
+typedef $$OlmStateTableUpdateCompanionBuilder =
+    OlmStateCompanion Function({
+      Value<String> accountId,
+      Value<String> sealedBlob,
+      Value<int> rowid,
+    });
+
+class $$OlmStateTableFilterComposer
+    extends Composer<_$VexoDriftDatabase, $OlmStateTable> {
+  $$OlmStateTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sealedBlob => $composableBuilder(
+    column: $table.sealedBlob,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$OlmStateTableOrderingComposer
+    extends Composer<_$VexoDriftDatabase, $OlmStateTable> {
+  $$OlmStateTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sealedBlob => $composableBuilder(
+    column: $table.sealedBlob,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$OlmStateTableAnnotationComposer
+    extends Composer<_$VexoDriftDatabase, $OlmStateTable> {
+  $$OlmStateTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get sealedBlob => $composableBuilder(
+    column: $table.sealedBlob,
+    builder: (column) => column,
+  );
+}
+
+class $$OlmStateTableTableManager
+    extends
+        RootTableManager<
+          _$VexoDriftDatabase,
+          $OlmStateTable,
+          OlmStateData,
+          $$OlmStateTableFilterComposer,
+          $$OlmStateTableOrderingComposer,
+          $$OlmStateTableAnnotationComposer,
+          $$OlmStateTableCreateCompanionBuilder,
+          $$OlmStateTableUpdateCompanionBuilder,
+          (
+            OlmStateData,
+            BaseReferences<_$VexoDriftDatabase, $OlmStateTable, OlmStateData>,
+          ),
+          OlmStateData,
+          PrefetchHooks Function()
+        > {
+  $$OlmStateTableTableManager(_$VexoDriftDatabase db, $OlmStateTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OlmStateTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OlmStateTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OlmStateTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> sealedBlob = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OlmStateCompanion(
+                accountId: accountId,
+                sealedBlob: sealedBlob,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String sealedBlob,
+                Value<int> rowid = const Value.absent(),
+              }) => OlmStateCompanion.insert(
+                accountId: accountId,
+                sealedBlob: sealedBlob,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$OlmStateTableProcessedTableManager =
+    ProcessedTableManager<
+      _$VexoDriftDatabase,
+      $OlmStateTable,
+      OlmStateData,
+      $$OlmStateTableFilterComposer,
+      $$OlmStateTableOrderingComposer,
+      $$OlmStateTableAnnotationComposer,
+      $$OlmStateTableCreateCompanionBuilder,
+      $$OlmStateTableUpdateCompanionBuilder,
+      (
+        OlmStateData,
+        BaseReferences<_$VexoDriftDatabase, $OlmStateTable, OlmStateData>,
+      ),
+      OlmStateData,
+      PrefetchHooks Function()
+    >;
+typedef $$OlmReceiptTableCreateCompanionBuilder =
+    OlmReceiptCompanion Function({
+      required String accountId,
+      required String receiptId,
+      required String sealedBlob,
+      Value<int> rowid,
+    });
+typedef $$OlmReceiptTableUpdateCompanionBuilder =
+    OlmReceiptCompanion Function({
+      Value<String> accountId,
+      Value<String> receiptId,
+      Value<String> sealedBlob,
+      Value<int> rowid,
+    });
+
+class $$OlmReceiptTableFilterComposer
+    extends Composer<_$VexoDriftDatabase, $OlmReceiptTable> {
+  $$OlmReceiptTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get receiptId => $composableBuilder(
+    column: $table.receiptId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sealedBlob => $composableBuilder(
+    column: $table.sealedBlob,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$OlmReceiptTableOrderingComposer
+    extends Composer<_$VexoDriftDatabase, $OlmReceiptTable> {
+  $$OlmReceiptTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get receiptId => $composableBuilder(
+    column: $table.receiptId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sealedBlob => $composableBuilder(
+    column: $table.sealedBlob,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$OlmReceiptTableAnnotationComposer
+    extends Composer<_$VexoDriftDatabase, $OlmReceiptTable> {
+  $$OlmReceiptTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get receiptId =>
+      $composableBuilder(column: $table.receiptId, builder: (column) => column);
+
+  GeneratedColumn<String> get sealedBlob => $composableBuilder(
+    column: $table.sealedBlob,
+    builder: (column) => column,
+  );
+}
+
+class $$OlmReceiptTableTableManager
+    extends
+        RootTableManager<
+          _$VexoDriftDatabase,
+          $OlmReceiptTable,
+          OlmReceiptData,
+          $$OlmReceiptTableFilterComposer,
+          $$OlmReceiptTableOrderingComposer,
+          $$OlmReceiptTableAnnotationComposer,
+          $$OlmReceiptTableCreateCompanionBuilder,
+          $$OlmReceiptTableUpdateCompanionBuilder,
+          (
+            OlmReceiptData,
+            BaseReferences<
+              _$VexoDriftDatabase,
+              $OlmReceiptTable,
+              OlmReceiptData
+            >,
+          ),
+          OlmReceiptData,
+          PrefetchHooks Function()
+        > {
+  $$OlmReceiptTableTableManager(_$VexoDriftDatabase db, $OlmReceiptTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OlmReceiptTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OlmReceiptTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OlmReceiptTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> receiptId = const Value.absent(),
+                Value<String> sealedBlob = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OlmReceiptCompanion(
+                accountId: accountId,
+                receiptId: receiptId,
+                sealedBlob: sealedBlob,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String receiptId,
+                required String sealedBlob,
+                Value<int> rowid = const Value.absent(),
+              }) => OlmReceiptCompanion.insert(
+                accountId: accountId,
+                receiptId: receiptId,
+                sealedBlob: sealedBlob,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$OlmReceiptTableProcessedTableManager =
+    ProcessedTableManager<
+      _$VexoDriftDatabase,
+      $OlmReceiptTable,
+      OlmReceiptData,
+      $$OlmReceiptTableFilterComposer,
+      $$OlmReceiptTableOrderingComposer,
+      $$OlmReceiptTableAnnotationComposer,
+      $$OlmReceiptTableCreateCompanionBuilder,
+      $$OlmReceiptTableUpdateCompanionBuilder,
+      (
+        OlmReceiptData,
+        BaseReferences<_$VexoDriftDatabase, $OlmReceiptTable, OlmReceiptData>,
+      ),
+      OlmReceiptData,
+      PrefetchHooks Function()
+    >;
+typedef $$PrivateOutboxTableCreateCompanionBuilder =
+    PrivateOutboxCompanion Function({
+      required String accountId,
+      required String clientId,
+      required String wireRequest,
+      Value<int> acknowledged,
+      Value<int> rowid,
+    });
+typedef $$PrivateOutboxTableUpdateCompanionBuilder =
+    PrivateOutboxCompanion Function({
+      Value<String> accountId,
+      Value<String> clientId,
+      Value<String> wireRequest,
+      Value<int> acknowledged,
+      Value<int> rowid,
+    });
+
+class $$PrivateOutboxTableFilterComposer
+    extends Composer<_$VexoDriftDatabase, $PrivateOutboxTable> {
+  $$PrivateOutboxTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get clientId => $composableBuilder(
+    column: $table.clientId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get wireRequest => $composableBuilder(
+    column: $table.wireRequest,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get acknowledged => $composableBuilder(
+    column: $table.acknowledged,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PrivateOutboxTableOrderingComposer
+    extends Composer<_$VexoDriftDatabase, $PrivateOutboxTable> {
+  $$PrivateOutboxTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get clientId => $composableBuilder(
+    column: $table.clientId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get wireRequest => $composableBuilder(
+    column: $table.wireRequest,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get acknowledged => $composableBuilder(
+    column: $table.acknowledged,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PrivateOutboxTableAnnotationComposer
+    extends Composer<_$VexoDriftDatabase, $PrivateOutboxTable> {
+  $$PrivateOutboxTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get clientId =>
+      $composableBuilder(column: $table.clientId, builder: (column) => column);
+
+  GeneratedColumn<String> get wireRequest => $composableBuilder(
+    column: $table.wireRequest,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get acknowledged => $composableBuilder(
+    column: $table.acknowledged,
+    builder: (column) => column,
+  );
+}
+
+class $$PrivateOutboxTableTableManager
+    extends
+        RootTableManager<
+          _$VexoDriftDatabase,
+          $PrivateOutboxTable,
+          PrivateOutboxData,
+          $$PrivateOutboxTableFilterComposer,
+          $$PrivateOutboxTableOrderingComposer,
+          $$PrivateOutboxTableAnnotationComposer,
+          $$PrivateOutboxTableCreateCompanionBuilder,
+          $$PrivateOutboxTableUpdateCompanionBuilder,
+          (
+            PrivateOutboxData,
+            BaseReferences<
+              _$VexoDriftDatabase,
+              $PrivateOutboxTable,
+              PrivateOutboxData
+            >,
+          ),
+          PrivateOutboxData,
+          PrefetchHooks Function()
+        > {
+  $$PrivateOutboxTableTableManager(
+    _$VexoDriftDatabase db,
+    $PrivateOutboxTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PrivateOutboxTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PrivateOutboxTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PrivateOutboxTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> clientId = const Value.absent(),
+                Value<String> wireRequest = const Value.absent(),
+                Value<int> acknowledged = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PrivateOutboxCompanion(
+                accountId: accountId,
+                clientId: clientId,
+                wireRequest: wireRequest,
+                acknowledged: acknowledged,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String clientId,
+                required String wireRequest,
+                Value<int> acknowledged = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PrivateOutboxCompanion.insert(
+                accountId: accountId,
+                clientId: clientId,
+                wireRequest: wireRequest,
+                acknowledged: acknowledged,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PrivateOutboxTableProcessedTableManager =
+    ProcessedTableManager<
+      _$VexoDriftDatabase,
+      $PrivateOutboxTable,
+      PrivateOutboxData,
+      $$PrivateOutboxTableFilterComposer,
+      $$PrivateOutboxTableOrderingComposer,
+      $$PrivateOutboxTableAnnotationComposer,
+      $$PrivateOutboxTableCreateCompanionBuilder,
+      $$PrivateOutboxTableUpdateCompanionBuilder,
+      (
+        PrivateOutboxData,
+        BaseReferences<
+          _$VexoDriftDatabase,
+          $PrivateOutboxTable,
+          PrivateOutboxData
+        >,
+      ),
+      PrivateOutboxData,
+      PrefetchHooks Function()
+    >;
+typedef $$PushSeenTableCreateCompanionBuilder =
+    PushSeenCompanion Function({
+      required String accountBinding,
+      required String eventId,
+      required String purpose,
+      required int seenAt,
+      Value<int> rowid,
+    });
+typedef $$PushSeenTableUpdateCompanionBuilder =
+    PushSeenCompanion Function({
+      Value<String> accountBinding,
+      Value<String> eventId,
+      Value<String> purpose,
+      Value<int> seenAt,
+      Value<int> rowid,
+    });
+
+class $$PushSeenTableFilterComposer
+    extends Composer<_$VexoDriftDatabase, $PushSeenTable> {
+  $$PushSeenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountBinding => $composableBuilder(
+    column: $table.accountBinding,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get eventId => $composableBuilder(
+    column: $table.eventId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get purpose => $composableBuilder(
+    column: $table.purpose,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get seenAt => $composableBuilder(
+    column: $table.seenAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PushSeenTableOrderingComposer
+    extends Composer<_$VexoDriftDatabase, $PushSeenTable> {
+  $$PushSeenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountBinding => $composableBuilder(
+    column: $table.accountBinding,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get eventId => $composableBuilder(
+    column: $table.eventId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get purpose => $composableBuilder(
+    column: $table.purpose,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get seenAt => $composableBuilder(
+    column: $table.seenAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PushSeenTableAnnotationComposer
+    extends Composer<_$VexoDriftDatabase, $PushSeenTable> {
+  $$PushSeenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountBinding => $composableBuilder(
+    column: $table.accountBinding,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get eventId =>
+      $composableBuilder(column: $table.eventId, builder: (column) => column);
+
+  GeneratedColumn<String> get purpose =>
+      $composableBuilder(column: $table.purpose, builder: (column) => column);
+
+  GeneratedColumn<int> get seenAt =>
+      $composableBuilder(column: $table.seenAt, builder: (column) => column);
+}
+
+class $$PushSeenTableTableManager
+    extends
+        RootTableManager<
+          _$VexoDriftDatabase,
+          $PushSeenTable,
+          PushSeenData,
+          $$PushSeenTableFilterComposer,
+          $$PushSeenTableOrderingComposer,
+          $$PushSeenTableAnnotationComposer,
+          $$PushSeenTableCreateCompanionBuilder,
+          $$PushSeenTableUpdateCompanionBuilder,
+          (
+            PushSeenData,
+            BaseReferences<_$VexoDriftDatabase, $PushSeenTable, PushSeenData>,
+          ),
+          PushSeenData,
+          PrefetchHooks Function()
+        > {
+  $$PushSeenTableTableManager(_$VexoDriftDatabase db, $PushSeenTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PushSeenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PushSeenTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PushSeenTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountBinding = const Value.absent(),
+                Value<String> eventId = const Value.absent(),
+                Value<String> purpose = const Value.absent(),
+                Value<int> seenAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PushSeenCompanion(
+                accountBinding: accountBinding,
+                eventId: eventId,
+                purpose: purpose,
+                seenAt: seenAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountBinding,
+                required String eventId,
+                required String purpose,
+                required int seenAt,
+                Value<int> rowid = const Value.absent(),
+              }) => PushSeenCompanion.insert(
+                accountBinding: accountBinding,
+                eventId: eventId,
+                purpose: purpose,
+                seenAt: seenAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PushSeenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$VexoDriftDatabase,
+      $PushSeenTable,
+      PushSeenData,
+      $$PushSeenTableFilterComposer,
+      $$PushSeenTableOrderingComposer,
+      $$PushSeenTableAnnotationComposer,
+      $$PushSeenTableCreateCompanionBuilder,
+      $$PushSeenTableUpdateCompanionBuilder,
+      (
+        PushSeenData,
+        BaseReferences<_$VexoDriftDatabase, $PushSeenTable, PushSeenData>,
+      ),
+      PushSeenData,
+      PrefetchHooks Function()
+    >;
 
 class $VexoDriftDatabaseManager {
   final _$VexoDriftDatabase _db;
@@ -4513,4 +6356,12 @@ class $VexoDriftDatabaseManager {
       $$EncryptedHistoryTableTableManager(_db, _db.encryptedHistory);
   $$EncryptedDraftsTableTableManager get encryptedDrafts =>
       $$EncryptedDraftsTableTableManager(_db, _db.encryptedDrafts);
+  $$OlmStateTableTableManager get olmState =>
+      $$OlmStateTableTableManager(_db, _db.olmState);
+  $$OlmReceiptTableTableManager get olmReceipt =>
+      $$OlmReceiptTableTableManager(_db, _db.olmReceipt);
+  $$PrivateOutboxTableTableManager get privateOutbox =>
+      $$PrivateOutboxTableTableManager(_db, _db.privateOutbox);
+  $$PushSeenTableTableManager get pushSeen =>
+      $$PushSeenTableTableManager(_db, _db.pushSeen);
 }

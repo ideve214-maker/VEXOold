@@ -11,6 +11,7 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
@@ -41,4 +42,13 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4") }
+
+// VEXO stage5. AGP already packages src/main/jniLibs/<abi>/libvexo_olm_bridge.so.
+if (providers.gradleProperty("verifyVexoOlm").orNull == "true") {
+    listOf("arm64-v8a","armeabi-v7a","x86_64").forEach { abi ->
+        check(file("src/main/jniLibs/$abi/libvexo_olm_bridge.so").isFile) { "Missing Olm library for $abi" }
+    }
 }

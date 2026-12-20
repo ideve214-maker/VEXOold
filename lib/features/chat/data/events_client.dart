@@ -15,8 +15,7 @@ import 'package:flutter/foundation.dart';
 ///   conversation.updated / conversation.dissolved / draft.sync /
 ///   friend.*（其余事件 TODO 待样本，透传不丢弃）。
 ///
-/// 传输层可注入 fake 测试；真实传输 TODO 用 Dio 流式响应实现
-/// （本批不接生产，接口先行）。
+/// 生产 transport 由 stage5/integration/host_events.dart 绑定。
 
 @immutable
 class ServerEvent {
@@ -46,7 +45,7 @@ class SseParser {
   String _buffer = '';
 
   List<ServerEvent> addChunk(String chunk) {
-    _buffer += chunk;
+    _buffer = (_buffer + chunk).replaceAll('\r\n', '\n');
     final events = <ServerEvent>[];
     while (true) {
       final sep = _buffer.indexOf('\n\n');
@@ -96,7 +95,7 @@ class SseConnection {
 }
 
 /// 传输签名：headers 由客户端组装（Authorization/Accept/Last-Event-ID），
-/// 实现只负责发请求。测试注入 fake；真实实现 TODO。
+/// 实现只负责发请求。测试可注入 fake。
 typedef SseTransport =
     Future<SseConnection> Function(String path, Map<String, String> headers);
 

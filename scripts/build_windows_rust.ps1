@@ -8,4 +8,4 @@ cargo build --release --locked --target $Target --manifest-path rust/Cargo.toml
 if($LASTEXITCODE -ne 0){throw 'cargo build failed'}
 New-Item -ItemType Directory -Force windows/stage5/native | Out-Null
 Copy-Item "rust/target/$Target/release/vexo_olm_bridge.dll" windows/stage5/native/ -Force
-Write-Output 'Build Flutter Windows after adding stage5 install include in windows/CMakeLists.txt'
+Write-Output 'Run flutter build windows to bundle the staged DLL'

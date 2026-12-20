@@ -11,6 +11,7 @@ import 'package:sqlite3/open.dart';
 
 import '../../../features/chat/data/e2ee_engine.dart'
     show EncryptedHistoryStore, assertCiphertextOnly;
+import '../../../features/chat/data/stage5/integration/database.dart';
 import '../../../features/feed/data/feed_response.dart';
 import '../../../features/feed/data/post_dto.dart';
 import '../app_database.dart';
@@ -42,7 +43,8 @@ class DatabaseOpenException implements Exception {
 /// 平台说明：sqlcipher_flutter_libs 0.6.8 带 Android/iOS 原生库；
 /// Windows 构建时下载 SQLCipher 4.10.0 amalgamation（哈希钉死）编译
 /// DLL，构建机需联网。cipher_version 校验在三端真机均待验证。
-class DriftAppDatabase implements AppDatabase, EncryptedHistoryStore {
+class DriftAppDatabase
+    implements AppDatabase, EncryptedHistoryStore, Stage5DatabaseOwner {
   DriftAppDatabase({
     required DbKeyStore keyStore,
     Future<Directory> Function()? directory,
@@ -64,7 +66,18 @@ class DriftAppDatabase implements AppDatabase, EncryptedHistoryStore {
   static bool _androidCipherReady = false;
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  Future<T> withStage5Database<T>(
+    String accountId,
+    Future<T> Function(GeneratedDatabase db) action,
+  ) => _run(() async {
+    if (accountId.isEmpty) throw StateError('ACCOUNT_REQUIRED');
+    // Only the verified account connection may serve Stage 5.
+    if (!requireCipher) throw StateError('SQLCIPHER_REQUIRED');
+    return action(await _touch(accountId));
+  });
 
   static Future<void> _ensureAndroidCipher() async {
     if (_androidCipherReady || !Platform.isAndroid) return;
@@ -95,17 +108,24 @@ class DriftAppDatabase implements AppDatabase, EncryptedHistoryStore {
 
   Future<VexoDriftDatabase> _openAccount(String accountId) async {
     await _ensureAndroidCipher();
-    final keyHex = await _keyStore.keyFor(accountId);
+    final file = await _fileFor(accountId);
+    final keyHex = await _keyStore.keyFor(
+      accountId,
+      create: !await file.exists(),
+    );
     if (!isValidDbKeyHex(keyHex)) {
       throw DatabaseOpenException('数据库密钥形态无效，拒绝开库');
     }
-    final file = await _fileFor(accountId);
     await file.parent.create(recursive: true);
     final executor = NativeDatabase(
       file,
       setup: (raw) {
         // SQLCipher raw key 形态；必须是连接后第一条语句。
         raw.execute('PRAGMA key = "x\'$keyHex\'";');
+        // Verify before Drift can run any migration on plain SQLite.
+        if (requireCipher && raw.select('PRAGMA cipher_version').isEmpty) {
+          throw DatabaseOpenException('SQLCIPHER_REQUIRED');
+        }
       },
     );
     final db = VexoDriftDatabase(executor);
@@ -549,6 +569,10 @@ class DriftAppDatabase implements AppDatabase, EncryptedHistoryStore {
       b.deleteAll(db.weatherCache);
       b.deleteAll(db.encryptedHistory);
       b.deleteAll(db.encryptedDrafts);
+      b.deleteAll(db.olmState);
+      b.deleteAll(db.olmReceipt);
+      b.deleteAll(db.privateOutbox);
+      b.deleteAll(db.pushSeen);
     });
   });
 

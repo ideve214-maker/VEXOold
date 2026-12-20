@@ -14,6 +14,9 @@ class SessionSnapshot {
 
 const shellPreview = !kReleaseMode && bool.fromEnvironment('VEXO_SHELL_PREVIEW');
 
+// Production closes account-scoped streams and unbinds push before revocation.
+final beforeLogoutProvider = Provider<Future<void> Function()?>((_) => null);
+
 final sessionProvider =
     NotifierProvider<SessionController, SessionSnapshot>(SessionController.new);
 
@@ -94,6 +97,11 @@ class SessionController extends Notifier<SessionSnapshot> {
   Future<void> logout() async {
     if (_busy || shellPreview) return;
     _busy = true;
+    try {
+      await ref.read(beforeLogoutProvider)?.call();
+    } catch (_) {
+      // Offline push unregistration must not prevent local logout.
+    }
     final token = _bearer;
     _bearer = null;
     state = const SessionSnapshot(SessionPhase.checking);

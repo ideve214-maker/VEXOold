@@ -3,8 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(uname -s)" = Darwin || { echo 'macOS/Xcode required' >&2; exit 1; }
 test -f rust/src/frb_generated.rs || { echo FRB_CODEGEN_REQUIRED >&2; exit 1; }
-: "${IPHONEOS_DEPLOYMENT_TARGET:?set existing iOS deployment target}"
-export IPHONEOS_DEPLOYMENT_TARGET
+export IPHONEOS_DEPLOYMENT_TARGET=15.0
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
 for target in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
  cargo build --release --locked --manifest-path rust/Cargo.toml --target "$target"
@@ -15,3 +14,5 @@ lipo -create rust/target/aarch64-apple-ios-sim/release/libvexo_olm_bridge.a  rus
 sdk=ios/stage5/VexoOlm.xcframework
 test ! -e "$sdk" || { echo 'Remove stale unsigned build output explicitly' >&2; exit 1; }
 xcodebuild -create-xcframework  -library rust/target/aarch64-apple-ios/release/libvexo_olm_bridge.a  -library ios/stage5/simulator/libvexo_olm_bridge.a -output "$sdk"
+
+bash tool/stage5/link_ios.sh

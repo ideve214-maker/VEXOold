@@ -1,4 +1,6 @@
 import 'dart:typed_data';
+import 'integration/database.dart';
+import 'integration/account_engine.dart';
 import 'dart:convert';
 import 'ciphertext_outbox.dart';
 import 'olm_state_store.dart';
@@ -17,7 +19,7 @@ final class PrivateCiphertextClient {
   final EncryptedAttachmentClient? attachments;
   final CiphertextOutbox? outbox;
   // Must classify an authenticated local payload as having NO attachment secret.
-  // TODO exact E2eePayload DTO in merged branch.
+  // Production allows only the known text payload shape here.
   final bool Function(E2eePayload)? isForwardableWithoutAttachments;
   final SerialQueue _queue = SerialQueue();
   PrivateCiphertextClient(
@@ -57,19 +59,32 @@ final class PrivateCiphertextClient {
   ) => _queue.run(() async {
     final box = outbox;
     if (box == null) throw E2eeException('CIPHERTEXT_OUTBOX_UNAVAILABLE');
-    var record = await box.find(clientId);
-    if (record == null) {
-      final body = await build();
-      record = await box.putIfAbsent(
-        PreparedCiphertextRequest(path, scope, clientId, body),
-      );
-    }
+    if (clientId.isEmpty) throw E2eeException('CLIENT_ID_REQUIRED');
+    Future<PreparedCiphertextRequest> prepare() async =>
+        PreparedCiphertextRequest(path, scope, clientId, await build());
+    final record = box is AccountStores
+        ? await box.prepareOnce(clientId, prepare)
+        : await box.find(clientId) ?? await box.putIfAbsent(await prepare());
     if (record.path != path ||
         record.scope != scope ||
         record.clientId != clientId) {
       throw E2eeException('CLIENT_ID_SCOPE_CONFLICT');
     }
     final checked = PreparedCiphertextRequest.decode(record.encode());
+    final target = jsonDecode(scope) as List;
+    if ((target.first == 'request' && checked.body['userId'] != target[1]) ||
+        (target.first == 'forward' &&
+            checked.body['conversationId'] != target[1])) {
+      throw E2eeException('OUTBOX_TARGET_MISMATCH');
+    }
+    if (box is AccountStores) {
+      final bound = engine;
+      if (bound is! AccountEngine) {
+        throw E2eeException('ACCOUNT_ENGINE_REQUIRED');
+      }
+      final peer = target.first == 'request' ? target[1] : target[2];
+      await bound.validatePrepared(requiredString(peer), checked.body);
+    }
     final result = await transport.post(checked.path, checked.body);
     await box.markAcknowledged(clientId);
     return result;
@@ -140,7 +155,7 @@ final class PrivateCiphertextClient {
     final path = '/api/messages/${safePathId(originalMessageId)}/forward';
     return _send(
       path,
-      jsonEncode(['forward', conversationId, peerId]),
+      jsonEncode(['forward', conversationId, peerId, 'attachment']),
       clientId,
       () async {
         final fresh = await attachments!.reencryptForForward(original);

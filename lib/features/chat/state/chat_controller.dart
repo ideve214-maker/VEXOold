@@ -10,6 +10,10 @@ import '../data/chat_repository.dart';
 import '../data/e2ee_engine.dart';
 import '../data/events_client.dart';
 import '../data/juggleim_adapter.dart';
+import '../data/stage5/private_ciphertext_client.dart';
+import '../data/stage5/integration/providers.dart';
+import '../data/stage5/encrypted_attachment.dart';
+import '../data/stage5/olm_envelope_validation.dart';
 
 /// 聊天状态层（阶段5）。
 ///
@@ -33,6 +37,7 @@ class ChatController extends ChangeNotifier {
     required E2eeKeysRepository keysRepository,
     required EncryptedHistoryStore historyStore,
     JuggleImAdapter? jimAdapter,
+    PrivateCiphertextClient? privateClient,
     String Function()? clientIdGen,
     DateTime Function()? clock,
   }) : _repository = repository,
@@ -40,6 +45,7 @@ class ChatController extends ChangeNotifier {
        _keys = keysRepository,
        _history = historyStore,
        _jim = jimAdapter,
+       _private = privateClient,
        _clientIdGen =
            clientIdGen ??
            (() =>
@@ -53,6 +59,7 @@ class ChatController extends ChangeNotifier {
   final E2eeKeysRepository _keys;
   final EncryptedHistoryStore _history;
   final JuggleImAdapter? _jim;
+  final PrivateCiphertextClient? _private;
   final String Function() _clientIdGen;
   final DateTime Function() _clock;
 
@@ -402,22 +409,27 @@ class ChatController extends ChangeNotifier {
     if (!conv.isE2ee || conv.peerId == null) {
       throw const E2eeException('NOT_DM', '无法确定私聊对方，消息没有发出');
     }
-    final device = await _e2ee.ensureDevice();
-    final peerKeys = await _keys.claim(
-      peerId: conv.peerId!,
-      myDeviceId: device.deviceId,
-    );
+    if (payload.type == 'media') {
+      throw const E2eeException('ENCRYPTED_ATTACHMENT_REQUIRED');
+    }
+    final peerKeys = await _claim(conv.peerId!);
     final envelope = await _e2ee.encrypt(
       peerId: conv.peerId!,
       peerKeys: peerKeys,
       payload: payload,
     );
+    if (_disposed) throw const E2eeException('ACCOUNT_CLOSED');
     final sent = await _repository.sendEncrypted(
       conversationId: conversationId,
       clientId: _clientIdGen(),
       envelope: envelope,
       replyToId: replyToId,
     );
+    if (!sent.encrypted ||
+        sent.ciphertext == null ||
+        sent.conversationId != conversationId) {
+      throw const E2eeException('INVALID_ENCRYPTED_RESPONSE');
+    }
     mergeMessage(conversationId, sent, countUnread: false);
     await clearDraft(conversationId);
     return sent;
@@ -430,6 +442,9 @@ class ChatController extends ChangeNotifier {
     StickerRef? sticker,
     String? mediaId,
   }) async {
+    if (conversationById(conversationId)?.isGroup != true) {
+      throw const E2eeException('GROUP_REQUIRED');
+    }
     final sent = await _repository.sendGroupMessage(
       conversationId: conversationId,
       clientId: _clientIdGen(),
@@ -459,8 +474,134 @@ class ChatController extends ChangeNotifier {
         E2eePayload.sticker(sticker, text: sticker.glyph),
       );
     }
+    if (!conv.isGroup) throw const E2eeException('GROUP_REQUIRED');
     final used = await _repository.useSticker(sticker.pack, sticker.id);
     return sendGroupText(conversationId, used.glyph, sticker: used);
+  }
+
+  Future<List<ClaimedDeviceKey>> _claim(String peer) async {
+    if (_disposed || peer.isEmpty) throw const E2eeException('NO_PEER');
+    final device = await _e2ee.ensureDevice();
+    if (_disposed) throw const E2eeException('ACCOUNT_CLOSED');
+    return _keys.claim(peerId: peer, myDeviceId: device.deviceId);
+  }
+
+  /// The legacy repository's plaintext request endpoint stays blocked.
+  Future<void> sendEncryptedRequest(
+    String peer,
+    E2eePayload payload, {
+    required String clientId,
+  }) async {
+    final client = _private;
+    if (client == null ||
+        !client.flags.messageRequests ||
+        payload.type != 'text') {
+      throw const E2eeException('ENCRYPTED_MESSAGE_REQUEST_UNAVAILABLE');
+    }
+    await client.requestMessage(
+      userId: peer,
+      peerKeys: await _claim(peer),
+      payload: payload,
+      clientId: clientId,
+    );
+  }
+
+  ChatMessage _sentDm(
+    Map<String, Object?> response,
+    String cid,
+    String clientId,
+  ) {
+    final raw = response['message'];
+    if (_disposed ||
+        raw is! Map ||
+        raw['encrypted'] != true ||
+        raw['ciphertext'] is! String ||
+        !isLegacyOlmEnvelope(raw['ciphertext'] as String)) {
+      throw const E2eeException('INVALID_ENCRYPTED_RESPONSE');
+    }
+    final message = ChatMessage.fromJson(
+      Map<String, dynamic>.from(raw),
+      myId: accountId,
+      conversationId: cid,
+    );
+    if (message.id.isEmpty ||
+        message.conversationId != cid ||
+        (message.clientId != null && message.clientId != clientId)) {
+      throw const E2eeException('INVALID_ENCRYPTED_RESPONSE');
+    }
+    return message;
+  }
+
+  Future<ChatMessage> sendPrivateAttachment(
+    String cid, {
+    required String clientId,
+    required Uint8List bytes,
+    required String fileName,
+    required String mime,
+    Uint8List? thumbnail,
+    String? replyToId,
+    required E2eePayload Function(AttachmentSecret, AttachmentSecret?)
+    buildPayload,
+  }) async {
+    final client = _private;
+    final c = conversationById(cid);
+    if (client == null ||
+        !client.flags.encryptedAttachments ||
+        c == null ||
+        !c.isE2ee ||
+        c.peerId == null) {
+      throw const E2eeException('ENCRYPTED_ATTACHMENT_UNAVAILABLE');
+    }
+    final response = await client.sendAttachment(
+      conversationId: cid,
+      peerId: c.peerId!,
+      peerKeys: await _claim(c.peerId!),
+      bytes: bytes,
+      thumbnail: thumbnail,
+      fileName: fileName,
+      mime: mime,
+      clientId: clientId,
+      replyToId: replyToId,
+      buildPayload: buildPayload,
+    );
+    final sent = _sentDm(response, cid, clientId);
+    mergeMessage(cid, sent, countUnread: false);
+    await clearDraft(cid);
+    return sent;
+  }
+
+  Future<ChatMessage> forwardPrivateAttachment({
+    required String sourceMessageId,
+    required String destConversationId,
+    required String clientId,
+    required AttachmentSecret original,
+    AttachmentSecret? originalThumbnail,
+    required E2eePayload Function(AttachmentSecret, AttachmentSecret?)
+    buildPayload,
+  }) async {
+    final client = _private;
+    final dest = conversationById(destConversationId);
+    if (client == null ||
+        !client.flags.encryptedForwards ||
+        !client.flags.encryptedAttachments ||
+        dest == null ||
+        !dest.isE2ee ||
+        dest.peerId == null) {
+      throw const E2eeException('ENCRYPTED_FORWARD_UNAVAILABLE');
+    }
+    final response = await client.forwardAttachment(
+      originalMessageId: sourceMessageId,
+      conversationId: destConversationId,
+      peerId: dest.peerId!,
+      peerKeys: await _claim(dest.peerId!),
+      original: original,
+      originalThumbnail: originalThumbnail,
+      buildPayload: buildPayload,
+      clientId: clientId,
+    );
+    final sent = _sentDm(response, destConversationId, clientId);
+    mergeMessage(destConversationId, sent, countUnread: false);
+    return sent;
   }
 
   /// 转发：私聊目标重加密（明文包由上层解密后传入内存），
@@ -475,29 +616,30 @@ class ChatController extends ChangeNotifier {
     if (dest == null) {
       throw const E2eeException('NO_CONVERSATION', '目标会话尚未加载');
     }
-    final clientId = 'fwd${_clock().millisecondsSinceEpoch}';
+    final clientId = 'fwd${_clientIdGen()}';
     final ChatMessage sent;
     if (dest.isE2ee) {
-      if (dmPayload == null || dest.peerId == null) {
-        throw const E2eeException('NOT_DM', '无法加密转发');
+      final client = _private;
+      if (client == null ||
+          !client.flags.encryptedForwards ||
+          dmPayload == null ||
+          dmPayload.type != 'text' ||
+          dest.peerId == null) {
+        throw const E2eeException('ENCRYPTED_FORWARD_UNAVAILABLE');
       }
-      final device = await _e2ee.ensureDevice();
-      final peerKeys = await _keys.claim(
+      final response = await client.forwardPrivate(
+        originalMessageId: sourceMessageId,
+        conversationId: destConversationId,
         peerId: dest.peerId!,
-        myDeviceId: device.deviceId,
-      );
-      final envelope = await _e2ee.encrypt(
-        peerId: dest.peerId!,
-        peerKeys: peerKeys,
-        payload: dmPayload,
-      );
-      sent = await _repository.forwardMessage(
-        sourceMessageId: sourceMessageId,
-        destConversationId: destConversationId,
+        peerKeys: await _claim(dest.peerId!),
+        reencryptedPayload: dmPayload,
         clientId: clientId,
-        envelope: envelope,
       );
+      sent = _sentDm(response, destConversationId, clientId);
     } else {
+      if (!dest.isGroup || dmPayload != null) {
+        throw const E2eeException('GROUP_REQUIRED');
+      }
       if (groupPlainText == null) {
         throw ArgumentError('群聊转发需要 groupPlainText');
       }
@@ -687,7 +829,7 @@ class ChatController extends ChangeNotifier {
         final cid = data?['conversationId']?.toString();
         if (cid == null) return;
         final c = conversationById(cid);
-        if (c == null || c.isE2ee) return;
+        if (c == null || !c.isGroup) return;
         final draft = data?['draft'];
         final has =
             data?['cleared'] != true &&
@@ -706,9 +848,9 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  void attachEvents(EventsClient client) {
+  void attachEvents(EventsClient client, {Stream<ServerEvent>? filtered}) {
     _eventsSub?.cancel();
-    _eventsSub = client.events.listen(applyServerEvent);
+    _eventsSub = (filtered ?? client.events).listen(applyServerEvent);
   }
 
   /// JuggleIM 启动：取凭据 → connect → 订阅收件/撤回。
@@ -718,7 +860,12 @@ class ChatController extends ChangeNotifier {
     if (jim == null) return false;
     try {
       final credentials = await _repository.fetchImCredentials();
+      if (_disposed) return false;
       await jim.connect(credentials);
+      if (_disposed) {
+        await jim.disconnect();
+        return false;
+      }
     } on ApiFailure catch (e) {
       if (e.status == 503) {
         _imUnavailable = true;
@@ -769,13 +916,28 @@ class ChatController extends ChangeNotifier {
 }
 
 final chatControllerProvider = ChangeNotifierProvider<ChatController>((ref) {
+  final receiver = ref.watch(stage5ReceiverProvider);
   final controller = ChatController(
     accountId: ref.watch(currentAccountIdProvider),
     repository: ref.watch(chatRepositoryProvider),
     e2ee: ref.watch(e2eeEngineProvider),
     keysRepository: ref.watch(e2eeKeysRepositoryProvider),
     historyStore: ref.watch(encryptedHistoryStoreProvider),
+    privateClient: ref.watch(privateCiphertextClientProvider),
+    jimAdapter: receiver?.adapter,
   );
+  if (receiver != null) {
+    attachReceiver(
+      receiver,
+      (stream) => controller.attachEvents(receiver.client, filtered: stream),
+      () async {
+        await controller.startJim();
+      },
+    );
+    if (receiver.sdk != null) {
+      ref.onDispose(() => stopController(controller.stopJim));
+    }
+  }
   // ChangeNotifierProvider 自动 dispose，勿重复 onDispose。
   return controller;
 });

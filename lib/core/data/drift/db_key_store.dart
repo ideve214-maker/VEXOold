@@ -9,8 +9,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// （flutter_secure_storage Windows 实现走 DPAPI）。
 /// 普通登出不删密钥；删密钥是显式销毁动作，不在本接口。
 abstract interface class DbKeyStore {
-  /// 取已有密钥；没有则生成随机密钥并保存后返回。
-  Future<String> keyFor(String accountId);
+  /// 已有文件必须传 create: false，缺失密钥时拒绝开库。
+  Future<String> keyFor(String accountId, {bool create = true});
 }
 
 String _storageKey(String accountId) =>
@@ -29,7 +29,7 @@ class SecureDbKeyStore implements DbKeyStore {
   final FlutterSecureStorage _storage;
 
   @override
-  Future<String> keyFor(String accountId) async {
+  Future<String> keyFor(String accountId, {bool create = true}) async {
     final key = _storageKey(accountId);
     final existing = await _storage.read(key: key);
     if (existing != null && isValidDbKeyHex(existing)) return existing;
@@ -37,6 +37,7 @@ class SecureDbKeyStore implements DbKeyStore {
       // 已有但形态损坏：fail-closed，不静默换钥（换钥等于丢库）。
       throw StateError('数据库密钥损坏，拒绝静默换钥');
     }
+    if (!create) throw StateError('DB_KEY_MISSING');
     final created = generateDbKeyHex();
     await _storage.write(key: key, value: created);
     return created;
@@ -48,8 +49,12 @@ class InMemoryDbKeyStore implements DbKeyStore {
   final Map<String, String> _keys = {};
 
   @override
-  Future<String> keyFor(String accountId) async =>
-      _keys.putIfAbsent(accountId, generateDbKeyHex);
+  Future<String> keyFor(String accountId, {bool create = true}) async {
+    if (!create && !_keys.containsKey(accountId)) {
+      throw StateError('DB_KEY_MISSING');
+    }
+    return _keys.putIfAbsent(accountId, generateDbKeyHex);
+  }
 
   /// 测试注入固定/错误密钥。
   void seed(String accountId, String keyHex) => _keys[accountId] = keyHex;

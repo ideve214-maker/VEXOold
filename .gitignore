@@ -6,3 +6,8 @@ pubspec.lock
 
 rust/target/
 android/.kotlin/
+ios/stage5/Enabled.xcconfig
+ios/stage5/simulator/
+ios/stage5/VexoOlm.xcframework/
+windows/stage5/native/
+android/app/src/main/jniLibs/*/libvexo_olm_bridge.so

@@ -1,8 +1,10 @@
 import 'package:drift/drift.dart';
 
+import '../../../features/chat/data/stage5/integration/database.dart';
+
 part 'vexo_drift_database.g.dart';
 
-/// 每账号每设备一个独立加密库文件（SQLCipher），表内不再带 accountId，
+/// 每账号每设备一个独立加密库文件（SQLCipher），原有表不带 accountId，阶段 5 表保留账号绑定，
 /// 隔离靠文件 + 独立随机密钥。私聊相关表只存密文 blob，绝不存明文；
 /// token 不进本库（只在 flutter_secure_storage）。
 
@@ -97,6 +99,47 @@ class EncryptedDrafts extends Table {
   Set<Column> get primaryKey => {conversationId};
 }
 
+class OlmState extends Table {
+  @override
+  String get tableName => 'vexo_olm_state';
+  TextColumn get accountId => text()();
+  TextColumn get sealedBlob => text()();
+  @override
+  Set<Column> get primaryKey => {accountId};
+}
+
+class OlmReceipt extends Table {
+  @override
+  String get tableName => 'vexo_olm_receipt';
+  TextColumn get accountId => text()();
+  TextColumn get receiptId => text()();
+  TextColumn get sealedBlob => text()();
+  @override
+  Set<Column> get primaryKey => {accountId, receiptId};
+}
+
+class PrivateOutbox extends Table {
+  @override
+  String get tableName => 'vexo_private_outbox';
+  TextColumn get accountId => text()();
+  TextColumn get clientId => text()();
+  TextColumn get wireRequest => text()();
+  IntColumn get acknowledged => integer().withDefault(const Constant(0))();
+  @override
+  Set<Column> get primaryKey => {accountId, clientId};
+}
+
+class PushSeen extends Table {
+  @override
+  String get tableName => 'vexo_push_seen';
+  TextColumn get accountBinding => text()();
+  TextColumn get eventId => text()();
+  TextColumn get purpose => text()();
+  IntColumn get seenAt => integer()();
+  @override
+  Set<Column> get primaryKey => {accountBinding, eventId, purpose};
+}
+
 @DriftDatabase(
   tables: [
     Posts,
@@ -110,11 +153,18 @@ class EncryptedDrafts extends Table {
     WeatherCache,
     EncryptedHistory,
     EncryptedDrafts,
+    OlmState,
+    OlmReceipt,
+    PrivateOutbox,
+    PushSeen,
   ],
 )
 class VexoDriftDatabase extends _$VexoDriftDatabase {
   VexoDriftDatabase(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  @override
+  MigrationStrategy get migration => stage5Migration(this);
 }

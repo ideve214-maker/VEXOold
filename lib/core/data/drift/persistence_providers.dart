@@ -2,7 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../features/announcements/state/announcement_controller.dart';
+import '../../../features/auth/session.dart';
 import '../../../features/chat/data/e2ee_engine.dart';
+import '../../../features/chat/data/stage5/integration/host_events.dart';
+import '../../../features/chat/data/stage5/integration/providers.dart';
+import '../../../features/chat/data/stage5/integration/runtime.dart';
+import '../../../features/chat/data/stage5/legacy_sse_projection.dart';
+import '../../../features/chat/state/chat_controller.dart';
 import '../../../features/settings/data/settings_repository.dart';
 import '../app_database.dart';
 import 'db_key_store.dart';
@@ -68,5 +74,79 @@ List<Override> productionPersistenceOverrides() => [
   ),
   announcementSeenStoreProvider.overrideWith(
     (ref) => DriftAnnouncementSeenStore(ref.watch(driftAppDatabaseProvider)),
+  ),
+];
+
+List<Override> stage5ProductionOverrides({Stage5Services? services}) => [
+  ...productionPersistenceOverrides(),
+  stage5AccountIdProvider.overrideWith((ref) {
+    final session = ref.watch(sessionProvider);
+    final id = session.user?['id']?.toString();
+    if (session.phase != SessionPhase.signedIn ||
+        id == null ||
+        id.isEmpty ||
+        const {'preview', 'signed-out', '_device'}.contains(id)) {
+      return null;
+    }
+    return id;
+  }),
+  stage5OwnerProvider.overrideWith(
+    (ref) => ref.watch(driftAppDatabaseProvider),
+  ),
+  stage5EventFactoriesProvider.overrideWithValue(hostEvents),
+  stage5ServicesProvider.overrideWith(
+    (ref) => Stage5Services(
+      flags: services?.flags ?? const Stage5Flags(),
+      token: services?.token,
+      keyId: services?.keyId,
+      attachmentPaths: services?.attachmentPaths,
+      mobileContractVerified: services?.mobileContractVerified ?? false,
+      mobileCredentials: services?.mobileCredentials,
+      directConversationId: services?.directConversationId,
+      push: services?.push,
+      secure:
+          services?.secure ??
+          const FlutterSecureStorage(
+            aOptions: AndroidOptions(encryptedSharedPreferences: true),
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.unlocked_this_device,
+            ),
+          ),
+      readToken:
+          services?.readToken ??
+          (account) => ref.read(stage5AccountIdProvider) == account
+              ? ref.read(sessionProvider.notifier).bearer
+              : null,
+      directory:
+          services?.directory ??
+          (account, peer) async {
+            if (ref.read(stage5AccountIdProvider) != account) {
+              throw const E2eeException('ACCOUNT_CLOSED');
+            }
+            final rows = await ref
+                .read(e2eeKeysRepositoryProvider)
+                .peerDevices(peer);
+            return rows.map(ClaimedDeviceKey.fromJson).toList(growable: false);
+          },
+      classify:
+          services?.classify ??
+          (cid) {
+            final c = ref.read(chatControllerProvider).conversationById(cid);
+            if (c?.isGroup == true) return ConversationPrivacy.nonPrivate;
+            if (c?.isE2ee == true) return ConversationPrivacy.private;
+            return ConversationPrivacy.unknown;
+          },
+    ),
+  ),
+  e2eeEngineProvider.overrideWith((ref) {
+    final account = ref.watch(stage5AccountProvider);
+    if (account == null || !account.config.flags.olm) {
+      return const UnavailableE2eeEngine();
+    }
+    return account.engine;
+  }),
+  beforeLogoutProvider.overrideWith(
+    (ref) =>
+        () => stopStage5BeforeLogout(ref),
   ),
 ];
