@@ -1,12 +1,16 @@
+import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
+
 import 'package:client/core/data/drift/db_key_store.dart';
 import 'package:client/core/data/drift/drift_app_database.dart';
 import 'package:client/features/chat/data/stage5/integration/database.dart';
-import 'package:sqlite3/open.dart';
-import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'native_probe.dart';
+import 'package:sqlite3/open.dart';
+
 import 'database_probe.dart';
+
+import 'native_probe.dart';
 
 void main() {
   final cipher = Platform.environment['VEXO_TEST_SQLCIPHER'];
@@ -14,6 +18,90 @@ void main() {
     open.overrideFor(OperatingSystem.linux, () => DynamicLibrary.open(cipher));
   }
   final path = Platform.environment['VEXO_TEST_BRIDGE'];
+  test(
+    'The encrypted 11-table client v1 file upgrades in place to 15 tables',
+    () async {
+      // sqlite_master DDL exported from the unmodified be8dfaa Drift database.
+      final ddl =
+          jsonDecode(
+                await File('test/fixtures/drift_v1_schema.json').readAsString(),
+              )
+              as List;
+      expect(ddl, hasLength(11));
+      final dir = await Directory.systemTemp.createTemp('vexo-v1-');
+      final keys = InMemoryDbKeyStore();
+      final host = DriftAppDatabase(keyStore: keys, directory: () async => dir);
+      addTearDown(() async {
+        await host.closeAll();
+        await dir.delete(recursive: true);
+      });
+      const account = 'synthetic-account';
+      final name = base64Url.encode(utf8.encode(account));
+      final file = File('${dir.path}/vexo_databases/vexo_db_$name.db');
+      await file.parent.create(recursive: true);
+      final v1 = ProbeDb(file, 1, await keys.keyFor(account));
+      try {
+        for (final sql in ddl.cast<String>()) {
+          await v1.customStatement(sql);
+        }
+        await v1.customStatement('INSERT INTO kv_entries VALUES (?,?)', [
+          'cursor',
+          '{"offset":42}',
+        ]);
+        await v1.customStatement(
+          'INSERT INTO encrypted_history VALUES (?,?,?,?)',
+          ['c', 'm', 'old-sealed-history', 1],
+        );
+        await v1.customStatement(
+          'INSERT INTO encrypted_drafts VALUES (?,?,?)',
+          ['c', 'old-sealed-draft', 1],
+        );
+      } finally {
+        await v1.close();
+      }
+      expect(await host.getKv(account, 'cursor'), {'offset': 42});
+      expect(
+        await host.getCiphertext(
+          accountId: account,
+          conversationId: 'c',
+          messageId: 'm',
+        ),
+        'old-sealed-history',
+      );
+      expect(
+        await host.getDraftCiphertext(accountId: account, conversationId: 'c'),
+        'old-sealed-draft',
+      );
+      await host.withStage5Database(account, (db) async {
+        final actual = await db
+            .customSelect(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .get();
+        expect(actual, hasLength(15));
+        expect(
+          actual.map((row) => row.data['name']),
+          unorderedEquals(db.allTables.map((t) => t.actualTableName)),
+        );
+        final version = await db
+            .customSelect('PRAGMA user_version')
+            .getSingle();
+        expect(version.data.values.single, 2);
+      });
+      final stores = AccountStores(
+        account,
+        host.withStage5Database,
+        () => true,
+      );
+      expect(await stores.read(account), isNull);
+      expect(await stores.compareAndSet(account, null, 'sealed-v2'), isTrue);
+      await host.closeAccount(account);
+      expect(await stores.read(account), 'sealed-v2');
+      expect(await host.getKv(account, 'cursor'), {'offset': 42});
+    },
+    skip: cipher == null && path == null ? 'Supply SQLCipher' : false,
+  );
+
   test(
     'Host database keeps account state on logout and clears all four tables atomically',
     () async {

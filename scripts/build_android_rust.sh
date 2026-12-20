@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 test -f rust/src/frb_generated.rs || { echo FRB_CODEGEN_REQUIRED >&2; exit 1; }
-: "${ANDROID_NDK_HOME:?set to existing Flutter project's NDK directory}"
+: "${ANDROID_NDK_HOME:?set to the NDK directory for this Flutter project}"
 : "${ANDROID_MIN_API:?set actual minSdk, e.g. 23}"
 case "$(uname -s):$(uname -m)" in
  Linux:x86_64) tag=linux-x86_64;;

@@ -1,0 +1,13 @@
+[
+  "CREATE TABLE \"announcement_seen\" (\"id\" INTEGER NOT NULL, \"version\" TEXT NOT NULL, PRIMARY KEY (\"id\"))",
+  "CREATE TABLE \"drafts\" (\"id\" TEXT NOT NULL, \"json\" TEXT NOT NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"id\"))",
+  "CREATE TABLE \"encrypted_drafts\" (\"conversation_id\" TEXT NOT NULL, \"ciphertext\" TEXT NOT NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"conversation_id\"))",
+  "CREATE TABLE \"encrypted_history\" (\"conversation_id\" TEXT NOT NULL, \"message_id\" TEXT NOT NULL, \"ciphertext\" TEXT NOT NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"conversation_id\", \"message_id\"))",
+  "CREATE TABLE \"feed_cursors\" (\"segment\" TEXT NOT NULL, \"cursor\" TEXT NULL, PRIMARY KEY (\"segment\"))",
+  "CREATE TABLE \"feed_members\" (\"segment\" TEXT NOT NULL, \"post_id\" TEXT NOT NULL, \"position\" INTEGER NOT NULL, PRIMARY KEY (\"segment\", \"post_id\"))",
+  "CREATE TABLE \"kv_entries\" (\"key\" TEXT NOT NULL, \"json\" TEXT NOT NULL, PRIMARY KEY (\"key\"))",
+  "CREATE TABLE \"posts\" (\"id\" TEXT NOT NULL, \"json\" TEXT NOT NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"id\"))",
+  "CREATE TABLE \"preference_entries\" (\"key\" TEXT NOT NULL, \"json\" TEXT NOT NULL, PRIMARY KEY (\"key\"))",
+  "CREATE TABLE \"signal_queue\" (\"seq\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"json\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL)",
+  "CREATE TABLE \"weather_cache\" (\"id\" INTEGER NOT NULL, \"json\" TEXT NOT NULL, \"fetched_at\" INTEGER NOT NULL, PRIMARY KEY (\"id\"))"
+]

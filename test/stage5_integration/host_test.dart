@@ -1,6 +1,6 @@
-import 'dart:typed_data';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:client/core/data/drift/persistence_providers.dart';
 import 'package:client/core/network/api_client.dart';
@@ -11,13 +11,17 @@ import 'package:client/features/chat/data/stage5/integration/account_engine.dart
 import 'package:client/features/chat/data/stage5/integration/host_events.dart';
 import 'package:client/features/chat/data/stage5/integration/identity_action.dart';
 import 'package:client/features/chat/data/stage5/integration/providers.dart';
+import 'package:client/features/chat/data/stage5/integration/push_wiring.dart';
 import 'package:client/features/chat/data/stage5/integration/runtime.dart';
+import 'package:client/features/chat/data/stage5/private_wire.dart';
 import 'package:client/features/chat/state/chat_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import '../chat_notifications_test.dart' show controllerWith, convJson;
 import '../feed_fakes.dart';
+
 import 'receiver_probe.dart' show ProbeBus;
 
 class _Session extends SessionController {
@@ -83,6 +87,52 @@ void main() {
       expect(account.syncBearer, throwsStateError);
     },
   );
+
+  test('Flags alone cannot authorize unverified private or push contracts', () {
+    final session = _Session();
+    final push = PushSetup(
+      accountId: '1',
+      installId: 'i',
+      binding: 'b',
+      upsertPath: '',
+      unbindPath: '',
+      androidIcon: '',
+      windowsAppId: '',
+      windowsGuid: '',
+      initializeFirebase: () async => fail('no plugin initialization'),
+      resolveAllowedConversation: (_, _) async => fail('no push resolution'),
+      openExistingChat: (_) => fail('no navigation'),
+    );
+    const flags = Stage5Flags(
+      olm: true,
+      send: true,
+      push: true,
+      private: PrivateFeatureFlags(
+        messageRequests: true,
+        encryptedAttachments: true,
+        encryptedForwards: true,
+      ),
+    );
+    final c = ProviderContainer(
+      overrides: [
+        ...stage5ProductionOverrides(
+          services: Stage5Services(flags: flags, push: push),
+        ),
+        sessionProvider.overrideWith(() => session),
+      ],
+    );
+    addTearDown(c.dispose);
+    c.read(sessionProvider);
+    session.signIn('1');
+    expect(push.serverContractVerified, isFalse);
+    expect(c.read(stage5PushProvider), isNull);
+    expect(c.read(privateCiphertextClientProvider), isNull);
+    final client = c.read(stage5AccountProvider)!.privateClient;
+    expect(client.flags.messageRequests, isFalse);
+    expect(client.flags.encryptedForwards, isFalse);
+    expect(client.flags.encryptedAttachments, isFalse);
+    expect(client.attachments, isNull);
+  });
 
   test(
     'Enabled engine is account-scoped, old instance closes on switch',
