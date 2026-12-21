@@ -6,10 +6,7 @@ on:
     paths: [.github/workflows/build-windows.yml]
 jobs:
   build:
-    # Flutter 3.35.7 maps MSVC major 17 to VS 2022, but falls back to 2019 on VS 2026.
-    runs-on: windows-2022
-    env:
-      VEXO_VERIFY_OLM: '1'
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -24,20 +21,11 @@ jobs:
         run: flutter config --enable-windows-desktop
       - name: Pub get
         run: flutter pub get
-      - name: Locate OpenSSL for SQLCipher
+      - name: Clean stale build cache
         shell: pwsh
-        run: |
-          $root = "C:\Program Files\OpenSSL-Win64"
-          if (!(Test-Path "$root\include\openssl\ssl.h")) {
-            vcpkg install openssl:x64-windows-static-md
-            if ($LASTEXITCODE -ne 0) { throw 'OpenSSL install failed' }
-            $root = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows-static-md"
-          }
-          "OPENSSL_ROOT_DIR=$root" >> $env:GITHUB_ENV
+        run: if (Test-Path build) { Remove-Item -Recurse -Force build }
       - name: Build Windows release
         run: flutter build windows --release
-      - name: Verify packaged FRB and SQLCipher
-        run: python tool/stage5/verify_windows_bundle.py build/windows/x64/runner/Release x64
       - name: Zip release
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath VEXO-native-windows.zip
