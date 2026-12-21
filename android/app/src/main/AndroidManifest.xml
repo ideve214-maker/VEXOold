@@ -1,6 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="VEXO" android:name="${applicationName}"
+    <application android:label="VEXO" tools:replace="android:label" android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:usesCleartextTraffic="false">
         <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />

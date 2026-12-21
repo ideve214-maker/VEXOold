@@ -61,3 +61,23 @@ python3 tool/stage5/verify_android_apk.py
 ```
 
 本批宿主复验使用 Flutter 3.35.7、Dart 3.9.2，加载真实 Linux FRB 动态库、Rust 实验程序和 SQLCipher 4.6.1。`flutter analyze` 零问题，`flutter test` 237 项通过，0 失败，0 跳过。Android NDK 27.0.12077973 已生成三种目标 ABI 的动态库，独立核对 SQLCipher 4.10.0 AAR 所含库的架构一致。
+
+### 按 ABI 打包验证
+
+本次在 Linux 工作区本地使用 JDK 21、Android SDK 36、Build Tools 35.0.0、独立 CMake 3.22.1 和 Ninja。CMake 路径仅写入未跟踪的 android/local.properties。七牛 SDK 8.7.0 与宿主的应用名冲突，主清单仅为 android:label 添加 tools:replace，保留 VEXO、现有签名配置与 app.nova.client。
+
+工作区容量限制下逐个构建，保留每次输出后再切换目标。在运行过上方 Rust 脚本并取得 Flutter 依赖的工程根目录执行以下命令。
+
+```sh
+set -e
+mkdir -p build/verified-apks
+for pair in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; do
+  abi=${pair#*:}
+  ORG_GRADLE_PROJECT_verifyVexoOlm=true flutter build apk --debug --no-pub \
+    --split-per-abi --target-platform "${pair%:*}"
+  apk="build/app/outputs/flutter-apk/app-$abi-debug.apk"
+  python3 tool/stage5/verify_android_apk.py --abi "$abi" "$apk"
+  "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+  cp "$apk" build/verified-apks/
+done
+```
