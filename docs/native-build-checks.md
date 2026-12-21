@@ -40,12 +40,21 @@ if ($LASTEXITCODE -ne 0) { throw 'Windows verification failed' }
 
 ## iOS
 
-Linux 上 Flutter 不提供 ios 构建子命令，Rust 脚本返回 `macOS/Xcode required`。缺少 macOS、完整 Xcode（含 iPhoneOS / Simulator SDK、lipo、xcodebuild）、CocoaPods 和签名设备。本轮可复验源码及 shell 语法，未验证 Pod 解析、Mach-O 链接、证书或 APNs。
+Linux 上 Flutter 不提供 ios 构建子命令，Rust 脚本返回 `macOS/Xcode required`。缺少 macOS、完整 Xcode（含 iPhoneOS / Simulator SDK、lipo、xcodebuild）、CocoaPods 和签名设备。本地检查覆盖源码及 shell 语法。Pod 解析与 Mach-O 链接由下述 GitHub Actions 任务单独验证，证书、真机和 APNs 仍待验收。
 
 - `ios/Podfile`、Xcode 工程三套配置、AppFrameworkInfo.plist、Rust 部署目标均为 15.0。Runner Bundle ID 保持 app.nova.client。Profile 复用 Release.xcconfig。未修改团队、证书或签名设置。
 - Podfile 通过 use_frameworks! 和 flutter_install_all_ios_pods 安装插件，post_install 对各目标调用 flutter_additional_ios_build_settings。sqlcipher_flutter_libs 0.6.8 要求 SQLCipher ~> 4.10.0。插件旧 podspec 限模拟器 x86_64，Flutter 3.35.7 podhelper 会对 Flutter 插件覆盖 VALID_ARCHS。仍须核对解析后是否包含 Apple Silicon 模拟器切片，不要全局排除 arm64。
 - 根据 SQLCipher 插件关于 firebase_messaging 的兼容性提示，将 `-framework SQLCipher` 放在继承的链接参数前，保留 Pods 设置。Dart 从进程解析符号，需防止误用系统 sqlite3。必须用本地测试账号实际验证 cipher_version 非空、重开成功、错钥和非加密库被拒。只看到 Podfile.lock 或成功启动均不足以验收。
 - Rust 按仓库工具链构建真机 arm64 和模拟器 arm64/x86_64，验证切片，生成 XCFramework 作为独立产物。link_ios.sh 仅生成本机 Enabled.xcconfig，按 SDK 选择静态库并用 -force_load 和 -export_dynamic 供 FRB 的 ExternalLibrary.process 使用。不要再将 XCFramework 链进 Runner。已有 XCFramework 时先归档旧产物或使用干净工作副本，脚本不覆盖。
+
+### macOS 云端编译
+
+[build-ios.yml](../.github/workflows/build-ios.yml) 在 vexo-native 的工作流、ios 目录及 Rust iOS 构建和链接脚本变更时触发。声明了 workflow_dispatch，GitHub 仅在默认分支包含该工作流时提供手动入口。普通文档提交不会重复占用 macOS 构建机。
+
+1. 使用 macos-15、Flutter 3.35.7 和 Rust 1.91.1。验证 iOS 15.0、app.nova.client、关闭推送的插件注册表，构建 Rust 真机和模拟器静态库。
+2. CocoaPods 解析依赖。juggle_im 0.10.72 的 JuggleIM 1.8.39、JuggleUlt 1.8.19.3 是静态 XCFramework，仅将其 Flutter 包装层设为 static_framework，保留依赖检查和 SQLCipher 动态框架。
+3. 执行 `flutter build ios --release --no-codesign`，再检查 arm64、最低版本、Bundle ID、FRB 导出和 SQLCipher 链接及嵌入。确认 Actions 中最后的校验步骤也为绿色。
+4. 本工作流不导入密钥、不上传 IPA、不发布。后续正式签名需用户提供对应团队的分发证书与私钥、匹配 app.nova.client 的描述文件及导出方式，使用受保护的 CI 签名环境另行接线。不要将材料提交仓库或打印到日志。
 
 ### macOS 复验
 

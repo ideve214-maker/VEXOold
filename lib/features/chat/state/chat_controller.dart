@@ -556,7 +556,7 @@ class ChatController extends ChangeNotifier {
     }
     await client.requestMessage(
       userId: peer,
-      peerKeys: await _claim(peer),
+      claim: () => _claim(peer),
       payload: payload,
       clientId: clientId,
     );

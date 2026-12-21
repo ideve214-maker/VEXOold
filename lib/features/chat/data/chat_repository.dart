@@ -450,6 +450,15 @@ class HttpChatRepository implements ChatRepository {
         },
       ),
     );
+    if (envelope != null) {
+      verifyPrivateReceipt(
+        json,
+        target: destConversationId,
+        clientId: clientId,
+        senderDeviceId: envelope.senderDeviceId,
+        ciphertext: envelope.ciphertext,
+      );
+    }
     return _msg(
       Map<String, dynamic>.from(json['message'] as Map),
       destConversationId,

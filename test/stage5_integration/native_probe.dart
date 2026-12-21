@@ -31,6 +31,11 @@ class _DropFirst implements CiphertextTransport {
     check(path == '/api/message-requests');
     requests.add(jsonEncode(body));
     if (requests.length == 1) throw StateError('SYNTHETIC_TIMEOUT');
+    if (requests.length == 2) {
+      return {
+        'error': {'code': 'BAD_TEXT'},
+      };
+    }
     return {
       'request': {
         ...body,
@@ -136,9 +141,13 @@ Future<void> runNativeProbe(String path) async {
       ),
     );
     const marker = 'synthetic-only-54f9';
+    var requestClaims = 0;
     Future<JsonMap> send() => client.requestMessage(
       userId: 'b',
-      peerKeys: [directory['b']!],
+      claim: () async {
+        requestClaims++;
+        return [directory['b']!];
+      },
       payload: E2eePayload.text(marker),
       clientId: 'same',
     );
@@ -166,17 +175,31 @@ Future<void> runNativeProbe(String path) async {
     check(http.requests.length == 1);
     final after = await sa.read('a');
     check(after != frozen && after != null && !after.contains(marker));
+    Future<int> ack() async =>
+        (await a
+                .customSelect(
+                  "SELECT acknowledged FROM vexo_private_outbox WHERE account_id='a' AND client_id='same'",
+                )
+                .getSingle())
+            .read<int>('acknowledged');
+    final frozenClaims = requestClaims;
+    await rejected(
+      send,
+    ); // BAD_TEXT must never trigger a second plaintext POST.
+    check(http.requests.length == 2 && await ack() == 0);
     await send();
     check(
-      http.requests.length == 2 &&
-          http.requests.first == http.requests.last &&
+      http.requests.length == 3 &&
+          http.requests.toSet().length == 1 &&
+          requestClaims == frozenClaims &&
+          await ack() == 1 &&
           await sa.read('a') == after,
     );
     check(!http.requests.first.contains(marker));
     final originalTarget = directory['b']!;
     directory['b'] = directory['a']!;
     await rejected(send);
-    check(http.requests.length == 2 && after == await sa.read('a'));
+    check(http.requests.length == 3 && after == await sa.read('a'));
     directory['b'] = originalTarget;
     final ciphertext = requiredString(
       asMap(jsonDecode(http.requests.first))['ciphertext'],

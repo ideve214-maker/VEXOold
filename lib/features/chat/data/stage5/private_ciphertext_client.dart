@@ -176,11 +176,13 @@ final class PrivateCiphertextClient {
 
   Future<JsonMap> requestMessage({
     required String userId,
-    required List<ClaimedDeviceKey> peerKeys,
+    List<ClaimedDeviceKey>? peerKeys,
+    Future<List<ClaimedDeviceKey>> Function()? claim,
     required E2eePayload payload,
     required String clientId,
   }) async {
     if (!flags.canSendRequests ||
+        (peerKeys == null) == (claim == null) ||
         payload.type != 'text' ||
         userId.trim().isEmpty ||
         clientId.trim().isEmpty) {
@@ -192,7 +194,8 @@ final class PrivateCiphertextClient {
       clientId,
       () async => {
         'userId': userId,
-        ...await _seal(userId, peerKeys, payload, clientId),
+        // Only consume prekeys when preparing the original outbox record.
+        ...await _seal(userId, peerKeys ?? await claim!(), payload, clientId),
       },
     );
   }

@@ -2,6 +2,8 @@
 
 基线为 `vexo-native` 的 `be8dfaa`，Flutter 3.35.7、Dart 3.9.2、Rust 1.91.1。原始增量包保留在 `docs/stage5-integration-package/`，只排除该目录中的历史示例分析。正式实现和测试位于 `lib/features/chat/data/stage5/integration/` 与 `test/stage5_integration/`。不要在已合并分支重跑旧的正则合并脚本。
 
+近期验收入口为 [密文回执及待批服务端契约](stage5-server-contract.md)、[Android 真机脚本与清单](android-device-check.md)、[Windows 与 iOS 构建](native-build-checks.md) 和 [覆盖安装及签名准备](release-upgrade.md)。
+
 ## 与参考包的差异
 
 - 生产组合根使用 `stage5ProductionOverrides` 与 `Stage5Boot`。只有登录态能建立账号作用域。退出时先用旧账号凭据解绑已注册推送，停止收件，关闭引擎，再清理四表和撤销登录凭据。设备身份变化通过 `identityKeyChanges` 转发，查看安全号码后需再点确认，新变化会使之前的核对失效。
