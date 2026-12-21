@@ -1,0 +1,6 @@
+# Local android/key.properties only. Use an absolute path outside the checkout.
+# Windows paths should use forward slashes. Never commit the filled file.
+storeFile=
+keyAlias=
+storePassword=
+keyPassword=
