@@ -16,6 +16,18 @@ target 'Runner' do
     end
   end
 end
+# juggle_im 0.10.72 declares a dynamic wrapper around two static XCFrameworks.
+# Link only that wrapper statically. Keep SQLCipher dynamic for Dart FFI and
+# leave CocoaPods' transitive dependency validator enabled.
+pre_install do |installer|
+  installer.pod_targets.each do |pod|
+    next unless pod.name == 'juggle_im'
+    def pod.build_type
+      Pod::BuildType.static_framework
+    end
+  end
+end
+
 post_install do |installer|
   installer.pods_project.targets.each { |pod| flutter_additional_ios_build_settings(pod) }
 end
