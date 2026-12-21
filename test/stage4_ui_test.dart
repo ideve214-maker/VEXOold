@@ -504,6 +504,31 @@ Future<void> pumpPage(
 }
 
 void main() {
+  for (final (page, mainKey, sideKey) in [
+    (
+      const CommunityDetailPage(communityId: 'c1'),
+      'community-detail',
+      'community-members-c1',
+    ),
+    (
+      const ProjectDetailPage(projectId: 'p1'),
+      'project-detail',
+      'project-side-p1',
+    ),
+  ]) {
+    testWidgets('$mainKey 在 960dp 切换双栏，缩窄还原', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pumpPage(tester, Harness(), page);
+      for (final width in [959.0, 960.0, 959.0]) {
+        await tester.binding.setSurfaceSize(Size(width, 800));
+        await tester.pumpAndSettle();
+        final expected = width >= 960 ? findsOneWidget : findsNothing;
+        expect(find.byKey(PageStorageKey(sideKey)), expected);
+        expect(find.byType(VerticalDivider), expected);
+      }
+    });
+  }
+
   testWidgets('社区列表：发现/已加入两档，公开加入、私密申请', (tester) async {
     final harness = Harness(
       community: FakeCommunityRepository(

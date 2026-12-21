@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -152,6 +153,14 @@ class DriftAppDatabase
 
   Future<VexoDriftDatabase> _openAccount(String accountId) async {
     await _ensureAndroidCipher();
+    if (requireCipher && Platform.isWindows) {
+      // Resolve only the SQLCipher DLL bundled alongside client.exe.
+      final dll = p.join(
+        File(Platform.resolvedExecutable).parent.path,
+        'sqlite3.dll',
+      );
+      open.overrideFor(OperatingSystem.windows, () => DynamicLibrary.open(dll));
+    }
     final file = await _fileFor(accountId);
     final keyHex = await _keyStore.keyFor(
       accountId,

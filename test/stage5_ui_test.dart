@@ -371,6 +371,32 @@ List<Override> chatOverrides(FakeChatRepository repo) => [
 ];
 
 void main() {
+  testWidgets('聊天 959/960dp 双栏边界，缩放保留选中会话', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.view.physicalSize = const Size(959, 800);
+    await tester.pumpWidget(
+      app(const ChatPage(), overrides: chatOverrides(FakeChatRepository())),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('未选择会话'), findsNothing);
+    tester.view.physicalSize = const Size(960, 800);
+    await tester.pumpAndSettle();
+    expect(find.text('未选择会话'), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(VerticalDivider)).dx, 360);
+    await tester.tap(find.text('测试群'));
+    await tester.pumpAndSettle();
+    for (final width in [960.0, 959.0, 1280.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(ChatDetailView),
+        width >= 960 ? findsOneWidget : findsNothing,
+      );
+    }
+  });
+
   testWidgets('会话列表：未读角标、密文摘要、消息请求计数', (tester) async {
     final repo = FakeChatRepository();
     await tester.pumpWidget(

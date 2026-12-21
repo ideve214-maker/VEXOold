@@ -107,7 +107,4 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# Optional until a verified native build is supplied. Never load from cwd.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/stage5/native/vexo_olm_bridge.dll")
-  include(stage5/install_olm.cmake)
-endif()
+include(stage5/install_olm.cmake)

@@ -1,6 +1,13 @@
-# Include AFTER INSTALL_BUNDLE_LIB_DIR is defined in current windows/CMakeLists.txt.
-set(VEXO_OLM_DLL "${CMAKE_CURRENT_LIST_DIR}/native/vexo_olm_bridge.dll")
-if(NOT EXISTS "${VEXO_OLM_DLL}")
-  message(FATAL_ERROR "Build stage5 native DLL before enabling FRB.")
+# Flutter passes -A x64 or ARM64 to the Visual Studio generator.
+string(TOLOWER "${CMAKE_VS_PLATFORM_NAME}" VEXO_ARCH)
+if(NOT VEXO_ARCH MATCHES "^(x64|arm64)$")
+  message(FATAL_ERROR "Unsupported Windows target: ${CMAKE_VS_PLATFORM_NAME}")
 endif()
-install(FILES "${VEXO_OLM_DLL}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+set(VEXO_OLM_DLL "${CMAKE_CURRENT_LIST_DIR}/native/${VEXO_ARCH}/vexo_olm_bridge.dll")
+if(EXISTS "${VEXO_OLM_DLL}")
+  install(FILES "${VEXO_OLM_DLL}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+elseif("$ENV{VEXO_VERIFY_OLM}" STREQUAL "1")
+  message(FATAL_ERROR "Missing ${VEXO_OLM_DLL}. Run scripts/build_windows_rust.ps1 for ${VEXO_ARCH}.")
+else()
+  message(STATUS "No staged Olm for ${VEXO_ARCH}. Use a clean output directory for disabled builds.")
+endif()
