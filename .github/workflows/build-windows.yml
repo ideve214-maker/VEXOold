@@ -1,6 +1,9 @@
 name: Build Windows
 on:
   workflow_dispatch:
+  push:
+    branches: [vexo-native]
+    paths: [.github/workflows/build-windows.yml]
 jobs:
   build:
     runs-on: windows-latest
