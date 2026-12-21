@@ -14,7 +14,9 @@
 
 ### Windows 实机步骤
 
-需要 VS 2022 Desktop development with C++、MSVC v143、Windows SDK、CMake、Rustup MSVC、对应架构 Python 3.9+、开发者模式或符号链接权限。安装与目标及 MSVC 运行库匹配的静态 OpenSSL，提前将 OPENSSL_ROOT_DIR 指向含 include 和 lib 的安装目录。允许 Flutter、Cargo、NuGet、Firebase 和上述插件的 HTTPS 依赖下载。Flutter 3.35.7 的 build windows 根据宿主选择目标。在原生 x64 PowerShell 执行以下命令，ARM64 主机把前两行分别改为 arm64 和 aarch64-pc-windows-msvc，另装 ARM64 编译组件并核对每个插件的 ARM64 支持。每步必须成功。
+需要 VS 2022 Desktop development with C++、MSVC v143、Windows SDK、CMake、Rustup MSVC、对应架构 Python 3.9+、开发者模式或符号链接权限。安装与目标及 MSVC 运行库匹配的静态 OpenSSL，提前将 OPENSSL_ROOT_DIR 指向含 include 和 lib 的安装目录。允许 Flutter、Cargo、NuGet、Firebase 和上述插件的 HTTPS 依赖下载。Flutter 3.35.7 的 build windows 根据宿主选择目标。在原生 x64 PowerShell 执行以下命令，ARM64 主机把前两行分别改为 arm64 和 aarch64-pc-windows-msvc，另装 ARM64 编译组件。每步必须成功。
+
+**ARM64 限制**。本机解析到的 media_kit_libs_windows_video 1.0.11 在 windows/CMakeLists.txt 固定下载 mpv-dev-x86_64，并将 libmpv-2.dll 和 ANGLE 组件一同打包。原生 ARM64 仍需匹配的媒体依赖和 Firebase 支持。Rust ARM64 产物与安装路径可单独验证，不能据此宣称完整应用支持 ARM64。当前整包验收以 x64 为准。
 
 ```powershell
 $arch = 'x64'
@@ -30,7 +32,7 @@ python tool/stage5/verify_windows_bundle.py "build/windows/$arch/runner/Release"
 if ($LASTEXITCODE -ne 0) { throw 'Windows verification failed' }
 ```
 
-仅对可信本机构建运行检查。脚本检查五个 PE 文件架构、桥与暂存副本逐字节一致、两个 FRB 导出和内存库的非空 cipher_version。再从其他工作目录启动程序，使用测试账号验证加密库重启可读、临时测试副本错钥拒绝且无重建、FRB 初始化和没有普通 SQLite 回退。验证发布目录完整依赖与 VC++ Runtime，不能单发 exe。WNS 和原生 JIM 尚未实机验收。
+仅对可信本机构建运行检查。脚本检查主程序和同目录所有 DLL 的 PE 架构及关键文件是否齐全、桥与暂存副本逐字节一致、两个 FRB 导出和内存库的非空 cipher_version。再从其他工作目录启动程序，使用测试账号验证加密库重启可读、临时测试副本错钥拒绝且无重建、FRB 初始化和没有普通 SQLite 回退。验证发布目录完整依赖与 VC++ Runtime，不能单发 exe。WNS 和原生 JIM 尚未实机验收。
 
 ### 响应式回归
 

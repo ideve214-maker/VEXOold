@@ -41,8 +41,10 @@ def cipher_version(lib):
 def verify(bundle, arch):
     bridge = bundle / 'vexo_olm_bridge.dll'
     staged = Path(__file__).resolve().parents[2] / 'windows/stage5/native' / arch / bridge.name
-    for name in ('client.exe', 'flutter_windows.dll', 'sqlcipher_flutter_libs_plugin.dll',
-                 'sqlite3.dll', bridge.name):
+    required = {'client.exe', 'flutter_windows.dll', 'sqlcipher_flutter_libs_plugin.dll',
+                'sqlite3.dll', 'libmpv-2.dll', bridge.name}
+    # A matching bridge alone is insufficient if a plugin ships x64-only binaries.
+    for name in sorted(required | {p.name for p in bundle.glob('*.dll')}):
         if machine(bundle / name) != {'x64': 0x8664, 'arm64': 0xaa64}[arch]:
             raise ValueError(f'Wrong architecture: {name}')
     if not filecmp.cmp(staged, bridge, shallow=False):
