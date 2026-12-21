@@ -1,0 +1,29 @@
+name: Build Windows
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.35.7
+          channel: stable
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Rust native DLL
+        shell: pwsh
+        run: ./scripts/build_windows_rust.ps1
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+      - name: Pub get
+        run: flutter pub get
+      - name: Build Windows release
+        run: flutter build windows --release
+      - name: Zip release
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath VEXO-native-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VEXO-native-windows
+          path: VEXO-native-windows.zip
