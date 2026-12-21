@@ -49,9 +49,9 @@ Linux 上 Flutter 不提供 ios 构建子命令，Rust 脚本返回 `macOS/Xcode
 
 ### macOS 云端编译
 
-[build-ios.yml](../.github/workflows/build-ios.yml) 在 vexo-native 的工作流、ios 目录及 Rust iOS 构建和链接脚本变更时触发。声明了 workflow_dispatch，GitHub 仅在默认分支包含该工作流时提供手动入口。普通文档提交不会重复占用 macOS 构建机。
+[build-ios.yml](../.github/workflows/build-ios.yml) 在 vexo-native 的工作流、ios 目录、pubspec.yaml、Rust 源码和依赖、iOS 构建及检查脚本变更时触发。声明了 workflow_dispatch，GitHub 仅在默认分支包含该工作流时提供手动入口。普通文档提交不会重复占用 macOS 构建机。
 
-1. 使用 macos-15、Flutter 3.35.7 和 Rust 1.91.1。验证 iOS 15.0、app.nova.client、关闭推送的插件注册表，构建 Rust 真机和模拟器静态库。
+1. 使用 macos-15-intel（手动调度也可选择 macos-15，真机目标均为 arm64）、Flutter 3.35.7 和 Rust 1.91.1。验证 iOS 15.0、app.nova.client、关闭推送的插件注册表，构建 Rust 真机和模拟器静态库。
 2. CocoaPods 解析依赖。juggle_im 0.10.72 的 JuggleIM 1.8.39、JuggleUlt 1.8.19.3 是静态 XCFramework，仅将其 Flutter 包装层设为 static_framework，保留依赖检查和 SQLCipher 动态框架。
 3. 执行 `flutter build ios --release --no-codesign`，再检查 arm64、最低版本、Bundle ID、FRB 导出和 SQLCipher 链接及嵌入。确认 Actions 中最后的校验步骤也为绿色。
 4. 本工作流不导入密钥、不上传 IPA、不发布。后续正式签名需用户提供对应团队的分发证书与私钥、匹配 app.nova.client 的描述文件及导出方式，使用受保护的 CI 签名环境另行接线。不要将材料提交仓库或打印到日志。

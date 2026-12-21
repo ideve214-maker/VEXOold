@@ -1,18 +1,33 @@
 name: Build iOS (unsigned)
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS host for the unsigned arm64 device build
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+        default: macos-15-intel
   push:
     branches: [vexo-native]
     paths:
       - .github/workflows/build-ios.yml
       - ios/**
+      - pubspec.yaml
+      - rust/src/**
+      - rust/Cargo.lock
+      - rust/Cargo.toml
+      - rust/rust-toolchain.toml
+      - tool/stage5/check_ios_config.py
+      - tool/stage5/ios_registrant.py
       - scripts/build_ios_rust.sh
       - tool/stage5/link_ios.sh
 permissions:
   contents: read
 jobs:
   compile:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
