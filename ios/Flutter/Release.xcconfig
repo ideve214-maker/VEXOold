@@ -2,3 +2,5 @@
 #include "Generated.xcconfig"
 
 #include? "../stage5/Enabled.xcconfig"
+// Prefer SQLCipher before any system SQLite pulled in by Firebase pods.
+OTHER_LDFLAGS = -framework SQLCipher $(inherited) $(VEXO_OLM_LDFLAGS)
