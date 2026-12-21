@@ -1,0 +1,55 @@
+name: Build iOS (unsigned)
+on:
+  workflow_dispatch:
+  push:
+    branches: [vexo-native]
+    paths:
+      - .github/workflows/build-ios.yml
+      - ios/**
+      - scripts/build_ios_rust.sh
+      - tool/stage5/link_ios.sh
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.35.7
+          channel: stable
+      - uses: dtolnay/rust-toolchain@1.91.1
+      - name: Check iOS target, plugin registration and push defaults
+        run: |
+          xcodebuild -version
+          pod --version
+          flutter pub get
+          python3 tool/stage5/check_ios_config.py
+      - name: Build FRB archives and select per-SDK link flags
+        run: bash scripts/build_ios_rust.sh
+      - name: Resolve iOS pods
+        run: |
+          cd ios
+          pod install --repo-update
+          grep -E 'SQLCipher|sqlcipher_flutter_libs' Podfile.lock
+      - name: Compile unsigned device release
+        run: flutter build ios --release --no-codesign
+      - name: Verify app metadata, FRB exports and SQLCipher
+        run: |
+          set -euo pipefail
+          app=build/ios/iphoneos/Runner.app
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = app.nova.client
+          test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 15.0
+          xcrun lipo "$app/Runner" -verify_arch arm64
+          xcrun nm -gU "$app/Runner" > "$RUNNER_TEMP/runner-symbols"
+          grep '_frb_get_rust_content_hash$' "$RUNNER_TEMP/runner-symbols"
+          grep '_frb_pde_ffi_dispatcher_primary$' "$RUNNER_TEMP/runner-symbols"
+          xcrun otool -L "$app/Runner" | grep 'SQLCipher.framework/SQLCipher'
+          test -s "$app/Frameworks/SQLCipher.framework/SQLCipher"
+          python3 tool/stage5/check_ios_config.py
+      # Signing intentionally omitted. Owner-provided distribution identity,
+      # provisioning profile and export options require a separate approved job.
