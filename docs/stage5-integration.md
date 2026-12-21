@@ -52,7 +52,7 @@ Linux x86_64 上，`flutter analyze` 零问题，`flutter test` 全量 234 项�
 
 ## Android 本地复验
 
-Flutter 3.35.7 使用 minSdk 24，按本机 SDK 路径设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME。执行以下命令，最后一步直接检查通用 APK 中三个 ABI 的 FRB 和 SQLCipher 动态库及其 ELF 头。
+Flutter 3.35.7 使用 minSdk 24，按本机 SDK 路径设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME。执行以下命令，最后一步检查通用 APK 的压缩包完整性，以及三个 ABI 下的 Flutter、FRB、SQLCipher 动态库和 ELF 头。本次实际验收使用下方的独立分包。
 
 ```sh
 ANDROID_MIN_API=24 bash scripts/build_android_rust.sh
@@ -77,7 +77,21 @@ for pair in android-arm64:arm64-v8a android-arm:armeabi-v7a android-x64:x86_64; 
     --split-per-abi --target-platform "${pair%:*}"
   apk="build/app/outputs/flutter-apk/app-$abi-debug.apk"
   python3 tool/stage5/verify_android_apk.py --abi "$abi" "$apk"
-  "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+  "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+  "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
+    grep -E '^(package:|native-code:|sdkVersion:|application-label:)'
   cp "$apk" build/verified-apks/
 done
 ```
+
+### 本批 Android 验收结果
+
+三个 Debug 分包均通过 APK v2 签名、ZIP 完整性和原生库架构检查。使用 `--abi` 时，脚本还会拒绝包含其他架构的分包。三个包的应用名都是 VEXO，包名为 `app.nova.client`，版本为 2.1.8，最低 API 为 24。
+
+| ABI | versionCode | libflutter.so 字节 | libvexo_olm_bridge.so 字节 | libsqlcipher.so 字节 |
+| --- | ---: | ---: | ---: | ---: |
+| arm64-v8a | 2001 | 36,364,048 | 1,264,232 | 5,187,544 |
+| armeabi-v7a | 1001 | 30,927,704 | 868,764 | 3,557,424 |
+| x86_64 | 4001 | 37,480,072 | 1,405,408 | 5,746,024 |
+
+本次覆盖编译和安装包静态检查。尚未在 Android 真机或模拟器中执行安装、FRB 调用、SQLCipher 开库、推送解绑或 JIM 消息收发。服务端契约仍待核实，生产加密开关保持关闭。未更改签名、应用标识或 iOS 配置。
