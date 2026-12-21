@@ -23,9 +23,9 @@
 
 字符串解码后仅允许 `{v:1,envelopes:[{deviceId,type,body,sessionId}]}`。每台有效接收设备恰有一项，数组非空，外发 type 为数字 0（预密钥）或 1（会话）。body 为 Olm Base64，解码至少 16 字节。sessionId 为 32 字节的 Base64。结构检查不代表解密认证成功。原生结构检查上限 2 Mi 字符，历史服务端仅接受总长 32768 字符、最多 20 项、每项 body 最多 16384 字符、deviceId 匹配 `[A-Za-z0-9_-]{8,64}`。以双方可接受的较小上限验收，禁止截断或删减设备。
 
-**成功回执** 为 `{message:{id,encrypted,clientId,ciphertext,conversationId?,senderDeviceId?,text?},idempotent?}`。id 为非空字符串或整数，encrypted 必须为 true，clientId 和 ciphertext 必须与请求逐字一致。返回的会话、设备必须匹配，text 只允许缺省、null 或空串。建议强制回显会话及设备。历史另有 author、kind、createdAt、e2eeType 等展示字段。这里只确认服务端接收，不代表对端已解密或已读。
+**成功回执** 为 `{message:{id,encrypted,clientId,ciphertext,conversationId,senderDeviceId,text?},idempotent?}`。id 为非空字符串或整数，encrypted 必须为 true，clientId 和 ciphertext 必须与请求逐字一致。会话和设备必须回显并匹配，text 只允许缺省、null 或空串。历史另有 author、kind、createdAt、e2eeType 等展示字段。这里只确认服务端接收，不代表对端已解密或已读。
 
-**幂等与安全**。会话状态推进和待发记录在同一账号 SQLCipher 事务提交后才发网。超时或无效回执保留原包，重试重新核对有效设备集合、会话及身份，仅经校验的匹配回执清除文本记录。历史按会话、作者、clientId 查重，重复返回同一 message 和 idempotent=true。验收要求相同键不同密文、引用或目标不可被当成一次成功，需拒绝冲突。历史 parseCiphertext 后按 deviceId、type、body、sessionId 顺序 JSON.stringify。若原始键序或空白不同，字符串变化将触发本地 INVALID_ENCRYPTED_RESPONSE，必须先核对原样回显，禁止放宽校验绕过。
+**幂等与安全**。会话状态推进和待发记录在同一账号 SQLCipher 事务提交后才发网。超时或无效回执保留原包，重试重新核对有效设备集合、会话及身份，仅经校验的匹配回执清除文本记录。历史按会话、作者、clientId 查重，重复返回同一 message 和 idempotent=true。验收要求相同键不同密文、引用或目标不可被当成一次成功，需拒绝冲突。历史 parseCiphertext 后按 deviceId、type、body、sessionId 顺序 JSON.stringify。原生仅对新信封在首次持久化前按上述键序生成，避免 Rust Map 顺序的影响。若旧待发包或回执的键序、转义或空白不同，字符串变化仍触发 INVALID_ENCRYPTED_RESPONSE。不得重排旧包或用解析后对象相等绕过。
 
 **历史错误**。400 BAD_CIPHERTEXT、BAD_E2EE_TYPE、PLAINTEXT_IN_CIPHERTEXT、PLAINTEXT_WITH_CIPHERTEXT、BAD_CLIENT_ID、BAD_REPLY、E2EE_STICKER、E2EE_GROUP；403 BLOCKED、NOT_FRIENDS；409 GONE；503 NO_E2EE、NO_REPLY。
 
@@ -51,7 +51,7 @@
 
 原生预留 `POST /api/message-requests`，正文为 E 加 userId 字符串，不含 replyToId。只接收在本地加密的文本。历史实现要求明文 text，返回 `{request:{id,senderId,receiverId,status,firstMessage,lastMessage,previews,...}}`，并在预览中存明文。**该实现不兼容，禁止调用明文路径**。历史对端查钥仅限本人或好友，陌生人能否合法获得完整设备公钥也未解决。
 
-- 待确认的成功要求为 request 的 id、接收方、状态及与发送匹配的 clientId、encrypted、ciphertext、senderDeviceId，列表和详情不得回传明文预览。原生目前仅要求成功 JSON 对象，不验证上述业务回执。历史错误有 400 BAD_USER、BAD_TEXT，403 INTERNAL_ACCOUNT、BLOCKED，404 NOT_FOUND，409 DIRECT_OK、ALREADY_INCOMING，429 TOO_MANY、RATE_LIMIT。密文专用错误待确认。
+- 待确认的成功要求为 request 的 id、接收方、状态及与发送匹配的 clientId、encrypted、ciphertext、senderDeviceId，列表和详情不得回传明文预览。原生要求 request 包含非空 id、匹配的 receiverId、clientId、senderDeviceId、encrypted=true 和逐字一致的 ciphertext。状态枚举待确认，不依赖 status 作为成功凭据。历史错误有 400 BAD_USER、BAD_TEXT，403 INTERNAL_ACCOUNT、BLOCKED，404 NOT_FOUND，409 DIRECT_OK、ALREADY_INCOMING，429 TOO_MANY、RATE_LIMIT。密文专用错误待确认。
 - 以发送账号、收件人、clientId 去重，同包重放返回同一请求，不新增预览或重复扣额度。不同包冲突须拒绝。需脱敏样本覆盖陌生人领钥、创建、重放、对向已有请求、接收方列表与接受后的历史迁移、拒绝和拉黑。
 
 ## 4. 加密附件和缩略图
@@ -72,7 +72,7 @@
 
 校验源与目标成员资格，按目标设备重新加密。附件及缩略图都必须用新密钥、nonce 和新 opaqueId，不能复用源描述符或转明文。幂等键绑定发送人、目标、源消息和 clientId，重复不得修改来源、重复通知或生成新消息。历史复用普通 send 的查重，须确认不同来源同 ID 冲突。需样本覆盖文本、附件、跨会话、重试、已撤回源、目标设备变动和转发来源元数据的可见范围。
 
-**非文本回执差距**。当前请求、附件和转发在专用传输拿到 2xx JSON 对象后即 markAcknowledged，保留已确认行。附件、转发随后才在控制器校验消息结构和会话，缺少文本那样的严格逐字回显校验。上线前应统一先验回执后确认，验证异常回执不能丢失重试机会。
+**统一确认顺序**。文本、消息请求、附件和转发统一先校验回执，再清除文本行或标记其他行已确认。空对象、业务错误、错误目标、明文或预览混入、密文改写均拒绝确认，保留原包。控制器只在校验通过后合并消息。旧仓储的加密发送也执行同样的回执检查。
 
 ## 6. 推送注册与解绑
 
@@ -90,3 +90,12 @@ HttpsPushRegistration 的两个路径都待确认。仅接受注入的同源 POS
 ## 脱敏样本交付
 
 每组记录环境与版本、方法、相对路径、HTTP 状态、最小 JSON 结构和错误码。保留类型、null 与缺失差别、对象字段顺序、数组基数及跨请求相等关系。ID 做一致替换，密文和公钥用测试向量，禁止提供真实消息、令牌、签名材料、推送通道、私钥、会话 pickle 或数据库。每个接口至少一组成功、失败和重放，再加上述专项用例。只在离线回放通过并完成人工契约确认后另行评审开关。
+
+## 第四批服务端变更申请（待批准，尚未部署）
+
+| 阻断点 | 待批准的服务端变更 | 放行证据 |
+|---|---|---|
+| 请求依赖明文 | 在现有 POST /api/message-requests 接受第 3 节密文体。禁止要求 text、填充占位正文、存储预览或把正文送给通知和审核日志。校验发送设备、收件权限及完整设备集，明确非好友领钥的最小授权范围。接受、列表和详情只返回密文或无正文元数据，不能把历史预览转为新私聊正文 | 请求与同 ID 重发返回相同 request.id 和相同密文，拒绝同 ID 异包。提供非好友拒绝、BAD_TEXT、错误和空回执、拉黑、接受后历史与通知的脱敏样本 |
+| 回执改写 | 对输入字符串做只读结构验证，存储并回显原始 ciphertext 字符串。不得对解析对象再 stringify、排序、截断、变更 Base64 或调整空白。对已存储且已改写的历史记录，无法证明一致时返回冲突并交人工核对。不得按重试正文覆盖旧值 | 首发、同 ID 重放、附件与转发均符合第 1 节完整回执。保留两种键序、带空白、多设备和回执丢失的向量。不同内容或目标必须冲突，禁止重复投递 |
+
+服务端错误码及实施方案需单独批准，不修改现有服务或自动探测能力。原生默认同时关闭 olm、send、privateContractVerified、messageRequests 和新增的 messageRequestContractVerified。最后一项需单独核验上述请求契约，缺任一前提时生产调用在领钥前终止。即便误开启后收到 BAD_TEXT，也只报错并保留密文，绝不尝试带 text 的二次请求。无效回执只说明无法确认，不代表服务端未投递，不能换 clientId 自动重发。

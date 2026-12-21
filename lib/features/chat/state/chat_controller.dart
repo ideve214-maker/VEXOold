@@ -548,7 +548,9 @@ class ChatController extends ChangeNotifier {
   }) async {
     final client = _private;
     if (client == null ||
-        !client.flags.messageRequests ||
+        !client.flags.canSendRequests ||
+        peer.trim().isEmpty ||
+        clientId.trim().isEmpty ||
         payload.type != 'text') {
       throw const E2eeException('ENCRYPTED_MESSAGE_REQUEST_UNAVAILABLE');
     }

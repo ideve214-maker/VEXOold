@@ -25,7 +25,13 @@ final class TestRecordingTransport implements CiphertextTransport {
       failFirst = false;
       throw StateError('synthetic timeout');
     }
-    return {'testAck': true}; // test-only, never an assumed server response
+    return {
+      'request': {
+        ...body,
+        'id': 'synthetic-request',
+        'receiverId': body['userId'],
+      },
+    };
   }
 }
 
@@ -74,7 +80,10 @@ Future<void> testPrivateRequestBoundary({
     engine,
     transport,
     outbox: outbox,
-    flags: const PrivateFeatureFlags(messageRequests: true),
+    flags: const PrivateFeatureFlags(
+      messageRequests: true,
+      messageRequestContractVerified: true,
+    ),
   );
   transport.failFirst = true;
   await _mustFail(

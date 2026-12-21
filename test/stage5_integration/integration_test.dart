@@ -23,6 +23,7 @@ void main() {
       f.private.encryptedAttachments,
       f.private.encryptedForwards,
       f.private.messageRequests,
+      f.private.messageRequestContractVerified,
     ], everyElement(isFalse));
     expect(c.read(stage5AccountProvider), isNull);
     expect(c.read(stage5ReceiverProvider), isNull);

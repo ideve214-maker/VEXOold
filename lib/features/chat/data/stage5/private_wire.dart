@@ -4,7 +4,11 @@ import 'olm_envelope_validation.dart';
 
 final class PrivateFeatureFlags {
   final bool messageRequests, encryptedAttachments, encryptedForwards;
+  // Separate approval: the legacy request route requires a plaintext preview.
+  final bool messageRequestContractVerified;
+  bool get canSendRequests => messageRequests && messageRequestContractVerified;
   const PrivateFeatureFlags({
+    this.messageRequestContractVerified = false,
     this.messageRequests = false,
     this.encryptedAttachments = false,
     this.encryptedForwards = false,

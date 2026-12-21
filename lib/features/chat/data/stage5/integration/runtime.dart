@@ -139,6 +139,8 @@ final class Stage5Account {
       textEnabled: allow,
       flags: PrivateFeatureFlags(
         messageRequests: allow && f.private.messageRequests,
+        messageRequestContractVerified:
+            allow && f.private.messageRequestContractVerified,
         encryptedForwards: allow && f.private.encryptedForwards,
         encryptedAttachments: files,
       ),

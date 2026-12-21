@@ -31,7 +31,13 @@ class _DropFirst implements CiphertextTransport {
     check(path == '/api/message-requests');
     requests.add(jsonEncode(body));
     if (requests.length == 1) throw StateError('SYNTHETIC_TIMEOUT');
-    return {};
+    return {
+      'request': {
+        ...body,
+        'id': 'synthetic-request',
+        'receiverId': body['userId'],
+      },
+    };
   }
 }
 
@@ -124,7 +130,10 @@ Future<void> runNativeProbe(String path) async {
       alice,
       http,
       outbox: sa,
-      flags: const PrivateFeatureFlags(messageRequests: true),
+      flags: const PrivateFeatureFlags(
+        messageRequests: true,
+        messageRequestContractVerified: true,
+      ),
     );
     const marker = 'synthetic-only-54f9';
     Future<JsonMap> send() => client.requestMessage(
@@ -171,6 +180,23 @@ Future<void> runNativeProbe(String path) async {
     directory['b'] = originalTarget;
     final ciphertext = requiredString(
       asMap(jsonDecode(http.requests.first))['ciphertext'],
+    );
+    // Reproduce the historical server field order, not a mock echo.
+    final envelopes = asMap(jsonDecode(ciphertext))['envelopes'] as List;
+    check(
+      jsonEncode({
+            'v': 1,
+            'envelopes': [
+              for (final e in envelopes)
+                {
+                  'deviceId': e['deviceId'],
+                  'type': e['type'],
+                  'body': e['body'],
+                  'sessionId': e['sessionId'],
+                },
+            ],
+          }) ==
+          ciphertext,
     );
     Future<E2eePayload> receive() =>
         bob.decrypt(senderId: 'a', ciphertext: ciphertext);

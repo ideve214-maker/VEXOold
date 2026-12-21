@@ -405,9 +405,18 @@ final class OlmCore {
         'pickle': r['sessionPickle'],
       };
       active[k] = id;
+      // Match the historical serializer before committing a new send. Rust
+      // map iteration order can put body before type. Never rewrite retries.
+      final result = asMap(r['result']);
+      if (result.length != 2 ||
+          result['type'] is! int ||
+          (result['type'] != 0 && result['type'] != 1)) {
+        throw const OlmFailure('INVALID_ENCRYPTED_ENVELOPE');
+      }
       entries.add({
         'deviceId': d.deviceId,
-        ...asMap(r['result']),
+        'type': result['type'],
+        'body': requiredString(result['body']),
         'sessionId': id,
       });
     }

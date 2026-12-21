@@ -7,6 +7,7 @@ import 'olm_state_store.dart';
 import '../e2ee_engine.dart';
 import 'ciphertext_transport.dart';
 import 'private_wire.dart';
+import 'private_receipt.dart';
 import 'olm_bridge.dart';
 import 'encrypted_attachment.dart';
 
@@ -97,25 +98,17 @@ final class PrivateCiphertextClient {
       checked.path,
       Map.unmodifiable(checked.body),
     );
-    if (target.first == 'text') {
-      final m = result['message'];
-      if (m is! Map ||
-          (m['id'] is! String && m['id'] is! int) ||
-          m['id'].toString().trim().isEmpty ||
-          m['encrypted'] != true ||
-          m['clientId'] != clientId ||
-          m['ciphertext'] != checked.body['ciphertext'] ||
-          (m['text'] != null && m['text'] != '') ||
-          (m['conversationId'] != null &&
-              m['conversationId'].toString() != target[1]) ||
-          (m['senderDeviceId'] != null &&
-              m['senderDeviceId'] != checked.body['senderDeviceId'])) {
-        throw const E2eeException('INVALID_ENCRYPTED_RESPONSE');
-      }
-      if (box is AccountStores) {
-        await box.completeText(checked);
-        return result;
-      }
+    verifyPrivateReceipt(
+      result,
+      target: requiredString(target[1]),
+      clientId: clientId,
+      senderDeviceId: requiredString(checked.body['senderDeviceId']),
+      ciphertext: requiredString(checked.body['ciphertext']),
+      request: target.first == 'request',
+    );
+    if (target.first == 'text' && box is AccountStores) {
+      await box.completeText(checked);
+      return result;
     }
     await box.markAcknowledged(clientId);
     return result;
@@ -187,7 +180,10 @@ final class PrivateCiphertextClient {
     required E2eePayload payload,
     required String clientId,
   }) async {
-    if (!flags.messageRequests) {
+    if (!flags.canSendRequests ||
+        payload.type != 'text' ||
+        userId.trim().isEmpty ||
+        clientId.trim().isEmpty) {
       throw E2eeException('ENCRYPTED_MESSAGE_REQUEST_UNAVAILABLE');
     }
     return _send(

@@ -74,6 +74,8 @@ class _Echo implements CiphertextTransport {
     return {
       'message': {
         ...response.json['message'] as Map,
+        'conversationId': 'cv1',
+        'senderDeviceId': body['senderDeviceId'],
         'ciphertext': body['ciphertext'],
       },
     };

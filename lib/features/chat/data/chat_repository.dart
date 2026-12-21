@@ -7,6 +7,7 @@ import '../../auth/session.dart';
 import '../../profile/data/profile_dto.dart';
 import 'chat_dto.dart';
 import 'e2ee_engine.dart';
+import 'stage5/private_receipt.dart';
 
 /// 聊天仓储（阶段5 数据层）。路径照 API清单.md 与旧源码实读：
 /// - GET/POST /api/conversations、GET /api/conversations/:cid
@@ -380,6 +381,13 @@ class HttpChatRepository implements ChatRepository {
           'senderDeviceId': envelope.senderDeviceId,
         },
       ),
+    );
+    verifyPrivateReceipt(
+      json,
+      target: conversationId,
+      clientId: clientId,
+      senderDeviceId: envelope.senderDeviceId,
+      ciphertext: envelope.ciphertext,
     );
     return _msg(
       Map<String, dynamic>.from(json['message'] as Map),
