@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:client/features/chat/data/stage5/ciphertext_transport.dart';
+import 'package:client/features/chat/data/stage5/private_ciphertext_client.dart';
+import 'stage5/contract_boundary_conformance.dart' show TestMemoryOutbox;
 
 import 'package:client/core/network/api_client.dart';
 import 'package:client/core/network/authenticated_client.dart';
@@ -31,6 +35,51 @@ Map<String, dynamic> fixture(String key) {
   return Map<String, dynamic>.from(all[key] as Map);
 }
 
+// Structural wire fixture only. Real Olm round trips run in native_probe.
+class _WireEngine extends FakeE2eeEngine {
+  @override
+  Future<EncryptedEnvelope> encrypt({
+    required String peerId,
+    required List<ClaimedDeviceKey> peerKeys,
+    required E2eePayload payload,
+  }) async {
+    final b64 = base64Encode(List.filled(32, 1));
+    return EncryptedEnvelope(
+      senderDeviceId: deviceId,
+      ciphertext: jsonEncode({
+        'v': 1,
+        'envelopes': [
+          {
+            'deviceId': peerKeys.single.deviceId,
+            'type': 0,
+            'body': b64,
+            'sessionId': b64,
+          },
+        ],
+      }),
+    );
+  }
+}
+
+class _Echo implements CiphertextTransport {
+  final AuthenticatedClient client;
+  _Echo(this.client);
+  @override
+  Future<Map<String, Object?>> post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final response = await client.post(path, body: body);
+    if (!response.ok) throw StateError('POST_FAILED');
+    return {
+      'message': {
+        ...response.json['message'] as Map,
+        'ciphertext': body['ciphertext'],
+      },
+    };
+  }
+}
+
 ChatController controllerWith(
   FakeTransport transport, {
   FakeE2eeEngine? engine,
@@ -38,11 +87,18 @@ ChatController controllerWith(
   InMemoryEncryptedHistoryStore? store,
 }) {
   final client = clientWith(transport);
+  final e = engine ?? _WireEngine();
   var seq = 0;
   return ChatController(
     accountId: '1',
     repository: HttpChatRepository(client, myIdOf: () => '1'),
-    e2ee: engine ?? FakeE2eeEngine(),
+    e2ee: e,
+    privateClient: PrivateCiphertextClient(
+      e,
+      _Echo(client),
+      textEnabled: true,
+      outbox: TestMemoryOutbox(),
+    ),
     keysRepository: HttpE2eeKeysRepository(client),
     historyStore: store ?? InMemoryEncryptedHistoryStore(),
     jimAdapter: jim,
@@ -309,7 +365,7 @@ void main() {
 
   group('私聊密文发送与明文拒绝', () {
     test('sendDmPayload：claim→encrypt→只发密文，请求体无明文', () async {
-      final engine = FakeE2eeEngine();
+      final engine = _WireEngine();
       final transport = FakeTransport([
         ApiReply(200, {
           'conversations': [convJson('cv1')],

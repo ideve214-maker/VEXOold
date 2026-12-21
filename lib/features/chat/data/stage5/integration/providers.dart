@@ -13,7 +13,7 @@ import '../native_juggle_im_adapter.dart';
 import '../sse_http_juggle_im_adapter.dart';
 import '../legacy_sse_projection.dart';
 import '../private_ciphertext_client.dart';
-import '../ciphertext_transport.dart';
+
 import 'runtime.dart';
 import 'database.dart';
 import 'events_mapping.dart';
@@ -184,7 +184,7 @@ final stage5ReceiverProvider = Provider<Stage5Receiver?>((ref) {
       .codec(s.classify ?? (_) => ConversationPrivacy.unknown);
   final windows = SseHttpJuggleImAdapter(eventsClient: client, codec: codec);
   MobileJuggleSdkPort? port;
-  if ((Platform.isIOS || Platform.isAndroid) &&
+  if (Platform.isAndroid &&
       s.flags.mobileJim &&
       s.mobileContractVerified &&
       s.mobileCredentials != null &&
@@ -194,21 +194,7 @@ final stage5ReceiverProvider = Provider<Stage5Receiver?>((ref) {
         if (!a.active || credential.userId != a.config.id) {
           throw StateError('ACCOUNT_CLOSED');
         }
-        final mapped = s.mobileCredentials!(credential);
-        if (mapped.servers.any((url) {
-          final uri = Uri.tryParse(url);
-          return uri == null ||
-              uri.scheme != 'https' ||
-              uri.host.isEmpty ||
-              uri.origin != VexoCiphertextTransport.origin ||
-              uri.userInfo.isNotEmpty ||
-              uri.hasQuery ||
-              uri.hasFragment ||
-              url.contains(mapped.token);
-        })) {
-          throw StateError('IM_SERVER_NOT_HTTPS');
-        }
-        return mapped;
+        return s.mobileCredentials!(credential);
       },
       verified: s.mobileContractVerified,
       projectEncrypted: (m, r) => projectVerifiedMobileMessage(

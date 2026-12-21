@@ -15,6 +15,7 @@ import 'encrypted_attachment.dart';
 final class PrivateCiphertextClient {
   final E2eeEngine engine;
   final CiphertextTransport transport;
+  final bool textEnabled;
   final PrivateFeatureFlags flags;
   final EncryptedAttachmentClient? attachments;
   final CiphertextOutbox? outbox;
@@ -25,6 +26,7 @@ final class PrivateCiphertextClient {
   PrivateCiphertextClient(
     this.engine,
     this.transport, {
+    this.textEnabled = false,
     this.flags = const PrivateFeatureFlags(),
     this.attachments,
     this.outbox,
@@ -85,10 +87,100 @@ final class PrivateCiphertextClient {
       final peer = target.first == 'request' ? target[1] : target[2];
       await bound.validatePrepared(requiredString(peer), checked.body);
     }
-    final result = await transport.post(checked.path, checked.body);
+    if (target.first == 'text' &&
+        (checked.body.containsKey('userId') ||
+            checked.body.containsKey('conversationId') ||
+            checked.body['replyToId'] != target[3])) {
+      throw const E2eeException('OUTBOX_TARGET_MISMATCH');
+    }
+    final result = await transport.post(
+      checked.path,
+      Map.unmodifiable(checked.body),
+    );
+    if (target.first == 'text') {
+      final m = result['message'];
+      if (m is! Map ||
+          (m['id'] is! String && m['id'] is! int) ||
+          m['id'].toString().trim().isEmpty ||
+          m['encrypted'] != true ||
+          m['clientId'] != clientId ||
+          m['ciphertext'] != checked.body['ciphertext'] ||
+          (m['text'] != null && m['text'] != '') ||
+          (m['conversationId'] != null &&
+              m['conversationId'].toString() != target[1]) ||
+          (m['senderDeviceId'] != null &&
+              m['senderDeviceId'] != checked.body['senderDeviceId'])) {
+        throw const E2eeException('INVALID_ENCRYPTED_RESPONSE');
+      }
+      if (box is AccountStores) {
+        await box.completeText(checked);
+        return result;
+      }
+    }
     await box.markAcknowledged(clientId);
     return result;
   });
+  Future<PreparedCiphertextRequest?> pendingText(
+    String cid,
+    String peer,
+  ) async {
+    final box = outbox;
+    if (!textEnabled || box is! AccountStores) return null;
+    return box.pendingText(cid, peer);
+  }
+
+  Future<JsonMap> sendText({
+    required String conversationId,
+    required String peerId,
+    required String clientId,
+    required Future<List<ClaimedDeviceKey>> Function() claim,
+    required E2eePayload payload,
+    String? replyToId,
+  }) {
+    if (payload.type != 'text') throw const E2eeException('TEXT_REQUIRED');
+    return _text(
+      conversationId,
+      peerId,
+      clientId,
+      replyToId,
+      () async =>
+          _seal(peerId, await claim(), payload, clientId, replyToId: replyToId),
+    );
+  }
+
+  Future<JsonMap> retryText(
+    String cid,
+    String peer,
+    String id,
+    String? replyToId,
+  ) => _text(
+    cid,
+    peer,
+    id,
+    replyToId,
+    () => throw const E2eeException('OUTBOX_MISSING'),
+  );
+
+  Future<JsonMap> _text(
+    String cid,
+    String peer,
+    String id,
+    String? replyToId,
+    Future<JsonMap> Function() build,
+  ) {
+    if (!textEnabled ||
+        peer.isEmpty ||
+        (engine is AccountEngine && outbox is! AccountStores)) {
+      throw const E2eeException('PRIVATE_SEND_DISABLED');
+    }
+    return _send(
+      '/api/conversations/${safePathId(cid)}/messages',
+      jsonEncode(['text', cid, peer, replyToId]),
+      id,
+      build,
+    );
+  }
+
   Future<JsonMap> requestMessage({
     required String userId,
     required List<ClaimedDeviceKey> peerKeys,

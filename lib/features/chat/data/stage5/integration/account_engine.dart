@@ -79,6 +79,14 @@ final class AccountEngine implements E2eeEngine {
       _guard(() => _delegate.trustIdentity(p, d, e));
   Future<void> observePeerKeys(String p, List<ClaimedDeviceKey> keys) =>
       _guard(() => _delegate.observePeerKeys(p, keys));
+  Future<void> reviewPeer(String peer) => _guard(() async {
+    try {
+      await _currentRecipients(peer);
+    } on OlmFailure catch (e) {
+      throw E2eeException(e.code);
+    }
+  });
+
   // Re-check current keys even on a saved outbox retry. Never re-encrypt a
   // stale record. A directory lookup must not claim or consume prekeys.
   Future<List<PeerDevice>> _currentRecipients(String peer) async {

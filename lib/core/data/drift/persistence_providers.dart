@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show GeneratedDatabase;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -5,9 +6,12 @@ import '../../../features/announcements/state/announcement_controller.dart';
 import '../../../features/auth/session.dart';
 import '../../../features/chat/data/e2ee_engine.dart';
 import '../../../features/chat/data/stage5/integration/host_events.dart';
+import '../../../features/chat/data/stage5/integration/device_directory.dart';
+import '../../../features/chat/data/stage5/integration/database.dart';
 import '../../../features/chat/data/stage5/integration/providers.dart';
 import '../../../features/chat/data/stage5/integration/runtime.dart';
 import '../../../features/chat/data/stage5/legacy_sse_projection.dart';
+import '../../../features/chat/data/stage5/juggle_mobile_sdk_port.dart';
 import '../../../features/chat/state/chat_controller.dart';
 import '../../../features/settings/data/settings_repository.dart';
 import '../app_database.dart';
@@ -77,6 +81,16 @@ List<Override> productionPersistenceOverrides() => [
   ),
 ];
 
+final class _SessionDatabase implements Stage5DatabaseOwner {
+  final DriftAppDatabase db;
+  _SessionDatabase(this.db);
+  @override
+  Future<T> withStage5Database<T>(
+    String id,
+    Future<T> Function(GeneratedDatabase) action,
+  ) => db.withActiveStage5Database(id, action);
+}
+
 List<Override> stage5ProductionOverrides({Stage5Services? services}) => [
   ...productionPersistenceOverrides(),
   stage5AccountIdProvider.overrideWith((ref) {
@@ -91,7 +105,7 @@ List<Override> stage5ProductionOverrides({Stage5Services? services}) => [
     return id;
   }),
   stage5OwnerProvider.overrideWith(
-    (ref) => ref.watch(driftAppDatabaseProvider),
+    (ref) => _SessionDatabase(ref.watch(driftAppDatabaseProvider)),
   ),
   stage5EventFactoriesProvider.overrideWithValue(hostEvents),
   stage5ServicesProvider.overrideWith(
@@ -101,8 +115,18 @@ List<Override> stage5ProductionOverrides({Stage5Services? services}) => [
       keyId: services?.keyId,
       attachmentPaths: services?.attachmentPaths,
       mobileContractVerified: services?.mobileContractVerified ?? false,
-      mobileCredentials: services?.mobileCredentials,
-      directConversationId: services?.directConversationId,
+      mobileCredentials:
+          services?.mobileCredentials ?? MobileJimCredentials.fromHost,
+      directConversationId:
+          services?.directConversationId ??
+          (peer) {
+            if (peer.isEmpty) return null;
+            final matches = ref
+                .read(chatControllerProvider)
+                .conversations
+                .where((c) => c.isE2ee && c.peerId == peer);
+            return matches.length == 1 ? matches.single.id : null;
+          },
       push: services?.push,
       secure:
           services?.secure ??
@@ -123,10 +147,11 @@ List<Override> stage5ProductionOverrides({Stage5Services? services}) => [
             if (ref.read(stage5AccountIdProvider) != account) {
               throw const E2eeException('ACCOUNT_CLOSED');
             }
-            final rows = await ref
-                .read(e2eeKeysRepositoryProvider)
-                .peerDevices(peer);
-            return rows.map(ClaimedDeviceKey.fromJson).toList(growable: false);
+            final directory = ref.read(deviceDirectoryProvider);
+            if (directory == null || directory.account != account) {
+              throw const E2eeException('ACCOUNT_CLOSED');
+            }
+            return directory.freshPeer(peer);
           },
       classify:
           services?.classify ??
@@ -146,7 +171,16 @@ List<Override> stage5ProductionOverrides({Stage5Services? services}) => [
     return account.engine;
   }),
   beforeLogoutProvider.overrideWith(
-    (ref) =>
-        () => stopStage5BeforeLogout(ref),
+    (ref) => () async {
+      final id = ref.read(stage5AccountIdProvider);
+      if (id == null) return;
+      final db = ref.read(driftAppDatabaseProvider);
+      ref.read(deviceDirectoryProvider)?.close();
+      try {
+        await stopStage5BeforeLogout(ref);
+      } finally {
+        await db.endStage5Session(id);
+      }
+    },
   ),
 ];

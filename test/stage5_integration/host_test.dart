@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:client/core/data/drift/db_key_store.dart';
+import 'package:client/core/data/drift/drift_app_database.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -128,6 +131,23 @@ void main() {
     expect(c.read(stage5PushProvider), isNull);
     expect(c.read(privateCiphertextClientProvider), isNull);
     final client = c.read(stage5AccountProvider)!.privateClient;
+    expect(client.textEnabled, isFalse);
+    expect(
+      () => client.sendText(
+        conversationId: 'dm',
+        peerId: '2',
+        clientId: 'cid',
+        payload: const E2eePayload.text('synthetic'),
+        claim: () => fail('must not claim when disabled'),
+      ),
+      throwsA(
+        isA<E2eeException>().having(
+          (e) => e.code,
+          'code',
+          'PRIVATE_SEND_DISABLED',
+        ),
+      ),
+    );
     expect(client.flags.messageRequests, isFalse);
     expect(client.flags.encryptedForwards, isFalse);
     expect(client.flags.encryptedAttachments, isFalse);
@@ -226,6 +246,8 @@ void main() {
   test(
     'Provider attaches a single filtered stream to the real controller',
     () async {
+      final directory = await Directory.systemTemp.createTemp('vexo-logout-');
+      addTearDown(() => directory.delete(recursive: true));
       final bus = ProbeBus();
       final session = _Session();
       final c = ProviderContainer(
@@ -234,6 +256,12 @@ void main() {
             services: const Stage5Services(flags: Stage5Flags(sse: true)),
           ),
           sessionProvider.overrideWith(() => session),
+          driftAppDatabaseProvider.overrideWithValue(
+            DriftAppDatabase(
+              keyStore: InMemoryDbKeyStore(),
+              directory: () async => directory,
+            ),
+          ),
           stage5EventsClientProvider.overrideWithValue(bus),
         ],
       );

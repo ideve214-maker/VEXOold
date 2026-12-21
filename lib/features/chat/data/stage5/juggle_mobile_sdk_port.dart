@@ -1,21 +1,46 @@
-import '../chat_dto.dart';
 import 'dart:async';
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:juggle_im/juggle_im.dart';
 import 'package:juggle_im/juggle_const.dart';
 import 'package:juggle_im/model/connection_listener.dart';
+import 'package:juggle_im/model/init_config.dart';
 import 'package:juggle_im/model/message.dart';
+import '../chat_dto.dart';
+import 'ciphertext_transport.dart';
 import 'jim_event_projection.dart';
 import 'juggle_native_port.dart';
+import 'olm_state_store.dart';
 
 final class MobileJimCredentials {
   final String appKey, token;
   final List<String> servers;
   const MobileJimCredentials(this.appKey, this.token, this.servers);
+  factory MobileJimCredentials.fromHost(ImCredentials credentials) =>
+      MobileJimCredentials(credentials.appKey, credentials.token, [
+        credentials.wsUrl,
+      ]);
+
+  void validate() {
+    if (appKey.trim().isEmpty ||
+        token.isEmpty ||
+        token.contains(RegExp(r'\s')) ||
+        servers.isEmpty) {
+      throw StateError('IM_CREDENTIALS_INVALID');
+    }
+    for (final server in servers) {
+      // No path/query credentials. Do not translate a vendor wss URL to HTTPS.
+      if ((server != VexoCiphertextTransport.origin &&
+              server != '${VexoCiphertextTransport.origin}/') ||
+          server.contains(token)) {
+        throw StateError('IM_SERVER_NOT_HTTPS');
+      }
+    }
+  }
 }
 
-/// SDK calls checked against juggle_im 0.10.72 archive. Exact VEXO content
-/// registration and SDK persistence/log behavior still require device validation.
+/// juggle_im 0.10.72 has a process-wide singleton and global message callbacks.
+/// TODO iOS JuggleIMFlutterWrapper.m disconnect omits result(nil). Keep closed
+/// until the plugin acknowledges disconnect and the native contract is verified.
 final class MobileJuggleSdkPort
     implements JuggleNativePort, ConnectionListener {
   final MobileJimCredentials Function(ImCredentials) mapCredentials;
@@ -24,7 +49,9 @@ final class MobileJuggleSdkPort
   static MobileJuggleSdkPort? _owner;
   final _sdk = JuggleIm.instance;
   final _events = StreamController<JimEventProjection>.broadcast();
-  bool _active = false;
+  final _queue = SerialQueue();
+  bool _active = false, _disposed = false;
+  int _epoch = 0;
   MobileJuggleSdkPort({
     required this.mapCredentials,
     required this.projectEncrypted,
@@ -32,52 +59,59 @@ final class MobileJuggleSdkPort
   });
   @override
   Stream<JimEventProjection> get events => _events.stream;
+  void _receive(Message message) => _project(message, false);
+  void _recall(Message message) => _project(message, true);
+
   @override
-  Future<void> connect(ImCredentials credentials) async {
-    if (!verified || (!Platform.isAndroid && !Platform.isIOS)) {
-      throw StateError('JUGGLE_MOBILE_SDK_NOT_VERIFIED');
-    }
-    if (_owner != null && _owner != this) {
-      throw StateError('JUGGLE_SDK_ALREADY_OWNED');
-    }
-    final c = mapCredentials(credentials);
-    if (c.appKey.isEmpty || c.token.isEmpty || c.servers.isEmpty) {
-      throw StateError('IM_CREDENTIALS_INVALID');
-    }
-    for (final server in c.servers) {
-      final uri = Uri.tryParse(server);
-      // Only TLS. Vendor may require server host instead of URL; confirm before enabling.
-      if (uri == null ||
-          (uri.scheme != 'https' && uri.scheme != 'wss') ||
-          uri.host.isEmpty ||
-          uri.userInfo.isNotEmpty ||
-          uri.hasQuery ||
-          uri.hasFragment) {
-        throw StateError('IM_SERVER_NOT_TLS');
+  Future<void> connect(ImCredentials credentials) {
+    final epoch = _epoch;
+    return _queue.run(() async {
+      void check() {
+        if (!verified ||
+            _disposed ||
+            epoch != _epoch ||
+            kIsWeb ||
+            defaultTargetPlatform != TargetPlatform.android) {
+          throw StateError('JUGGLE_MOBILE_SDK_NOT_VERIFIED');
+        }
       }
-    }
-    _owner = this;
-    _active = true;
-    try {
-      await _sdk.setServers(c.servers);
-      await _sdk.init(c.appKey);
-      _sdk.addConnectionListener('vexo-stage5', this);
-      _sdk.onMessageReceive = (message) => _project(message, false);
-      _sdk.onMessageRecall = (message) => _project(message, true);
-      await _sdk.connect(c.token);
-    } catch (_) {
+
+      check();
+      if (_owner != null ||
+          _sdk.onMessageReceive != null ||
+          _sdk.onMessageRecall != null) {
+        throw StateError('JUGGLE_SDK_ALREADY_OWNED');
+      }
+      final c = mapCredentials(credentials)..validate();
+      _owner = this;
       try {
-        await disconnect();
-      } catch (_) {}
-      throw StateError('JUGGLE_CONNECT_FAILED');
-    }
+        await _sdk.setServers(c.servers).timeout(const Duration(seconds: 10));
+        check();
+        final config = InitConfig()
+          ..logConfig = (LogConfig()
+            ..consoleLevel = LogLevel.none
+            ..writeLevel = LogLevel.none);
+        await _sdk.init(c.appKey, config).timeout(const Duration(seconds: 10));
+        check();
+        if (_sdk.onMessageReceive != null || _sdk.onMessageRecall != null) {
+          throw StateError('JUGGLE_CALLBACK_BUSY');
+        }
+        _sdk.addConnectionListener('vexo-stage5', this);
+        _sdk.onMessageReceive = _receive;
+        _sdk.onMessageRecall = _recall;
+        _active = true;
+        await _sdk.connect(c.token).timeout(const Duration(seconds: 10));
+        check();
+      } catch (_) {
+        await _disconnect();
+        throw StateError('JUGGLE_CONNECT_FAILED');
+      }
+    });
   }
 
   void _project(Message message, bool recall) {
     if (!_active) return;
     try {
-      // TODO exact custom content code/encoding from production synthetic sample.
-      // Return null for any unverified/plain private content. Never log message.
       final projected = projectEncrypted(message, recall);
       if (projected != null) _events.add(projected);
     } catch (_) {
@@ -101,23 +135,33 @@ final class MobileJuggleSdkPort
   @override
   void onDbClose() {}
   @override
-  Future<void> disconnect() async {
+  Future<void> disconnect() {
+    ++_epoch;
+    _active = false;
+    return _queue.run(_disconnect);
+  }
+
+  Future<void> _disconnect() async {
     if (_owner != this) return;
     _active = false;
     _sdk.removeConnectionListener('vexo-stage5');
-    _sdk.onMessageReceive = null;
-    _sdk.onMessageRecall = null;
+    if (_sdk.onMessageReceive == _receive) _sdk.onMessageReceive = null;
+    if (_sdk.onMessageRecall == _recall) _sdk.onMessageRecall = null;
     try {
-      await _sdk.disconnect(false);
-    } catch (_) {
-      throw StateError('JUGGLE_DISCONNECT_FAILED');
-    } finally {
+      await _sdk.disconnect(false).timeout(const Duration(seconds: 10));
       _owner = null;
+    } catch (_) {
+      // An unconfirmed disconnect cannot transfer SDK ownership to another login.
+      throw StateError('JUGGLE_DISCONNECT_FAILED');
     }
   }
 
   Future<void> dispose() async {
-    await disconnect();
-    await _events.close();
+    _disposed = true;
+    try {
+      await disconnect();
+    } finally {
+      await _events.close();
+    }
   }
 }

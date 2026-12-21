@@ -149,13 +149,39 @@ void main() {
         ),
       );
       await expectLater(db.clearAccount('a'), throwsA(anything));
+      await expectLater(db.endStage5Session('a'), throwsA(anything));
       expect(await a.read('a'), 's');
       expect(await db.getKv('a', 'old'), {'v': 1});
       await db.withStage5Database(
         'a',
         (handle) => handle.customStatement('DROP TRIGGER block_erase'),
       );
+      await db.endStage5Session('a');
+      await db.withStage5Database('a', (handle) async {
+        for (final name in [
+          'olm_state',
+          'olm_receipt',
+          'private_outbox',
+          'push_seen',
+        ]) {
+          expect(
+            await handle.customSelect('SELECT * FROM vexo_$name').get(),
+            isEmpty,
+          );
+        }
+      });
+      expect(await b.read('b'), 'other');
+      expect(await db.getKv('a', 'old'), {'v': 1});
+      final active = AccountStores(
+        'a',
+        db.withActiveStage5Database,
+        () => true,
+      );
+      expect(await active.read('a'), 's');
+      expect(await active.readReceipt('a', 'r'), isNull);
+      await db.endStage5Session('a');
       await db.clearAccount('a');
+      expect(await active.read('a'), isNull);
       expect(await db.getKv('a', 'old'), isNull);
       expect(await a.read('a'), isNull);
       expect(await a.readReceipt('a', 'r'), isNull);

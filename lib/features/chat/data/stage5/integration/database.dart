@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:drift/drift.dart';
 import '../../../../notifications/data/stage5/drift_push_dedup.dart';
 import '../../../../notifications/data/stage5/push_contract.dart';
@@ -62,8 +63,8 @@ MigrationStrategy stage5Migration(GeneratedDatabase db) => MigrationStrategy(
   },
 );
 
-/// Only call from explicit account erasure inside the existing file's transaction.
-/// Never use for routine logout, key loss, migration failure or cache eviction.
+/// Only inside an account transaction, after parking sealed state for logout
+/// or for explicit erasure. Never use for key loss or migration failure.
 Future<void> eraseStage5Tables(GeneratedDatabase db) async {
   for (final name in _tables) {
     await db.customStatement('DELETE FROM $name');
@@ -228,6 +229,44 @@ final class AccountStores
   @override
   Future<void> markAcknowledged(String id) =>
       _use((db) => DriftCiphertextOutbox(db, account).markAcknowledged(id));
+  Future<PreparedCiphertextRequest?> pendingText(
+    String cid,
+    String peer,
+  ) => _use((db) async {
+    final rows = await db
+        .customSelect(
+          'SELECT wire_request FROM vexo_private_outbox WHERE account_id=? AND acknowledged=0 ORDER BY rowid',
+          variables: [Variable<String>(account)],
+        )
+        .get();
+    for (final row in rows) {
+      final request = PreparedCiphertextRequest.decode(
+        row.read<String>('wire_request'),
+      );
+      final scope = jsonDecode(request.scope);
+      if (scope is List &&
+          scope.length == 4 &&
+          scope.first == 'text' &&
+          scope[1] == cid &&
+          scope[2] == peer) {
+        return request;
+      }
+    }
+    return null;
+  });
+
+  Future<void> completeText(PreparedCiphertextRequest sent) => _use((db) async {
+    final count = await db.customUpdate(
+      'DELETE FROM vexo_private_outbox WHERE account_id=? AND client_id=? AND wire_request=?',
+      variables: [
+        Variable<String>(account),
+        Variable<String>(sent.clientId),
+        Variable<String>(sent.encode()),
+      ],
+    );
+    if (count != 1) throw const OlmFailure('OUTBOX_CONFLICT');
+  });
+
   @override
   Future<bool> claim(String binding, String id, String purpose) {
     if (binding != pushBinding || binding.isEmpty) {

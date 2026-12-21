@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +9,7 @@ import '../profile/profile_widgets.dart';
 import 'chat_widgets.dart';
 import 'data/chat_dto.dart';
 import 'data/e2ee_engine.dart';
+import 'data/stage5/integration/account_engine.dart';
 import 'state/chat_controller.dart';
 
 /// 会话详情（阶段5 页面层）。
@@ -59,7 +61,8 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   bool _sending = false;
-  String? _sendError;
+  String? _sendError, _pending, _failedInput;
+  int _view = 0;
   ChatMessage? _replyTo;
 
   @override
@@ -74,6 +77,9 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
   void didUpdateWidget(ChatDetailView old) {
     super.didUpdateWidget(old);
     if (old.conversationId != widget.conversationId) {
+      _view++;
+      _sending = false;
+      _pending = _failedInput = null;
       _input.clear();
       _replyTo = null;
       _sendError = null;
@@ -92,13 +98,59 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
     if (!mounted) return;
     if (ref.read(sessionProvider).phase == SessionPhase.preview) return;
     final controller = ref.read(chatControllerProvider);
-    controller.setOpenConversation(widget.conversationId);
-    if (controller.conversationById(widget.conversationId) == null) {
-      await controller.loadConversation(widget.conversationId);
+    final cid = widget.conversationId, view = _view;
+    controller.setOpenConversation(cid);
+    if (controller.conversationById(cid) == null) {
+      await controller.loadConversation(cid);
     }
-    await controller.loadMessages(widget.conversationId);
-    await controller.markRead(widget.conversationId);
-    _jumpToBottom();
+    if (!_current(controller, view)) return;
+    final conv = controller.conversationById(cid);
+    if (conv != null && conv.isE2ee) {
+      unawaited(_review(conv));
+      unawaited(_readPending(controller, view));
+    }
+    await controller.loadMessages(cid);
+    if (!_current(controller, view)) return;
+    await controller.markRead(cid);
+    if (_current(controller, view)) _jumpToBottom();
+  }
+
+  bool _current(ChatController c, int view) =>
+      mounted &&
+      view == _view &&
+      identical(c, ref.read(chatControllerProvider));
+
+  Future<void> _review(Conversation c, {bool manual = false}) async {
+    final engine = ref.read(e2eeEngineProvider);
+    final peer = c.peerId;
+    if (engine is! AccountEngine || peer == null || !c.isE2ee) return;
+    final view = _view;
+    var message = '设备身份与已信任记录一致';
+    try {
+      await engine.reviewPeer(peer);
+    } catch (e) {
+      if (e is E2eeException && e.code == 'IDENTITY_CONFIRMATION_REQUIRED') {
+        return; // Stage5Boot displays the explicit safety-number review.
+      }
+      message = '设备身份暂无法核对';
+    }
+    if (manual &&
+        mounted &&
+        _view == view &&
+        identical(engine, ref.read(e2eeEngineProvider))) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _readPending(ChatController controller, int view) async {
+    try {
+      final id = await controller.pendingTextId(widget.conversationId);
+      if (_current(controller, view)) setState(() => _pending = id);
+    } catch (_) {
+      if (_current(controller, view)) setState(() => _sendError = '无法读取待发送密文');
+    }
   }
 
   void _jumpToBottom() {
@@ -109,18 +161,20 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
     });
   }
 
-  bool get _e2eeReady => ref.read(e2eeEngineProvider) is! UnavailableE2eeEngine;
-
-  Future<void> _send(Conversation conv) async {
+  Future<void> _send(Conversation conv, {bool retry = false}) async {
     final text = _input.text.trim();
-    if (text.isEmpty || _sending) return;
+    final id = _pending;
+    if (_sending || (retry ? id == null : text.isEmpty)) return;
     final controller = ref.read(chatControllerProvider);
+    final view = _view;
     setState(() {
       _sending = true;
       _sendError = null;
     });
     try {
-      if (conv.isE2ee) {
+      if (retry) {
+        await controller.retryPrivateText(conv.id, id!);
+      } else if (conv.isE2ee) {
         await controller.sendDmPayload(
           conv.id,
           E2eePayload.text(text),
@@ -129,14 +183,26 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
       } else {
         await controller.sendGroupText(conv.id, text, replyToId: _replyTo?.id);
       }
-      _input.clear();
-      setState(() => _replyTo = null);
+      if (!_current(controller, view)) return;
+      if (!retry || _failedInput == text) {
+        _input.clear();
+        _replyTo = null;
+      }
+      _failedInput = null;
       _jumpToBottom();
     } catch (e) {
-      // 失败保留输入内容，只显示事实错误。
-      setState(() => _sendError = '发送失败');
+      if (!_current(controller, view)) return;
+      _sendError =
+          e is E2eeException && e.code == 'IDENTITY_CONFIRMATION_REQUIRED'
+          ? '请先核对设备身份，确认后再发送'
+          : '发送失败';
+      if (conv.isE2ee && !retry && id == null) _failedInput = text;
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (conv.isE2ee && _current(controller, view)) {
+        await _readPending(controller, view);
+        if (_pending == null) _failedInput = null;
+      }
+      if (_current(controller, view)) setState(() => _sending = false);
     }
   }
 
@@ -146,7 +212,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
     final conv = controller.conversationById(widget.conversationId);
     final title = conv?.titleFor(controller.accountId) ?? '会话';
     final messages = controller.messagesOf(widget.conversationId);
-    final dmBlocked = (conv?.isE2ee ?? false) && !_e2eeReady;
+    final dmBlocked = (conv?.isE2ee ?? false) && !controller.canSendPrivateText;
 
     return Scaffold(
       appBar: AppBar(
@@ -168,6 +234,14 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
           ],
         ),
         actions: [
+          if (conv != null &&
+              conv.isE2ee &&
+              ref.watch(e2eeEngineProvider) is AccountEngine)
+            IconButton(
+              tooltip: '核对设备身份',
+              icon: const Icon(Icons.shield_outlined),
+              onPressed: () => _review(conv, manual: true),
+            ),
           IconButton(
             icon: const Icon(Icons.more_horiz),
             tooltip: '会话信息',
@@ -226,6 +300,12 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
                 onClose: () => setState(() => _replyTo = null),
               ),
             if (_sendError != null) _FactBar(text: _sendError!),
+            if (_pending != null && conv != null && conv.isE2ee && !dmBlocked)
+              TextButton.icon(
+                onPressed: _sending ? null : () => _send(conv, retry: true),
+                icon: const Icon(Icons.refresh),
+                label: const Text('有私聊消息未确认，重试原密文'),
+              ),
             _Composer(
               input: _input,
               enabled: conv != null && !dmBlocked && !_sending,
@@ -233,7 +313,14 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
               onChanged: (_) {
                 if (conv != null) controller.sendTyping(conv.id);
               },
-              onSend: conv == null ? null : () => _send(conv),
+              onSend: conv == null
+                  ? null
+                  : () => _send(
+                      conv,
+                      retry:
+                          _pending != null &&
+                          _input.text.trim() == _failedInput,
+                    ),
             ),
           ],
         ),

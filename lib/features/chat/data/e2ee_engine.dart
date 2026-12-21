@@ -521,12 +521,13 @@ class HttpE2eeKeysRepository implements E2eeKeysRepository {
     return reply.json;
   }
 
-  List<Map<String, dynamic>> _listOf(Object? v) => v is List
-      ? [
-          for (final e in v)
-            if (e is Map) Map<String, dynamic>.from(e),
-        ]
-      : const [];
+  List<Map<String, dynamic>> _listOf(Object? v) {
+    // Never silently drop a malformed device and encrypt for a subset.
+    if (v is! List || v.any((row) => row is! Map)) {
+      throw const E2eeException('INVALID_DEVICE_DIRECTORY');
+    }
+    return [for (final row in v) Map<String, dynamic>.from(row as Map)];
+  }
 
   @override
   Future<List<Map<String, dynamic>>> myDevices({CancelToken? cancel}) async {

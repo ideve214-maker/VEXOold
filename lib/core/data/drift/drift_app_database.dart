@@ -79,6 +79,50 @@ class DriftAppDatabase
     return action(await _touch(accountId));
   });
 
+  // Preserve only the already sealed Olm state in the same SQLCipher file.
+  // Move, never copy/overwrite. Conflicts abort the whole transaction.
+  static const _parked = 'stage5:sealed-session';
+  Future<void> endStage5Session(String id) => _run(() async {
+    if (id.isEmpty || !requireCipher) throw StateError('SQLCIPHER_REQUIRED');
+    if (!_open.containsKey(id) && !await (await _fileFor(id)).exists()) return;
+    final db = await _touch(id);
+    try {
+      await db.transaction(() async {
+        await db.customStatement(
+          'INSERT INTO kv_entries(key,json) SELECT ?,sealed_blob FROM vexo_olm_state WHERE account_id=?',
+          [_parked, id],
+        );
+        await eraseStage5Tables(db);
+      });
+    } finally {
+      await closeAccount(id);
+    }
+  });
+
+  Future<T> withActiveStage5Database<T>(
+    String id,
+    Future<T> Function(GeneratedDatabase db) action,
+  ) => withStage5Database(id, (db) async {
+    final parked = await db
+        .customSelect(
+          'SELECT 1 FROM kv_entries WHERE key=?',
+          variables: [Variable<String>(_parked)],
+        )
+        .getSingleOrNull();
+    if (parked != null) {
+      await db.transaction(() async {
+        await db.customStatement(
+          'INSERT INTO vexo_olm_state(account_id,sealed_blob) SELECT ?,json FROM kv_entries WHERE key=?',
+          [id, _parked],
+        );
+        await db.customStatement('DELETE FROM kv_entries WHERE key=?', [
+          _parked,
+        ]);
+      });
+    }
+    return action(db);
+  });
+
   static Future<void> _ensureAndroidCipher() async {
     if (_androidCipherReady || !Platform.isAndroid) return;
     await applyWorkaroundToOpenSqlCipherOnOldAndroidVersions();
@@ -459,6 +503,7 @@ class DriftAppDatabase
   @override
   Future<void> putKv(String accountId, String key, Map<String, dynamic> json) =>
       _run(() async {
+        if (key == _parked) throw StateError('RESERVED_KEY');
         final db = await _touch(accountId);
         await db
             .into(db.kvEntries)
@@ -471,6 +516,7 @@ class DriftAppDatabase
   @override
   Future<Map<String, dynamic>?> getKv(String accountId, String key) =>
       _run(() async {
+        if (key == _parked) throw StateError('RESERVED_KEY');
         final db = await _touch(accountId);
         final row = await (db.select(
           db.kvEntries,
@@ -480,6 +526,7 @@ class DriftAppDatabase
 
   @override
   Future<void> deleteKv(String accountId, String key) => _run(() async {
+    if (key == _parked) throw StateError('RESERVED_KEY');
     final db = await _touch(accountId);
     await (db.delete(db.kvEntries)..where((t) => t.key.equals(key))).go();
   });

@@ -35,6 +35,29 @@ class _DropFirst implements CiphertextTransport {
   }
 }
 
+class _TextTransport implements CiphertextTransport {
+  final AccountStores stores;
+  _TextTransport(this.stores);
+  final posts = <String>[];
+  @override
+  Future<JsonMap> post(String path, JsonMap body) async {
+    check(path == '/api/conversations/c1/messages');
+    final saved = await stores.find('text-id');
+    check(saved != null && jsonEncode(saved.body) == jsonEncode(body));
+    posts.add(jsonEncode(body));
+    if (posts.length == 1) throw StateError('TIMEOUT');
+    return {
+      'message': {
+        ...body,
+        'id': 'm',
+        'conversationId': 'c1',
+        if (posts.length == 2) 'clientId': 'wrong',
+        if (posts.length == 3) 'ciphertext': 'wrong',
+      },
+    };
+  }
+}
+
 Future<void> runNativeProbe(String path) async {
   if (!File(path).isAbsolute || !File(path).existsSync()) {
     throw StateError('NATIVE_PATH_REQUIRED');
@@ -166,6 +189,48 @@ Future<void> runNativeProbe(String path) async {
       committed != original &&
           (await receive()).toPlainJson()['text'] == marker &&
           await sb.read('b') == committed,
+    );
+    final transport = _TextTransport(sa);
+    PrivateCiphertextClient reconnect() => PrivateCiphertextClient(
+      alice,
+      transport,
+      outbox: sa,
+      textEnabled: true,
+    );
+    var claims = 0;
+    Future<JsonMap> text() => reconnect().sendText(
+      conversationId: 'c1',
+      peerId: 'b',
+      clientId: 'text-id',
+      replyToId: 'r',
+      claim: () async {
+        claims++;
+        return [originalTarget];
+      },
+      payload: E2eePayload.text(marker),
+    );
+    await rejected(text);
+    final advanced = await sa.read('a');
+    check(advanced != after && transport.posts.length == 1);
+    check((await sa.pendingText('c1', 'b'))?.clientId == 'text-id');
+    check(await sa.pendingText('c1', 'other') == null);
+    await rejected(text);
+    check(claims == 1 && transport.posts.length == 2);
+    Future<JsonMap> retry() => reconnect().retryText('c1', 'b', 'text-id', 'r');
+    await rejected(() => reconnect().retryText('c1', 'b', 'text-id', 'wrong'));
+    directory['b'] = directory['a']!;
+    await rejected(retry);
+    check(transport.posts.length == 2);
+    directory['b'] = originalTarget;
+    await rejected(retry);
+    check(await sa.find('text-id') != null);
+    await retry();
+    check(await sa.find('text-id') == null && await sa.read('a') == advanced);
+    await rejected(retry);
+    check(
+      transport.posts.length == 4 &&
+          transport.posts.toSet().length == 1 &&
+          !transport.posts.first.contains(marker),
     );
     stdout.writeln(
       'PASS real FRB + SQLCipher: explicit trust, invalid import, send/receipt abort, byte-identical retry, decrypt and replay',

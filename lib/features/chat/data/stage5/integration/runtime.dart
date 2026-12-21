@@ -136,6 +136,7 @@ final class Stage5Account {
       engine,
       http,
       outbox: stores,
+      textEnabled: allow,
       flags: PrivateFeatureFlags(
         messageRequests: allow && f.private.messageRequests,
         encryptedForwards: allow && f.private.encryptedForwards,

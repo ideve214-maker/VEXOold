@@ -395,8 +395,38 @@ class ChatController extends ChangeNotifier {
     return true;
   }
 
-  /// 发送私聊明文包：claim → encrypt → 密文发送。
-  /// 任一步失败抛错且不发任何请求（fail closed）。
+  bool get canSendPrivateText => !_disposed && _private?.textEnabled == true;
+
+  Future<String?> pendingTextId(String cid) async {
+    final c = conversationById(cid);
+    if (!canSendPrivateText || c == null || !c.isE2ee || c.peerId == null) {
+      return null;
+    }
+    return (await _private!.pendingText(cid, c.peerId!))?.clientId;
+  }
+
+  Future<ChatMessage> retryPrivateText(String cid, String id) async {
+    final c = conversationById(cid);
+    if (!canSendPrivateText || c == null || !c.isE2ee || c.peerId == null) {
+      throw const E2eeException('PRIVATE_SEND_DISABLED');
+    }
+    final peer = c.peerId!;
+    final saved = await _private!.pendingText(cid, peer);
+    if (_disposed || saved == null || saved.clientId != id) {
+      throw const E2eeException('OUTBOX_MISSING');
+    }
+    final response = await _private.retryText(
+      cid,
+      peer,
+      id,
+      saved.body['replyToId'] as String?,
+    );
+    final sent = _sentDm(response, cid, id);
+    mergeMessage(cid, sent, countUnread: false);
+    return sent;
+  }
+
+  /// 文本先原子提交密文与棘轮。失败时仅显式重发已存的密文。
   Future<ChatMessage> sendDmPayload(
     String conversationId,
     E2eePayload payload, {
@@ -411,6 +441,30 @@ class ChatController extends ChangeNotifier {
     }
     if (payload.type == 'media') {
       throw const E2eeException('ENCRYPTED_ATTACHMENT_REQUIRED');
+    }
+    if (payload.type == 'text') {
+      if (!canSendPrivateText) {
+        throw const E2eeException('PRIVATE_SEND_DISABLED');
+      }
+      final id = _clientIdGen();
+      final response = await _private!.sendText(
+        conversationId: conversationId,
+        peerId: conv.peerId!,
+        clientId: id,
+        payload: payload,
+        replyToId: replyToId,
+        claim: () => _claim(conv.peerId!),
+      );
+      final sent = _sentDm(response, conversationId, id);
+      mergeMessage(conversationId, sent, countUnread: false);
+      try {
+        await clearDraft(conversationId);
+      } catch (_) {
+        // A confirmed message must never be sent again due to local draft IO.
+        _error = '消息已发送，草稿清理失败';
+        _notify();
+      }
+      return sent;
     }
     final peerKeys = await _claim(conv.peerId!);
     final envelope = await _e2ee.encrypt(
