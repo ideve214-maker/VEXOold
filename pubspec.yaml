@@ -39,5 +39,8 @@ dev_dependencies:
   flutter_lints: 5.0.0
   drift_dev: 2.31.0
   build_runner: 2.15.1
+dependency_overrides:
+  # volume_controller 3.4.4 uses Flutter 3.38 scene APIs; CI pins Flutter 3.35.7.
+  volume_controller: 3.4.1
 flutter:
   uses-material-design: true
