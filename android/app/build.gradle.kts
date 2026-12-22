@@ -58,6 +58,7 @@ android {
         release {
             // Preserve local flutter run --release. Never distribute the debug-signed build.
             signingConfig = signingConfigs.getByName(if (useVexoReleaseKey) "vexoRelease" else "debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 }
