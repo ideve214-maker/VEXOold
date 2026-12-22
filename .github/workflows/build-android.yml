@@ -5,6 +5,7 @@ on:
     branches: [vexo-native]
     paths:
       - .github/workflows/build-android.yml
+      - android/**
 permissions:
   contents: read
 jobs:
