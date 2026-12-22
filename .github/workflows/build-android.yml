@@ -1,0 +1,42 @@
+name: Build Android (arm64 test)
+on:
+  workflow_dispatch:
+  push:
+    branches: [vexo-native]
+    paths:
+      - .github/workflows/build-android.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.35.7
+          channel: stable
+      - uses: dtolnay/rust-toolchain@1.91.1
+      - name: Build Rust Olm bridge for Android ABIs
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          export ANDROID_MIN_API=24
+          bash scripts/build_android_rust.sh
+          ls -la android/app/src/main/jniLibs/*/libvexo_olm_bridge.so
+      - name: Build arm64 release APK (debug-signed test build)
+        run: |
+          flutter pub get
+          flutter build apk --release --split-per-abi --target-platform android-arm64 -PverifyVexoOlm=true
+          ls -la build/app/outputs/flutter-apk/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VEXO-native-android-arm64
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
