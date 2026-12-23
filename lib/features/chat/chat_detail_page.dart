@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/cd/cd_binding.dart';
+import '../../core/media/image_pick.dart';
 import '../../core/theme/vexo_theme.dart';
 import '../auth/session.dart';
 import '../profile/profile_widgets.dart';
@@ -206,6 +208,69 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
     }
   }
 
+  /// 图片发送：私聊走加密附件（绝不退回明文上传），群聊照套壳版
+  /// 78_chatbar cbSendMedia：POST /api/media 上传后发消息带 mediaId。
+  Future<void> _sendImage(Conversation conv) async {
+    if (_sending) return;
+    final controller = ref.read(chatControllerProvider);
+    if (conv.isE2ee && !controller.canSendPrivateAttachment) {
+      setState(() => _sendError = '加密附件未就绪，图片没有发出');
+      return;
+    }
+    final binding = conv.isE2ee ? null : ref.read(cdBindingProvider);
+    if (!conv.isE2ee && binding == null) {
+      setState(() => _sendError = '未登录，图片没有发出');
+      return;
+    }
+    final PickedImage? picked;
+    try {
+      picked = await pickImage();
+    } catch (_) {
+      if (mounted) setState(() => _sendError = '无法读取所选图片');
+      return;
+    }
+    if (picked == null || !mounted) return;
+    final view = _view;
+    setState(() {
+      _sending = true;
+      _sendError = null;
+    });
+    try {
+      if (conv.isE2ee) {
+        await controller.sendPrivateImage(
+          conv.id,
+          bytes: picked.bytes,
+          fileName: picked.name,
+          mime: picked.mime,
+          replyToId: _replyTo?.id,
+        );
+      } else {
+        final uploaded = await binding!.media.uploadBytes(
+          picked.bytes,
+          picked.name,
+          mime: picked.mime,
+        );
+        await controller.sendGroupText(
+          conv.id,
+          '',
+          mediaId: uploaded.id.toString(),
+          replyToId: _replyTo?.id,
+        );
+      }
+      if (!_current(controller, view)) return;
+      _replyTo = null;
+      _jumpToBottom();
+    } catch (e) {
+      if (!_current(controller, view)) return;
+      _sendError =
+          e is E2eeException && e.code == 'IDENTITY_CONFIRMATION_REQUIRED'
+          ? '请先核对设备身份，确认后再发送'
+          : '图片发送失败';
+    } finally {
+      if (_current(controller, view)) setState(() => _sending = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(chatControllerProvider);
@@ -313,6 +378,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
               onChanged: (_) {
                 if (conv != null) controller.sendTyping(conv.id);
               },
+              onPickImage: conv == null ? null : () => _sendImage(conv),
               onSend: conv == null
                   ? null
                   : () => _send(
@@ -372,6 +438,7 @@ class _Composer extends StatelessWidget {
     required this.hint,
     required this.onChanged,
     required this.onSend,
+    required this.onPickImage,
   });
 
   final TextEditingController input;
@@ -379,6 +446,7 @@ class _Composer extends StatelessWidget {
   final String hint;
   final ValueChanged<String> onChanged;
   final VoidCallback? onSend;
+  final VoidCallback? onPickImage;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -388,6 +456,11 @@ class _Composer extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          IconButton(
+            tooltip: '发送图片',
+            icon: const Icon(Icons.image_outlined),
+            onPressed: enabled ? onPickImage : null,
+          ),
           Expanded(
             child: TextField(
               controller: input,
