@@ -1,4 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +14,8 @@ import '../../core/media/image_pick.dart';
 import '../../core/theme/vexo_theme.dart';
 import '../auth/session.dart';
 import '../profile/profile_widgets.dart';
+import '../safety/data/safety_dto.dart';
+import '../safety/state/safety_controller.dart';
 import 'chat_widgets.dart';
 import 'data/chat_dto.dart';
 import 'data/e2ee_engine.dart';
@@ -66,6 +74,9 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
   String? _sendError, _pending, _failedInput;
   int _view = 0;
   ChatMessage? _replyTo;
+  final _recorder = AudioRecorder();
+  bool _recording = false;
+  DateTime? _recordStart;
 
   @override
   void initState() {
@@ -271,6 +282,221 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
     }
   }
 
+  Future<void> _sendBytes(
+    Conversation conv,
+    Uint8List bytes,
+    String name,
+    String mime,
+    String kind, {
+    int? durationMs,
+  }) async {
+    final controller = ref.read(chatControllerProvider);
+    if (conv.isE2ee && !controller.canSendPrivateAttachment) {
+      setState(() => _sendError = '加密附件未就绪，没有发出');
+      return;
+    }
+    final binding = conv.isE2ee ? null : ref.read(cdBindingProvider);
+    if (!conv.isE2ee && binding == null) {
+      setState(() => _sendError = '未登录，没有发出');
+      return;
+    }
+    final view = _view;
+    setState(() {
+      _sending = true;
+      _sendError = null;
+    });
+    try {
+      if (conv.isE2ee) {
+        await controller.sendPrivateMedia(
+          conv.id,
+          bytes: bytes,
+          fileName: name,
+          mime: mime,
+          kind: kind,
+          durationMs: durationMs,
+          replyToId: _replyTo?.id,
+        );
+      } else {
+        final up = await binding!.media.uploadBytes(bytes, name, mime: mime);
+        await controller.sendGroupText(
+          conv.id,
+          '',
+          mediaId: up.id.toString(),
+          replyToId: _replyTo?.id,
+        );
+      }
+      if (!_current(controller, view)) return;
+      _replyTo = null;
+      _jumpToBottom();
+    } catch (_) {
+      if (_current(controller, view)) setState(() => _sendError = '发送失败');
+    } finally {
+      if (_current(controller, view)) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _sendFile(Conversation conv) async {
+    if (_sending) return;
+    final r = await FilePicker.platform.pickFiles(withData: true);
+    final f = r?.files.singleOrNull;
+    if (f?.bytes == null || !mounted) return;
+    final ext = (f!.extension ?? '').toLowerCase();
+    final mime = switch (ext) {
+      'pdf' => 'application/pdf',
+      'txt' => 'text/plain',
+      'zip' => 'application/zip',
+      'mp3' => 'audio/mpeg',
+      'm4a' => 'audio/mp4',
+      'mp4' => 'video/mp4',
+      _ => 'application/octet-stream',
+    };
+    await _sendBytes(
+      conv,
+      f.bytes!,
+      f.name,
+      mime,
+      mime.startsWith('audio/')
+          ? 'audio'
+          : mime.startsWith('video/')
+          ? 'video'
+          : 'file',
+    );
+  }
+
+  Future<void> _toggleVoice(Conversation conv) async {
+    if (_recording) {
+      final path = await _recorder.stop();
+      final dur = _recordStart == null
+          ? null
+          : DateTime.now().difference(_recordStart!).inMilliseconds;
+      setState(() => _recording = false);
+      if (path == null || !mounted) return;
+      final bytes = await File(path).readAsBytes();
+      if (bytes.isEmpty) {
+        setState(() => _sendError = '录音为空');
+        return;
+      }
+      await _sendBytes(
+        conv,
+        bytes,
+        'voice.m4a',
+        'audio/mp4',
+        'audio',
+        durationMs: dur,
+      );
+      return;
+    }
+    if (!await _recorder.hasPermission()) {
+      if (mounted) setState(() => _sendError = '没有麦克风权限');
+      return;
+    }
+    final dir = await getTemporaryDirectory();
+    await _recorder.start(
+      const RecordConfig(encoder: AudioEncoder.aacLc),
+      path:
+          '${dir.path}/vexo_voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
+    );
+    setState(() {
+      _recording = true;
+      _recordStart = DateTime.now();
+      _sendError = null;
+    });
+  }
+
+  Future<void> _messageActions(Conversation conv, ChatMessage m) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (_) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: const Text('回复'),
+              onTap: () => Navigator.pop(context, 'reply'),
+            ),
+            if (!m.mine)
+              ListTile(
+                title: const Text('举报'),
+                onTap: () => Navigator.pop(context, 'report'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'reply') {
+      setState(() => _replyTo = m);
+      return;
+    }
+    var reason = ReportReason.spam;
+    final detail = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('举报消息'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RadioGroup<ReportReason>(
+                groupValue: reason,
+                onChanged: (v) => setLocal(() => reason = v ?? reason),
+                child: Column(
+                  children: [
+                    for (final r in ReportReason.values)
+                      RadioListTile<ReportReason>(
+                        value: r,
+                        title: Text(r.label),
+                      ),
+                  ],
+                ),
+              ),
+              TextField(
+                controller: detail,
+                maxLength: ReportInput.maxDetailLength,
+                decoration: const InputDecoration(labelText: '补充说明（选填）'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('提交举报'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) {
+      detail.dispose();
+      return;
+    }
+    // 只带消息 id 引用，绝不提交私聊明文副本。
+    final done = await ref
+        .read(safetyControllerProvider)
+        .submitReport(
+          ReportInput(
+            targetType: 'message',
+            targetId: m.id,
+            reason: reason,
+            detail: detail.text.trim(),
+            conversationId: conv.id,
+            targetUserId: m.authorId.isEmpty ? null : m.authorId,
+            messageIds: [m.id],
+          ),
+        );
+    detail.dispose();
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(done ? '举报已提交' : '举报提交失败')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = ref.watch(chatControllerProvider);
@@ -354,7 +580,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
                           showAuthor: conv.isGroup && !m.mine,
                           onLongPress: m.deleted
                               ? null
-                              : () => setState(() => _replyTo = m),
+                              : () => _messageActions(conv, m),
                         );
                       },
                     ),
@@ -379,6 +605,9 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
                 if (conv != null) controller.sendTyping(conv.id);
               },
               onPickImage: conv == null ? null : () => _sendImage(conv),
+              onPickFile: conv == null ? null : () => _sendFile(conv),
+              onVoice: conv == null ? null : () => _toggleVoice(conv),
+              recording: _recording,
               onSend: conv == null
                   ? null
                   : () => _send(
@@ -439,6 +668,9 @@ class _Composer extends StatelessWidget {
     required this.onChanged,
     required this.onSend,
     required this.onPickImage,
+    required this.onPickFile,
+    required this.onVoice,
+    required this.recording,
   });
 
   final TextEditingController input;
@@ -447,6 +679,9 @@ class _Composer extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback? onSend;
   final VoidCallback? onPickImage;
+  final VoidCallback? onPickFile;
+  final VoidCallback? onVoice;
+  final bool recording;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -460,6 +695,17 @@ class _Composer extends StatelessWidget {
             tooltip: '发送图片',
             icon: const Icon(Icons.image_outlined),
             onPressed: enabled ? onPickImage : null,
+          ),
+          IconButton(
+            tooltip: '发送文件',
+            icon: const Icon(Icons.attach_file),
+            onPressed: enabled ? onPickFile : null,
+          ),
+          IconButton(
+            tooltip: recording ? '停止并发送语音' : '录制语音',
+            icon: Icon(recording ? Icons.stop_circle : Icons.mic_none),
+            color: recording ? VexoColors.danger : null,
+            onPressed: enabled || recording ? onVoice : null,
           ),
           Expanded(
             child: TextField(
