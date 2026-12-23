@@ -14,7 +14,7 @@ class MediaRef {
   static MediaRef? parse(Object? value) {
     if (value is String) {
       if (value.isEmpty) return null;
-      final url = RegExp(r'^(https?:|blob:|data:|/|assets/)').hasMatch(value);
+      final url = RegExp(r'^(https?:|blob:|data:|/|assets/)').hasMatch(value) || value.contains('/');
       return MediaRef(
         id: url ? null : value,
         url: url ? value : null,
@@ -123,10 +123,15 @@ class MediaRepository {
   }
 
   Uri _safeUri(String raw) {
-    final uri = raw.startsWith('/api/')
-        ? Uri.parse('$cdOrigin$raw')
-        : Uri.parse(raw);
-    if (uri.scheme != 'https' ||
+    var v = raw.trim();
+    if (v.startsWith('//')) v = 'https:$v';
+    if (v.startsWith('http://47.239.0.90')) {
+      v = 'https://47.239.0.90${v.substring(16)}';
+    }
+    final uri = v.startsWith('https://') || v.startsWith('http://')
+        ? Uri.parse(v)
+        : Uri.parse('$cdOrigin${v.startsWith('/') ? v : '/$v'}');
+    if ((uri.scheme != 'https' && uri.scheme != 'http') ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
         uri.queryParameters.keys.any(
