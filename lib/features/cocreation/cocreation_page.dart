@@ -46,6 +46,56 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
     );
   }
 
+  Future<void> _search(String query) async {
+    if (!_signedIn) return;
+    final controller = ref.read(cocreationControllerProvider);
+    if (_tab == 0) {
+      await controller.loadExchange(
+        filter: controller.exchangeFilter.copyWith(query: query.trim()),
+      );
+    } else {
+      await controller.loadProjects(
+        filter: controller.projectFilter.copyWith(query: query.trim()),
+      );
+    }
+  }
+
+  Future<void> _setMine(bool mine) async {
+    if (!_signedIn) return;
+    final controller = ref.read(cocreationControllerProvider);
+    if (_tab == 0) {
+      await controller.loadExchange(
+        filter: controller.exchangeFilter.copyWith(mine: mine),
+      );
+    } else {
+      await controller.loadProjects(
+        filter: controller.projectFilter.copyWith(
+          mine: mine,
+          clearStatus: mine,
+        ),
+      );
+    }
+  }
+
+  Widget _matchBox(CocreationController controller) {
+    final match = controller.match!;
+    final String text;
+    if (match.need == 'post') {
+      text = '先发布你的技能交换，才能为你匹配。';
+    } else if (match.items.isEmpty) {
+      text = '暂时没有匹配的技能交换。';
+    } else {
+      text =
+          '为你找到 ${match.items.length} 条匹配'
+          '${match.isRuleFallback ? '（关键词匹配）' : ''}：'
+          '${match.items.map((i) => i.post.offers).where((o) => o.isNotEmpty).take(3).join('、')}';
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Text(text),
+    );
+  }
+
   Future<void> _setProjectStatus(ProjectStatus? status) async {
     if (!_signedIn) return;
     final controller = ref.read(cocreationControllerProvider);
@@ -58,6 +108,11 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(sessionProvider.select((s) => s.phase), (prev, next) {
+      if (next == SessionPhase.signedIn && prev != SessionPhase.signedIn) {
+        _load();
+      }
+    });
     final phase = ref.watch(sessionProvider).phase;
     final controller = ref.watch(cocreationControllerProvider);
     return Scaffold(
@@ -90,6 +145,29 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
                       selected: _tab,
                       onChanged: (i) => setState(() => _tab = i),
                     ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Text(
+                        _tab == 0
+                            ? '用你擅长的，交换你想学的'
+                            : '让想法，变成共同完成的事',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: TextField(
+                        decoration: InputDecoration(
+                          hintText: _tab == 0
+                              ? '搜索技能，例如 吉他、Python'
+                              : '搜索项目、技能',
+                          prefixIcon: const Icon(Icons.search),
+                          isDense: true,
+                        ),
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: _search,
+                      ),
+                    ),
                     const Divider(height: 1),
                     if (_tab == 0)
                       FilterChips<ExchangeCategory>(
@@ -112,6 +190,34 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
                         selected: controller.projectFilter.status,
                         onChanged: _setProjectStatus,
                       ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          FilterChip(
+                            label: Text(_tab == 0 ? '我发布的' : '我参与的'),
+                            selected: _tab == 0
+                                ? controller.exchangeFilter.mine
+                                : controller.projectFilter.mine,
+                            onSelected: _setMine,
+                          ),
+                          if (_tab == 0) ...[
+                            const SizedBox(width: 8),
+                            ActionChip(
+                              avatar: const Icon(Icons.auto_awesome, size: 16),
+                              label: Text(
+                                controller.matchBusy ? '匹配中…' : '为我匹配',
+                              ),
+                              onPressed: controller.matchBusy
+                                  ? null
+                                  : () => controller.loadMatch(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (_tab == 0 && controller.match != null)
+                      _matchBox(controller),
                     const Divider(height: 1),
                     Expanded(
                       child: _tab == 0
@@ -131,9 +237,26 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (items.isEmpty) {
-      return StateMessage(
-        text: controller.error != null ? '加载失败' : '暂无技能交换',
-        onRetry: controller.error != null ? _load : null,
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 120),
+            StateMessage(
+              text: controller.error != null
+                  ? '加载失败，下拉重试'
+                  : '还没有人发布，来做第一个吧',
+              onRetry: _load,
+            ),
+            Center(
+              child: FilledButton(
+                onPressed: () => context.push('/co/exchange/edit'),
+                child: const Text('发布技能交换'),
+              ),
+            ),
+          ],
+        ),
       );
     }
     return RefreshIndicator(
@@ -160,9 +283,26 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (items.isEmpty) {
-      return StateMessage(
-        text: controller.error != null ? '加载失败' : '暂无共创项目',
-        onRetry: controller.error != null ? _load : null,
+      return RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 120),
+            StateMessage(
+              text: controller.error != null
+                  ? '加载失败，下拉重试'
+                  : '还没有项目，发起一个吧',
+              onRetry: _load,
+            ),
+            Center(
+              child: FilledButton(
+                onPressed: () => context.push('/co/project/edit'),
+                child: const Text('发起项目'),
+              ),
+            ),
+          ],
+        ),
       );
     }
     return RefreshIndicator(
