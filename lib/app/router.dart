@@ -10,6 +10,7 @@ import '../features/feed/presentation/story_route_page.dart';
 import '../features/games/games_page.dart';
 import '../features/profile/about_page.dart';
 import '../features/tldr/tldr_page.dart';
+import '../features/weather/presentation/weather_page.dart';
 import 'navigation.dart';
 import '../features/auth/session.dart';
 import '../features/feed/feed_page.dart';
@@ -109,6 +110,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/me/saved', builder: (_, __) => const SavedPage()),
       GoRoute(path: '/search', builder: (_, __) => const SearchPage()),
+      GoRoute(path: '/weather', builder: (_, __) => const WeatherPage()),
       // 阶段4 页面层路由（挂根导航，返回时五入口栈与滚动保持）。
       GoRoute(
         path: '/community/:id',
