@@ -136,3 +136,15 @@ final assistantControllerProvider =
     repository: ref.watch(assistantRepositoryProvider),
   );
 });
+
+/// 自动翻译开关（照旧版首页顶栏「译」）：开后外文帖子自动翻译。
+final autoTranslateProvider = StateProvider<bool>((ref) => false);
+
+bool needsAutoTranslate(String text) {
+  final t = text.replaceAll(RegExp(r'https?://\S+'), '')
+      .replaceAll(RegExp(r'[@#][^\s#@]+'), '')
+      .replaceAll(RegExp(r'[\s\d\p{P}\p{S}]', unicode: true), '');
+  if (t.length < 2) return false;
+  final han = RegExp(r'[\u3400-\u9fff]').allMatches(t).length;
+  return han / t.length < 0.3;
+}
