@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/cd/cd_binding.dart';
+import '../../core/media/image_pick.dart';
 import '../../core/theme/vexo_theme.dart';
 import '../auth/session.dart';
 import 'data/profile_dto.dart';
@@ -8,11 +10,9 @@ import 'profile_widgets.dart';
 import 'state/profile_controller.dart';
 
 /// 编辑资料。昵称/简介/性别/生日/头像颜色走 POST /api/me/profile；
-/// 头像图/封面恢复默认走 POST /api/me/look。
-/// TODO 媒体选择未接入：需 media 上传接口（POST /api/media +
-/// ticket）与系统相册/裁剪插件，接入后把 media id 传给
-/// ProfileController.updateLook(LookInput(avatarImage:/cover:))。
-/// 在此之前选择按钮只显示事实状态，不伪装可用。
+/// 头像图/封面走选图 → POST /api/media 上传 → POST /api/me/look
+/// {avatarImage:id}/{cover:id}（套壳版 saveMyLook 流程），恢复默认
+/// 同走 /api/me/look 空值。不做裁剪，选图时限制尺寸与质量。
 class EditProfilePage extends ConsumerStatefulWidget {
   const EditProfilePage({super.key});
 
@@ -116,12 +116,51 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     ).showSnackBar(SnackBar(content: Text(ok ? '已恢复默认' : '恢复默认失败')));
   }
 
-  void _mediaNotReady() {
-    // TODO 媒体选择接入点：相册选择 → POST /api/media 上传 →
-    // updateLook(mediaId)。未接入前只报事实。
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('媒体选择未接入')));
+  Future<void> _pickLook({required bool avatar}) async {
+    final binding = ref.read(cdBindingProvider);
+    if (binding == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('未登录，无法上传')));
+      return;
+    }
+    final PickedImage? picked;
+    try {
+      picked = await pickImage(maxDimension: avatar ? 1024 : 1920);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法读取所选图片')));
+      }
+      return;
+    }
+    if (picked == null || !mounted) return;
+    setState(() => _busy = true);
+    var ok = false;
+    try {
+      final uploaded = await binding.media.uploadBytes(
+        picked.bytes,
+        picked.name,
+        mime: picked.mime,
+      );
+      // updateLook 成功后 controller 已 upsert 回包资料或回拉 /api/me，
+      // 本页 watch myProfile 自动刷新头像/封面。
+      ok = await ref
+          .read(profileControllerProvider)
+          .updateLook(
+            avatar
+                ? LookInput(avatarImage: uploaded.id.toString())
+                : LookInput(cover: uploaded.id.toString()),
+          );
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(ok ? (avatar ? '头像已更新' : '封面已更新') : '上传失败')),
+    );
   }
 
   @override
@@ -252,7 +291,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 right: 12,
                 bottom: 12,
                 child: OutlinedButton(
-                  onPressed: _mediaNotReady,
+                  onPressed: _busy ? null : () => _pickLook(avatar: false),
                   child: const Text('更换封面'),
                 ),
               ),
@@ -265,7 +304,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
             if (profile != null) VexoAvatar.profile(profile, size: 64),
             const SizedBox(width: 16),
             OutlinedButton(
-              onPressed: _mediaNotReady,
+              onPressed: _busy ? null : () => _pickLook(avatar: true),
               child: const Text('更换头像'),
             ),
           ],
