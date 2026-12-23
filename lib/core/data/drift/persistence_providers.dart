@@ -10,6 +10,7 @@ import '../../../features/chat/data/stage5/integration/device_directory.dart';
 import '../../../features/chat/data/stage5/integration/database.dart';
 import '../../../features/chat/data/stage5/integration/providers.dart';
 import '../../../features/chat/data/stage5/integration/runtime.dart';
+import '../../../features/chat/data/stage5/private_wire.dart';
 import '../../../features/chat/data/stage5/legacy_sse_projection.dart';
 import '../../../features/chat/data/stage5/juggle_mobile_sdk_port.dart';
 import '../../../features/chat/state/chat_controller.dart';
@@ -110,10 +111,28 @@ List<Override> stage5ProductionOverrides({Stage5Services? services}) => [
   stage5EventFactoriesProvider.overrideWithValue(hostEvents),
   stage5ServicesProvider.overrideWith(
     (ref) => Stage5Services(
-      flags: services?.flags ?? const Stage5Flags(),
+      flags:
+          services?.flags ??
+          const Stage5Flags(
+            olm: true,
+            send: true,
+            sse: true,
+            privateContractVerified: true,
+            private: PrivateFeatureFlags(
+              messageRequests: true,
+              messageRequestContractVerified: true,
+              encryptedForwards: true,
+              encryptedAttachments: true,
+            ),
+          ),
       token: services?.token,
       keyId: services?.keyId,
-      attachmentPaths: services?.attachmentPaths,
+      attachmentPaths:
+          services?.attachmentPaths ??
+          (
+            upload: '/api/e2ee/attachments/upload',
+            download: '/api/e2ee/attachments/download',
+          ),
       mobileContractVerified: services?.mobileContractVerified ?? false,
       mobileCredentials:
           services?.mobileCredentials ?? MobileJimCredentials.fromHost,
