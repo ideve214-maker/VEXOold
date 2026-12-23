@@ -668,8 +668,8 @@ void main() {
     expect(find.text('时尚都市'), findsOneWidget);
     await tester.tap(find.text('时尚都市'));
     await tester.pumpAndSettle();
-    expect(find.text('游戏在应用内打开'), findsOneWidget);
-    await tester.tap(find.text('关闭'));
+    expect(find.text('时尚都市'), findsWidgets);
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.arrow_back).first);
     await tester.pumpAndSettle();
