@@ -106,6 +106,9 @@ final class MemoryAttachment implements OpaqueAttachmentPort {
   @override
   Future<Uint8List> downloadCiphertext(String opaqueId) async =>
       blobs[opaqueId]!;
+
+  @override
+  Future<void> grantTo(String opaqueId, String userId) async {}
 }
 
 final class FakePushPlatform implements PushPlatformPort {
