@@ -155,8 +155,8 @@ CdBinding buildCdBinding({
 /// 无网络预览）。账号切换时 provider 重建，旧 DioCdApi 与媒体缓存释放，
 /// 绝不跨账号复用。页面级回调经根导航 key 注入真实跳转/对话框；
 /// tagPeople 现读好友 controller（不 watch，避免好友变化重建 binding
-/// 重置信息流滚动）。onWeather/onLocation 无对应页面与定位插件，
-/// 保持 null（控件禁用，TODO 天气详情页与定位选型后接入）。
+/// 重置信息流滚动）。onWeather/onLocation 跳天气详情页（定位在页内
+/// 点「用我的位置」才申请权限）。
 final cdProductionBindingProvider = Provider<CdBinding?>((ref) {
   final session = ref.watch(sessionProvider);
   if (session.phase != SessionPhase.signedIn) return null;
@@ -194,6 +194,8 @@ final cdProductionBindingProvider = Provider<CdBinding?>((ref) {
     },
     onSearch: () => pushAppRoute('/search'),
     onNotifications: () => pushAppRoute('/notifications'),
+    onWeather: () => pushAppRoute('/weather'),
+    onLocation: () => pushAppRoute('/weather'),
     onReport: showReportSheet,
     onBoost: (id) => pushAppRoute('/boost?postId=${Uri.encodeComponent(id)}'),
     onTranslate: showTranslateSheet,
