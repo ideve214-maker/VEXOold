@@ -667,7 +667,7 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, '设计'));
     await tester.pumpAndSettle();
     expect(harness.coRepo.calls, contains('fetchExchange:design'));
-    expect(find.text('暂无技能交换'), findsOneWidget);
+    expect(find.text('还没有人发布，来做第一个吧'), findsOneWidget);
 
     await tester.tap(find.text('共创项目 1'));
     await tester.pumpAndSettle();
