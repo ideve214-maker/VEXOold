@@ -66,5 +66,15 @@ jobs:
           xcrun otool -L "$app/Runner" | grep 'SQLCipher.framework/SQLCipher'
           test -s "$app/Frameworks/SQLCipher.framework/SQLCipher"
           python3 tool/stage5/check_ios_config.py
-      # Signing intentionally omitted. Owner-provided distribution identity,
-      # provisioning profile and export options require a separate approved job.
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          rm -rf Payload VEXO-native-ios-unsigned.ipa
+          mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry VEXO-native-ios-unsigned.ipa Payload
+          ls -lh VEXO-native-ios-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VEXO-native-ios-unsigned
+          path: VEXO-native-ios-unsigned.ipa
