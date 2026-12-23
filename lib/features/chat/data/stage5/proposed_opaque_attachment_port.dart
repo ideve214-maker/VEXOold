@@ -35,6 +35,15 @@ final class ProposedOpaqueAttachmentPort implements OpaqueAttachmentPort {
   }
 
   @override
+  Future<void> grantTo(String opaqueId, String userId) async {
+    _gate();
+    await transport.post('/api/e2ee/attachments/grant', {
+      'opaqueId': opaqueId,
+      'userId': int.tryParse(userId) ?? userId,
+    });
+  }
+
+  @override
   Future<Uint8List> downloadCiphertext(String opaqueId) async {
     _gate();
     final response = await transport.post(downloadPath, {'opaqueId': opaqueId});
