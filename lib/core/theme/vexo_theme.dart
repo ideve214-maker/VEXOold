@@ -32,14 +32,46 @@ abstract final class VexoMetrics {
   static const radiusSheet = 20.0;
 }
 
+class SkinDef {
+  const SkinDef(this.id, this.name, this.bg, this.surface, this.accent);
+  final String id;
+  final String name;
+  final Color bg;
+  final Color surface;
+  final Color accent;
+}
+
+/// 皮肤清单照旧版 assets/skins/index.json + 各 tokens.css 色板。
+const skinCatalog = <SkinDef>[
+  SkinDef('starlight', 'Starlight', Color(0xFF05070E), Color(0xFF0C1018), Color(0xFF2F7BFF)),
+  SkinDef('nova', '初代', Color(0xFF0B0C0F), Color(0xFF14161A), Color(0xFF2D88FF)),
+  SkinDef('xinglan', '星澜', Color(0xFF0A0C14), Color(0xFF131622), Color(0xFF6E8BFF)),
+  SkinDef('default', '经典', Color(0xFF0B0C0F), Color(0xFF14161A), Color(0xFF2D88FF)),
+  SkinDef('glass', '液态玻璃', Color(0xFF0B0C0F), Color(0xFF1B1E23), Color(0xFF2D88FF)),
+  SkinDef('social-blue', '社交蓝', Color(0xFF17212B), Color(0xFF1F2C38), Color(0xFF4B8BF5)),
+  SkinDef('pulse', '脉冲', Color(0xFF0B0B0D), Color(0xFF151519), Color(0xFF25F4EE)),
+  SkinDef('novel', 'Novel', Color(0xFF12100E), Color(0xFF1E1B17), Color(0xFFC8A96A)),
+  SkinDef('circle', 'Circle', Color(0xFF0C1210), Color(0xFF14201B), Color(0xFF3DB8A8)),
+  SkinDef('blue', 'Blue', Color(0xFF0A1220), Color(0xFF12203A), Color(0xFF3B82F6)),
+  SkinDef('flow', 'Flow', Color(0xFF100C18), Color(0xFF1B1428), Color(0xFF8B5CF6)),
+];
+
+SkinDef skinById(String id) => skinCatalog.firstWhere(
+      (s) => s.id == id,
+      orElse: () => skinCatalog[1],
+    );
+
 abstract final class VexoTheme {
-  static ThemeData dark() {
-    const colors = ColorScheme.dark(
-      primary: VexoColors.accent,
+  static ThemeData dark() => darkFor('nova');
+
+  static ThemeData darkFor(String skinId) {
+    final skin = skinById(skinId);
+    final colors = ColorScheme.dark(
+      primary: skin.accent,
       onPrimary: VexoColors.onAccent,
-      secondary: VexoColors.accent,
+      secondary: skin.accent,
       onSecondary: VexoColors.onAccent,
-      surface: VexoColors.surface,
+      surface: skin.surface,
       onSurface: VexoColors.text,
       error: VexoColors.danger,
       outline: VexoColors.tertiary,
@@ -48,7 +80,7 @@ abstract final class VexoTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colors,
-      scaffoldBackgroundColor: VexoColors.bg,
+      scaffoldBackgroundColor: skin.bg,
       splashFactory: InkRipple.splashFactory,
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,
@@ -62,8 +94,8 @@ abstract final class VexoTheme {
         titleMedium: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         labelSmall: const TextStyle(fontSize: 12),
       ),
-      appBarTheme: const AppBarThemeData(
-        backgroundColor: VexoColors.surface,
+      appBarTheme: AppBarThemeData(
+        backgroundColor: skin.surface,
         foregroundColor: VexoColors.text,
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -74,7 +106,7 @@ abstract final class VexoTheme {
       dividerTheme: const DividerThemeData(color: VexoColors.line, thickness: 1),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: VexoColors.accent,
+          backgroundColor: skin.accent,
           foregroundColor: VexoColors.onAccent,
           minimumSize: const Size(0, VexoMetrics.tap),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
