@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -599,44 +603,73 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
   Future<void> _exportData() async {
     final data = await ref.read(safetyControllerProvider).exportData();
     if (!mounted) return;
-    // TODO 导出落盘/分享与私聊解密归阶段5，现只报事实结果。
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(data == null ? '导出失败' : '导出数据已获取，落盘未接入')),
+    if (data == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('导出失败')));
+      return;
+    }
+    final bytes = Uint8List.fromList(
+      utf8.encode(const JsonEncoder.withIndent('  ').convert(data)),
+    );
+    final name =
+        'vexo-export-${DateTime.now().toIso8601String().substring(0, 10)}.json';
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [
+          XFile.fromData(bytes, name: name, mimeType: 'application/json'),
+        ],
+        subject: name,
+      ),
     );
   }
 
   Future<void> _deleteAccount() async {
     final passwordController = TextEditingController();
+    var understood = false;
     final submit = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('注销账号？'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('注销后账号数据删除，此操作不可恢复。'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: passwordController,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: '密码'),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: const Text('注销账号？'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '注销后不能自行恢复。用户名和邮箱会匿名，密码作废，所有设备退出，VIP 取消；动态和评论不再对外展示；关注、好友、草稿、收藏和加密设备密钥会被清除。与他人的聊天密文、已上传媒体、支付和举报记录可能保留。请先导出需要保留的数据。',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: passwordController,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: '密码'),
+              ),
+              CheckboxListTile(
+                value: understood,
+                onChanged: (v) => setLocal(() => understood = v ?? false),
+                title: const Text('我了解上述后果，确认要注销'),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: understood && passwordController.text.isNotEmpty
+                  ? () => Navigator.pop(context, true)
+                  : null,
+              child: const Text(
+                '注销账号',
+                style: TextStyle(color: VexoColors.danger),
+              ),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              '注销账号',
-              style: TextStyle(color: VexoColors.danger),
-            ),
-          ),
-        ],
       ),
     );
     if (submit != true || !mounted) {
@@ -649,7 +682,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
     passwordController.dispose();
     if (!mounted) return;
     if (ok) {
-      // 注销成功清本机凭据并退出（密钥清理归阶段5 TODO）。
+      // 注销成功：logout 清本机凭据并触发 beforeLogout 清理。
       await ref.read(sessionProvider.notifier).logout();
     } else {
       ScaffoldMessenger.of(
