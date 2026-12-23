@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../assistant/data/assistant_dto.dart';
+import '../../assistant/state/assistant_controller.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../../../core/cd/cd_api.dart';
 import '../../../core/media/media_grid.dart';
@@ -310,9 +313,9 @@ class PostCard extends StatelessWidget {
                       height: textHeight(parts.text, inner, scale),
                       child: InkWell(
                         onTap: detail ? null : () => onOpen(post.id.toString()),
-                        child: Text(
-                          parts.text,
-                          style: const TextStyle(fontSize: 16, height: 1.5),
+                        child: _AutoTranslateText(
+                          postId: post.id.toString(),
+                          text: parts.text,
                         ),
                       ),
                     ),
@@ -402,4 +405,63 @@ class PostCard extends StatelessWidget {
       );
     },
   );
+}
+
+/// 自动翻译开时，外文帖子就地显示译文，可切回原文（照旧版）。
+class _AutoTranslateText extends ConsumerStatefulWidget {
+  const _AutoTranslateText({required this.postId, required this.text});
+  final String postId;
+  final String text;
+  @override
+  ConsumerState<_AutoTranslateText> createState() => _AutoTranslateTextState();
+}
+
+class _AutoTranslateTextState extends ConsumerState<_AutoTranslateText> {
+  String? _translated;
+  bool _showOriginal = false;
+  bool _requested = false;
+
+  @override
+  Widget build(BuildContext context) {
+    bool on;
+    try {
+      on = ref.watch(autoTranslateProvider);
+    } on StateError {
+      return Text(widget.text,
+          style: const TextStyle(fontSize: 16, height: 1.5));
+    }
+    if (on && !_requested && needsAutoTranslate(widget.text)) {
+      _requested = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final r = await ref.read(assistantControllerProvider).translate(
+              'post:${widget.postId}',
+              widget.text,
+              scene: TranslateScene.post,
+            );
+        if (mounted && r != null) setState(() => _translated = r.text);
+      });
+    }
+    if (!on) _requested = false;
+    final showTr = on && _translated != null && !_showOriginal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          child: Text(
+            showTr ? _translated! : widget.text,
+            style: const TextStyle(fontSize: 16, height: 1.5),
+            overflow: TextOverflow.fade,
+          ),
+        ),
+        if (on && _translated != null)
+          GestureDetector(
+            onTap: () => setState(() => _showOriginal = !_showOriginal),
+            child: Text(
+              showTr ? '已翻译 · 查看原文' : '原文 · 查看翻译',
+              style: const TextStyle(fontSize: 12, color: VexoColors.accent),
+            ),
+          ),
+      ],
+    );
+  }
 }
