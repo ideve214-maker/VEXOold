@@ -13,11 +13,15 @@ import 'data/profile_dto.dart';
 String? resolveMediaUrl(String? raw) {
   final value = raw?.trim();
   if (value == null || value.isEmpty) return null;
+  if (value.startsWith('//')) return 'https:$value';
+  if (value.startsWith('http://47.239.0.90')) {
+    return 'https://47.239.0.90${value.substring(16)}';
+  }
   if (value.startsWith('https://') || value.startsWith('http://')) {
     return value;
   }
   if (value.startsWith('/')) return '$apiOrigin$value';
-  return null;
+  return '$apiOrigin/$value';
 }
 
 Color parseAvatarColor(String? raw) {
