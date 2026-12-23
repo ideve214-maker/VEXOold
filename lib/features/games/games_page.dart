@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/vexo_theme.dart';
 import '../profile/profile_widgets.dart';
+import 'game_play_page.dart';
 
 /// 小游戏目录。分类与条目照旧源码 31_games.js 的 GAMES 清单实读，
 /// 游戏本体旧版按需从服务器加载（iframe）；原生版 WebView 容器未接入，
-/// 点击只显示事实文本，不假装能玩（TODO 游戏容器选型后接入，
-/// 时尚都市需 postMessage 传 token、不进 URL，照旧版 2.1.4 做法）。
+/// 点击进内嵌网页打开；时尚都市 token 经 JS 消息传、不进 URL。
 class GameEntry {
   const GameEntry(this.id, this.name, this.desc, this.category, this.score);
   final String id;
@@ -49,18 +49,8 @@ class _GamesPageState extends State<GamesPage> {
   String _category = 'all';
 
   void _open(GameEntry game) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(game.name),
-        content: const Text('游戏在应用内打开'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => GamePlayPage(game: game)),
     );
   }
 
