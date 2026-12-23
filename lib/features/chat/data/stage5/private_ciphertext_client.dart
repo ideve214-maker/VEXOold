@@ -253,6 +253,8 @@ final class PrivateCiphertextClient {
         final thumb = originalThumbnail == null
             ? null
             : await attachments!.reencryptForForward(originalThumbnail);
+        await attachments!.grantTo(fresh, peerId);
+        if (thumb != null) await attachments!.grantTo(thumb, peerId);
         return {
           'conversationId': conversationId,
           ...await _seal(
@@ -301,6 +303,8 @@ final class PrivateCiphertextClient {
                 fileName: 'thumbnail',
                 mime: 'application/octet-stream',
               );
+        await attachments!.grantTo(secret, peerId);
+        if (thumb != null) await attachments!.grantTo(thumb, peerId);
         return _seal(
           peerId,
           peerKeys,
