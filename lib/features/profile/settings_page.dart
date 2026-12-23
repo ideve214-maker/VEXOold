@@ -173,21 +173,40 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   Future<void> _chooseSkin(String current) async {
-    // TODO 皮肤清单旧版由服务器下发（27_skins SKINS.list），
-    // 原生清单接口未定型；现列已证实 id + 当前值。
-    final ids = <String>{'nova', 'social-blue', 'pulse', 'default', current};
     final picked = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: const Text('皮肤'),
         children: [
-          for (final id in ids)
+          for (final skin in skinCatalog)
             SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, id),
+              onPressed: () => Navigator.pop(context, skin.id),
               child: Row(
                 children: [
-                  Expanded(child: Text(id)),
-                  if (id == current) const Icon(Icons.check, size: 20),
+                  Container(
+                    width: 56,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: skin.bg,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: skin.accent),
+                    ),
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: Container(
+                        width: 22,
+                        height: 8,
+                        margin: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: skin.accent,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(skin.name)),
+                  if (skin.id == current) const Icon(Icons.check, size: 20),
                 ],
               ),
             ),
