@@ -12,6 +12,7 @@ import '../../../core/scroll/anchored_feed_view.dart';
 import '../../../core/theme/vexo_theme.dart';
 import '../../composer/presentation/compose_page.dart';
 import '../../interest/state/interest_controller.dart';
+import '../../assistant/state/assistant_controller.dart';
 import '../../interest/presentation/interest_sheet.dart';
 import '../../weather/data/weather_repository.dart';
 import '../../weather/presentation/weather_card.dart';
@@ -258,12 +259,24 @@ class _FeedContentState extends State<_FeedContent>
     appBar: AppBar(
       title: const Text('VEXO'),
       actions: [
-        IconButton(
-          onPressed: b?.onTranslate == null
-              ? null
-              : () => b!.onTranslate!('feed', '', ''),
-          icon: const Icon(Icons.translate),
-          tooltip: '翻译',
+        if (b == null)
+          const IconButton(onPressed: null, icon: Icon(Icons.translate))
+        else
+        Consumer(
+          builder: (context, ref, _) {
+            final on = ref.watch(autoTranslateProvider);
+            return IconButton(
+              onPressed: () {
+                ref.read(autoTranslateProvider.notifier).state = !on;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(on ? '已关闭自动翻译' : '已开启自动翻译')),
+                );
+              },
+              icon: Icon(Icons.translate,
+                  color: on ? VexoColors.accent : null),
+              tooltip: '自动翻译',
+            );
+          },
         ),
         IconButton(
           onPressed: b == null ? null : _compose,
