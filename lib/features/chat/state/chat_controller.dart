@@ -651,6 +651,30 @@ class ChatController extends ChangeNotifier {
     }),
   );
 
+  Future<ChatMessage> sendPrivateMedia(
+    String cid, {
+    required Uint8List bytes,
+    required String fileName,
+    required String mime,
+    required String kind,
+    int? durationMs,
+    String? replyToId,
+  }) => sendPrivateAttachment(
+    cid,
+    clientId: _clientIdGen(),
+    bytes: bytes,
+    fileName: fileName,
+    mime: mime,
+    replyToId: replyToId,
+    buildPayload: (secret, thumb) => E2eePayload.media({
+      ...secret.toOlmPayloadMetadata(),
+      'kind': kind,
+      'name': fileName,
+      'size': bytes.length,
+      if (durationMs != null) 'duration': durationMs,
+    }),
+  );
+
   Future<ChatMessage> forwardPrivateAttachment({
     required String sourceMessageId,
     required String destConversationId,
