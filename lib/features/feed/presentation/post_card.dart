@@ -9,6 +9,7 @@ import '../../../core/cd/cd_api.dart';
 import '../../../core/media/media_grid.dart';
 import '../../../core/media/media_repository.dart';
 import '../../../core/theme/vexo_theme.dart';
+import '../../../shared/markdown_text.dart';
 import '../data/post_dto.dart';
 import 'post_action_bar.dart';
 import 'post_menu.dart';
@@ -177,7 +178,7 @@ class PostCard extends StatelessWidget {
     if (text.isEmpty) return 0;
     final painter = TextPainter(
       text: TextSpan(
-        text: text,
+        text: MarkdownText.plain(text),
         style: const TextStyle(fontSize: 16, height: 1.5),
       ),
       textDirection: TextDirection.ltr,
@@ -427,8 +428,7 @@ class _AutoTranslateTextState extends ConsumerState<_AutoTranslateText> {
     try {
       on = ref.watch(autoTranslateProvider);
     } on StateError {
-      return Text(widget.text,
-          style: const TextStyle(fontSize: 16, height: 1.5));
+      return MarkdownText(widget.text);
     }
     if (on && !_requested && needsAutoTranslate(widget.text)) {
       _requested = true;
@@ -447,9 +447,8 @@ class _AutoTranslateTextState extends ConsumerState<_AutoTranslateText> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Flexible(
-          child: Text(
+          child: MarkdownText(
             showTr ? _translated! : widget.text,
-            style: const TextStyle(fontSize: 16, height: 1.5),
             overflow: TextOverflow.fade,
           ),
         ),
