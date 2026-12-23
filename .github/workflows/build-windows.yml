@@ -33,3 +33,5 @@ jobs:
         with:
           name: VEXO-native-windows
           path: VEXO-native-windows.zip
+
+# build 20261223-1900 e2ee-on
