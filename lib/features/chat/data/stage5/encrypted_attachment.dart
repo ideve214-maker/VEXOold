@@ -7,6 +7,7 @@ import 'olm_bridge.dart';
 abstract interface class OpaqueAttachmentPort {
   Future<String> uploadCiphertext(Uint8List blob);
   Future<Uint8List> downloadCiphertext(String opaqueId);
+  Future<void> grantTo(String opaqueId, String userId);
 }
 
 /// Local in-memory descriptor: never send as an HTTP JSON body. Only pass to Olm.
@@ -71,6 +72,11 @@ final class EncryptedAttachmentClient {
       mime: mime,
       size: bytes.length,
     );
+  }
+
+  Future<void> grantTo(AttachmentSecret secret, String userId) async {
+    _gate();
+    await storage.grantTo(secret.opaqueId, userId);
   }
 
   Future<Uint8List> decryptInMemory(AttachmentSecret secret) async {
