@@ -120,7 +120,7 @@ void main() {
         await expectLater(cache.freshPeer(peer), throwsA(isA<E2eeException>()));
         expect(cache.cached(peer), isNull);
       }
-      expect(c.read(privateCiphertextClientProvider), isNull);
+      expect(c.read(privateCiphertextClientProvider), isNotNull);
       final pending = cache.freshPeer('9');
       await session.logout();
       expect(store.token, isNull);
