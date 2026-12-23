@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/cd/cd_binding.dart';
+import '../../../shared/markdown_text.dart';
 import '../data/comment_dto.dart';
 import '../state/comments_controller.dart';
 
@@ -41,7 +42,8 @@ class CommentTile extends StatelessWidget {
                   '回复 @${comment.replyName}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-              Text(comment.text),
+              MarkdownText(comment.text,
+                  style: const TextStyle(fontSize: 15, height: 1.4)),
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
