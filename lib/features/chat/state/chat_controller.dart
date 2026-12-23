@@ -397,6 +397,9 @@ class ChatController extends ChangeNotifier {
 
   bool get canSendPrivateText => !_disposed && _private?.textEnabled == true;
 
+  bool get canSendPrivateAttachment =>
+      !_disposed && _private?.flags.encryptedAttachments == true;
+
   Future<String?> pendingTextId(String cid) async {
     final c = conversationById(cid);
     if (!canSendPrivateText || c == null || !c.isE2ee || c.peerId == null) {
@@ -625,6 +628,28 @@ class ChatController extends ChangeNotifier {
     await clearDraft(cid);
     return sent;
   }
+
+  /// 私聊图片：加密附件链（encryptAndUpload → grant-first →
+  /// Olm 密封 media payload），密钥类字段只进加密包。
+  Future<ChatMessage> sendPrivateImage(
+    String cid, {
+    required Uint8List bytes,
+    required String fileName,
+    required String mime,
+    String? replyToId,
+  }) => sendPrivateAttachment(
+    cid,
+    clientId: _clientIdGen(),
+    bytes: bytes,
+    fileName: fileName,
+    mime: mime,
+    replyToId: replyToId,
+    buildPayload: (secret, thumb) => E2eePayload.media({
+      ...secret.toOlmPayloadMetadata(),
+      'kind': 'image',
+      if (thumb != null) 'thumbnail': thumb.toOlmPayloadMetadata(),
+    }),
+  );
 
   Future<ChatMessage> forwardPrivateAttachment({
     required String sourceMessageId,
