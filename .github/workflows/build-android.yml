@@ -41,3 +41,5 @@ jobs:
           name: VEXO-native-android-arm64
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
+
+# build 20261223 e2ee-on media-wiring
