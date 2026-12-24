@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/announcement_repository.dart';
 
 /// 已读公告 version 存储（旧版 localStorage nova-ann-seen，本机级不分账号）。
-/// TODO 持久化实现待本地存储插件定版后接入，本批只给接口与内存实现。
+/// 生产实现 DriftAnnouncementSeenStore（persistence_providers 注入），内存实现供测试。
 abstract interface class AnnouncementSeenStore {
   Future<String> read();
   Future<void> write(String version);
