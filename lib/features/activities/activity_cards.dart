@@ -4,6 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/i18n/i18n.dart';
 import '../../core/theme/vexo_theme.dart';
+import '../../core/cd/cd_binding.dart';
+import '../../core/media/media_grid.dart';
+import '../../core/media/media_repository.dart';
 import '../chat/chat_widgets.dart';
 import 'activities_page.dart' show activityStateLabel;
 import 'data/activities_dto.dart';
@@ -187,7 +190,10 @@ class _ActivityCardViewState extends ConsumerState<ActivityCardView> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: VexoColors.line)),
           child: Row(children: [
-            const Icon(Icons.event_outlined, size: 36, color: VexoColors.accent),
+            if (a.coverMediaId != null && ref.watch(cdBindingProvider) != null)
+              ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 64, height: 64, child: MediaImage(repository: ref.watch(cdBindingProvider)!.media, media: MediaRef(id: a.coverMediaId!, kind: 'image'), preview: true)))
+            else
+              const Icon(Icons.event_outlined, size: 36, color: VexoColors.accent),
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
