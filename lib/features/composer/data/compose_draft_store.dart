@@ -44,6 +44,8 @@ class ComposeDraft {
     List<DraftAttachment>? attachments,
     this.clientId,
     this.accepted = false,
+    this.poll,
+    this.activity,
   }) : tags = tags ?? [],
        attachments = attachments ?? [];
   String text, aud, mood, loc;
@@ -51,6 +53,8 @@ class ComposeDraft {
   final List<DraftAttachment> attachments;
   String? clientId;
   bool accepted;
+  Map<String, dynamic>? poll;
+  Map<String, dynamic>? activity;
   Json toJson() => {
     'text': text,
     'aud': aud,
@@ -60,6 +64,8 @@ class ComposeDraft {
     'attachments': attachments.map((a) => a.toJson()).toList(),
     if (clientId != null) 'clientId': clientId,
     if (accepted) 'accepted': true,
+    if (poll != null) 'poll': poll,
+    if (activity != null) 'activity': activity,
   };
   factory ComposeDraft.fromJson(Json j) => ComposeDraft(
     text: str(j['text']),
@@ -76,6 +82,10 @@ class ComposeDraft {
         : [],
     clientId: j['clientId'] is String ? j['clientId'] as String : null,
     accepted: j['accepted'] == true,
+    poll: j['poll'] is Map ? Map<String, dynamic>.from(j['poll'] as Map) : null,
+    activity: j['activity'] is Map
+        ? Map<String, dynamic>.from(j['activity'] as Map)
+        : null,
   );
 }
 
