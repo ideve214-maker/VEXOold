@@ -3,6 +3,9 @@ import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/cd/cd_binding.dart';
+import '../../core/media/media_grid.dart';
+import '../../core/media/media_repository.dart';
 import '../../core/theme/vexo_theme.dart';
 import '../chat/chat_widgets.dart';
 import '../profile/profile_widgets.dart';
@@ -118,6 +121,10 @@ class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
+                    if (a.coverMediaId != null && ref.watch(cdBindingProvider) != null) ...[
+                      ClipRRect(borderRadius: BorderRadius.circular(12), child: AspectRatio(aspectRatio: 16 / 9, child: MediaImage(repository: ref.watch(cdBindingProvider)!.media, media: MediaRef(id: a.coverMediaId!, kind: 'image')))),
+                      const SizedBox(height: 14),
+                    ],
                     Text(
                       a.title.isEmpty ? '活动' : a.title,
                       style: const TextStyle(
