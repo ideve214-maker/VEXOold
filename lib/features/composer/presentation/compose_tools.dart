@@ -2,10 +2,12 @@ import 'dart:io';
 import '../../../core/i18n/i18n.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../auth/session.dart';
 import '../state/compose_controller.dart';
 import '../../../core/cd/cd_api.dart';
 
-class ComposeTools extends StatelessWidget {
+class ComposeTools extends ConsumerWidget {
   const ComposeTools({super.key, required this.controller});
   final ComposeController controller;
   Future<void> _pick(BuildContext context) async {
@@ -124,8 +126,206 @@ class ComposeTools extends StatelessWidget {
     );
   }
 
+
+  bool _official(WidgetRef ref) {
+    try {
+      final user = ref.watch(sessionProvider).user;
+      if (user == null) return false;
+      final g = user['g'];
+      final badge = user['badge'];
+      return (g != null && g.toString().isNotEmpty) ||
+          (badge != null && badge.toString().isNotEmpty);
+    } on StateError {
+      return false;
+    }
+  }
+
+  Future<DateTime?> _pickDateTime(BuildContext context, DateTime? initial) async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial ?? now.add(const Duration(days: 1)),
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (date == null || !context.mounted) return null;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial ?? now.add(const Duration(days: 1))),
+    );
+    if (time == null) return null;
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
+  }
+
+  void _toast(BuildContext context, String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(text))));
+
+  Future<void> _poll(BuildContext context) async {
+    final existing = controller.draft.poll;
+    final question = TextEditingController(text: existing?['question']?.toString() ?? '');
+    final options = <TextEditingController>[
+      for (final o in (existing?['options'] as List? ?? const ['', '']))
+        TextEditingController(text: o.toString()),
+    ];
+    var multiple = existing?['allowMultiple'] == true;
+    DateTime? closesAt = existing?['closesAt'] is num
+        ? DateTime.fromMillisecondsSinceEpoch((existing!['closesAt'] as num).toInt())
+        : null;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(tr('发起投票')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: question, maxLength: 200, decoration: InputDecoration(labelText: tr('投票问题'))),
+              for (var i = 0; i < options.length; i++)
+                Row(children: [
+                  Expanded(child: TextField(controller: options[i], maxLength: 80, decoration: InputDecoration(labelText: '选项 ${i + 1}'))),
+                  if (options.length > 2)
+                    IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => options.removeAt(i).dispose())),
+                ]),
+              if (options.length < 10)
+                TextButton(onPressed: () => setState(() => options.add(TextEditingController())), child: Text(tr('+ 添加选项'))),
+              SwitchListTile(title: Text(tr('多选')), value: multiple, onChanged: (v) => setState(() => multiple = v)),
+              ListTile(
+                title: Text(tr('截止时间（可选）')),
+                subtitle: Text(closesAt == null ? '不设' : '$closesAt'),
+                trailing: const Icon(Icons.schedule),
+                onTap: () async {
+                  final picked = await _pickDateTime(context, closesAt);
+                  if (picked != null) setState(() => closesAt = picked);
+                },
+              ),
+              Text(tr('每人只能投一次，投票后可以看到实时结果。')),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('完成'))),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && context.mounted) {
+      final q = question.text.trim();
+      final opts = [for (final o in options) o.text.trim()].where((o) => o.isNotEmpty).toList();
+      if (q.isEmpty) {
+        _toast(context, '请填写投票问题');
+      } else if (opts.length < 2) {
+        _toast(context, '至少需要 2 个选项');
+      } else if (opts.toSet().length != opts.length) {
+        _toast(context, '选项不能重复');
+      } else if (closesAt != null && !closesAt!.isAfter(DateTime.now())) {
+        _toast(context, '截止时间必须是未来的时间');
+      } else {
+        controller.setPoll({
+          'question': q,
+          'options': opts,
+          'allowMultiple': multiple,
+          'closesAt': closesAt?.millisecondsSinceEpoch,
+        });
+      }
+    }
+    question.dispose();
+    for (final o in options) {
+      o.dispose();
+    }
+  }
+
+  Future<void> _activity(BuildContext context) async {
+    final existing = controller.draft.activity;
+    final title = TextEditingController(text: existing?['title']?.toString() ?? '');
+    final place = TextEditingController(text: existing?['place']?.toString() ?? '');
+    final url = TextEditingController(text: existing?['onlineUrl']?.toString() ?? '');
+    final cap = TextEditingController(text: existing?['cap']?.toString() ?? '');
+    final desc = TextEditingController(text: existing?['description']?.toString() ?? '');
+    var online = existing?['online'] == true;
+    DateTime? startsAt = existing?['startsAt'] is num
+        ? DateTime.fromMillisecondsSinceEpoch((existing!['startsAt'] as num).toInt())
+        : null;
+    DateTime? endsAt = existing?['endsAt'] is num
+        ? DateTime.fromMillisecondsSinceEpoch((existing!['endsAt'] as num).toInt())
+        : null;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: Text(tr('发起活动')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: title, maxLength: 60, decoration: InputDecoration(labelText: tr('活动标题'))),
+              ListTile(
+                title: Text(tr('开始时间')),
+                subtitle: Text(startsAt == null ? '请选择' : '$startsAt'),
+                trailing: const Icon(Icons.schedule),
+                onTap: () async {
+                  final picked = await _pickDateTime(context, startsAt);
+                  if (picked != null) setState(() => startsAt = picked);
+                },
+              ),
+              ListTile(
+                title: Text(tr('结束时间（可选）')),
+                subtitle: Text(endsAt == null ? '不设' : '$endsAt'),
+                trailing: const Icon(Icons.schedule),
+                onTap: () async {
+                  final picked = await _pickDateTime(context, endsAt ?? startsAt);
+                  if (picked != null) setState(() => endsAt = picked);
+                },
+              ),
+              SwitchListTile(title: Text(tr('线上活动')), value: online, onChanged: (v) => setState(() => online = v)),
+              if (online)
+                TextField(controller: url, decoration: InputDecoration(labelText: tr('线上链接（可选）')))
+              else
+                TextField(controller: place, maxLength: 100, decoration: InputDecoration(labelText: tr('地点'))),
+              TextField(controller: cap, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: tr('人数上限（可选）'))),
+              TextField(controller: desc, maxLength: 2000, maxLines: 4, decoration: InputDecoration(labelText: tr('活动介绍'))),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('完成'))),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && context.mounted) {
+      final capValue = cap.text.trim().isEmpty ? null : int.tryParse(cap.text.trim());
+      if (title.text.trim().isEmpty) {
+        _toast(context, '请填写活动标题');
+      } else if (startsAt == null) {
+        _toast(context, '请选择开始时间');
+      } else if (!startsAt!.isAfter(DateTime.now())) {
+        _toast(context, '开始时间必须是未来的时间');
+      } else if (endsAt != null && !endsAt!.isAfter(startsAt!)) {
+        _toast(context, '结束时间要晚于开始时间');
+      } else if (!online && place.text.trim().isEmpty) {
+        _toast(context, '请填写活动地点');
+      } else if (online && url.text.trim().isNotEmpty && !RegExp(r'^https?://', caseSensitive: false).hasMatch(url.text.trim())) {
+        _toast(context, '链接需以 http:// 或 https:// 开头');
+      } else if (cap.text.trim().isNotEmpty && (capValue == null || capValue < 1)) {
+        _toast(context, '人数上限至少为 1');
+      } else {
+        controller.setActivity({
+          'title': title.text.trim(),
+          'startsAt': startsAt!.millisecondsSinceEpoch,
+          'endsAt': endsAt?.millisecondsSinceEpoch,
+          'online': online,
+          'place': online ? '' : place.text.trim(),
+          'onlineUrl': online ? url.text.trim() : '',
+          'description': desc.text.trim(),
+          'cap': capValue,
+          'coverMediaId': existing?['coverMediaId'],
+        });
+      }
+    }
+    for (final c in [title, place, url, cap, desc]) {
+      c.dispose();
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context, WidgetRef ref) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -178,6 +378,44 @@ class ComposeTools extends StatelessWidget {
               ),
             ],
           ),
+        if (controller.ordinary && _official(ref)) ...[
+          Wrap(spacing: 8, children: [
+            ActionChip(
+              avatar: const Icon(Icons.poll_outlined, size: 18),
+              label: Text(tr('投票')),
+              onPressed: controller.busy ? null : () => _poll(context),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.event_outlined, size: 18),
+              label: Text(tr('活动')),
+              onPressed: controller.busy ? null : () => _activity(context),
+            ),
+          ]),
+          if (controller.draft.poll != null)
+            ListTile(
+              leading: const Icon(Icons.poll_outlined),
+              title: Text('${controller.draft.poll!['question']}'),
+              subtitle: Text(
+                  '${(controller.draft.poll!['options'] as List).length} 个选项 · ${controller.draft.poll!['allowMultiple'] == true ? '多选' : '单选'}'),
+              trailing: IconButton(
+                tooltip: tr('移除'),
+                icon: const Icon(Icons.close),
+                onPressed: () => controller.setPoll(null),
+              ),
+              onTap: () => _poll(context),
+            ),
+          if (controller.draft.activity != null)
+            ListTile(
+              leading: const Icon(Icons.event_outlined),
+              title: Text('${controller.draft.activity!['title']}'),
+              trailing: IconButton(
+                tooltip: tr('移除'),
+                icon: const Icon(Icons.close),
+                onPressed: () => controller.setActivity(null),
+              ),
+              onTap: () => _activity(context),
+            ),
+        ],
         if (controller.quoteOf == null)
           TextButton.icon(
             onPressed: controller.busy ? null : () => _pick(context),
