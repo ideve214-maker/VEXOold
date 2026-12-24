@@ -30,6 +30,9 @@ class ActivitiesController extends ChangeNotifier {
   bool get busy => _busy;
   String? get error => _error;
   ActivityDto? activity(String id) => _activities[id];
+  List<ActivityDto> get cachedActivities =>
+      _activities.values.toList()
+        ..sort((a, b) => (a.startsAt ?? 0).compareTo(b.startsAt ?? 0));
   List<ActivitySignup>? signups(String id) => _signups[id];
   PollDto? poll(String id) => _polls[id];
   Set<String> picks(String pollId) =>
