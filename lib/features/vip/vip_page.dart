@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +13,8 @@ import 'data/vip_dto.dart';
 import 'state/vip_controller.dart';
 
 /// VIP 会员：状态、套餐、收款方式、订单列表与状态。
-/// 截图付款上传未接入时显示事实文本，不假装能传（TODO 媒体选择）。
+/// 收款码与付款截图照 13_vip.js：pending/awaiting_review 显示收款码，
+/// pending 可选传截图（JPG/PNG/WebP，≤5MB，base64 receipt）。
 /// 订单状态以服务器为准，不乐观改；点击操作不回顶部（单条 patch）。
 class VipPage extends ConsumerStatefulWidget {
   const VipPage({super.key});
@@ -186,9 +190,9 @@ class _VipPageState extends ConsumerState<VipPage> {
                     key: ValueKey(order.id),
                     order: order,
                     busy: controller.busy,
-                    onSubmitPaid: () {
+                    onSubmitPaid: (receipt) {
                       controller.selectOrder(order);
-                      controller.submitPaid();
+                      controller.submitPaid(receipt: receipt);
                     },
                     onRefresh: () => controller.refreshOrder(order.id),
                   ),
@@ -259,7 +263,7 @@ class _StatusCard extends StatelessWidget {
   }
 }
 
-class _OrderTile extends StatelessWidget {
+class _OrderTile extends StatefulWidget {
   const _OrderTile({
     super.key,
     required this.order,
@@ -270,11 +274,50 @@ class _OrderTile extends StatelessWidget {
 
   final PayOrder order;
   final bool busy;
-  final VoidCallback onSubmitPaid;
+  final void Function(Map<String, dynamic>? receipt) onSubmitPaid;
   final VoidCallback onRefresh;
 
   @override
+  State<_OrderTile> createState() => _OrderTileState();
+}
+
+class _OrderTileState extends State<_OrderTile> {
+  Map<String, dynamic>? _receipt;
+  String? _receiptError;
+
+  Future<void> _pickReceipt() async {
+    final r = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
+      withData: true,
+    );
+    final f = r?.files.singleOrNull;
+    if (f?.bytes == null || !mounted) return;
+    final ext = (f!.extension ?? '').toLowerCase();
+    final mime = ext == 'png'
+        ? 'image/png'
+        : ext == 'webp'
+        ? 'image/webp'
+        : 'image/jpeg';
+    final err = validateReceipt(mime: mime, bytes: f.bytes!.length);
+    setState(() {
+      _receiptError = err;
+      _receipt = err == null
+          ? {
+              'mime': mime,
+              'name': f.name,
+              'bytes': f.bytes!.length,
+              'data': base64Encode(f.bytes!),
+            }
+          : null;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final order = widget.order;
+    final busy = widget.busy;
+    final onRefresh = widget.onRefresh;
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(14),
@@ -324,6 +367,35 @@ class _OrderTile extends StatelessWidget {
                 ),
               ),
             ),
+          if ((order.status == PayOrderStatus.pending ||
+                  order.status == PayOrderStatus.awaitingReview) &&
+              resolveMediaUrl(order.qrUrl) != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Image.network(
+                resolveMediaUrl(order.qrUrl)!,
+                width: 220,
+                height: 220,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => Text(
+                  tr('收款码加载失败'),
+                  style: const TextStyle(color: VexoColors.danger),
+                ),
+              ),
+            ),
+          if ((order.instructions == null || order.instructions!.isEmpty) &&
+              order.methodNote != null &&
+              order.methodNote!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                order.methodNote!,
+                style: const TextStyle(
+                  color: VexoColors.secondary,
+                  fontSize: 13,
+                ),
+              ),
+            ),
           if (order.rejectReason != null && order.rejectReason!.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -334,14 +406,27 @@ class _OrderTile extends StatelessWidget {
             ),
           if (order.status.canSubmitPaid) ...[
             const SizedBox(height: 8),
-            Text(tr('付款截图上传未接入，可先提交已付款等待核对'),
-              style: TextStyle(fontSize: 12, color: VexoColors.tertiary),
+            Text(
+              _receipt == null
+                  ? tr('可选：上传付款截图（JPG/PNG/WebP，最大 5 MB）')
+                  : '${tr('已选截图')}：${_receipt!['name']}',
+              style: const TextStyle(fontSize: 12, color: VexoColors.tertiary),
             ),
+            if (_receiptError != null)
+              Text(
+                _receiptError!,
+                style: const TextStyle(fontSize: 12, color: VexoColors.danger),
+              ),
             const SizedBox(height: 8),
             Row(
               children: [
+                OutlinedButton(
+                  onPressed: busy ? null : _pickReceipt,
+                  child: Text(tr('选择截图')),
+                ),
+                const SizedBox(width: 8),
                 FilledButton(
-                  onPressed: busy ? null : onSubmitPaid,
+                  onPressed: busy ? null : () => widget.onSubmitPaid(_receipt),
                   child: Text(tr('我已付款')),
                 ),
                 const SizedBox(width: 8),
