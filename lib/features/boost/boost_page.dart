@@ -222,6 +222,21 @@ class _BoostOrderTile extends StatelessWidget {
               style: const TextStyle(fontSize: 12, color: VexoColors.secondary),
             ),
           ],
+          if (order.status.canSubmitPaid &&
+              resolveMediaUrl(order.qrUrl) != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Image.network(
+                resolveMediaUrl(order.qrUrl)!,
+                width: 220,
+                height: 220,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => Text(
+                  tr('收款码加载失败'),
+                  style: const TextStyle(color: VexoColors.danger),
+                ),
+              ),
+            ),
           if (order.rejectReason != null && order.rejectReason!.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
