@@ -51,7 +51,9 @@ class ComposeController extends ChangeNotifier {
       draft.text.trim().runes.length <= limit &&
       (draft.text.trim().isNotEmpty ||
           (!ordinary && quoteOf != null && _directRepost) ||
-          draft.attachments.isNotEmpty);
+          draft.attachments.isNotEmpty ||
+          draft.poll != null ||
+          draft.activity != null);
   bool _directRepost = false;
   void _emit() {
     if (!_disposed) notifyListeners();
@@ -120,6 +122,22 @@ class ComposeController extends ChangeNotifier {
     } else {
       draft.tags.removeAt(index);
     }
+    _emit();
+    _save();
+  }
+
+  void setPoll(Map<String, dynamic>? poll) {
+    if (busy || !ordinary) return;
+    draft.poll = poll;
+    if (poll != null) draft.activity = null;
+    _emit();
+    _save();
+  }
+
+  void setActivity(Map<String, dynamic>? activity) {
+    if (busy || !ordinary) return;
+    draft.activity = activity;
+    if (activity != null) draft.poll = null;
     _emit();
     _save();
   }
@@ -236,6 +254,8 @@ class ComposeController extends ChangeNotifier {
           'location': draft.loc,
         if (quoteOf == null && !story && tags.isNotEmpty) 'tagged': tags,
         if (media.isNotEmpty) 'media': media,
+        if (ordinary && draft.poll != null) 'poll': draft.poll,
+        if (ordinary && draft.activity != null) 'activity': draft.activity,
         if (quoteOf != null) 'repostOf': quoteOf,
       };
       CdReply reply;
