@@ -10,6 +10,8 @@ import '../../../core/media/media_grid.dart';
 import '../../../core/media/media_repository.dart';
 import '../../../core/theme/vexo_theme.dart';
 import '../../../shared/markdown_text.dart';
+import '../../activities/activity_cards.dart';
+import '../../activities/data/activities_dto.dart';
 import '../data/post_dto.dart';
 import 'post_action_bar.dart';
 import 'post_menu.dart';
@@ -219,7 +221,11 @@ class PostCard extends StatelessWidget {
         (ref == null
             ? 0
             : RepostEmbed.extent(ref, binding, inner, viewport, s) + 8) +
-        (p.poll != null || p.activity != null ? 44 * s : 0) +
+        (p.poll != null
+            ? pollCardHeight(PollDto.fromJson(p.poll!), s) + 8
+            : p.activity != null
+            ? activityCardHeight(s) + 8
+            : 0) +
         48 +
         8;
   }
@@ -384,11 +390,21 @@ class PostCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                   ],
-                  if (post.poll != null || post.activity != null)
+                  if (post.poll != null) ...[
                     SizedBox(
-                      height: 44 * s,
-                      child: Text(post.poll != null ? '投票' : '活动'),
+                      height: pollCardHeight(PollDto.fromJson(post.poll!), s),
+                      child: PollCardView(poll: PollDto.fromJson(post.poll!)),
                     ),
+                    const SizedBox(height: 8),
+                  ] else if (post.activity != null) ...[
+                    SizedBox(
+                      height: activityCardHeight(s),
+                      child: ActivityCardView(
+                        activity: ActivityDto.fromJson(post.activity!),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   SizedBox(
                     height: 48,
                     child: PostActionBar(
