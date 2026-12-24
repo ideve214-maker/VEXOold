@@ -9,8 +9,8 @@ import '../profile/profile_widgets.dart';
 import 'data/activities_dto.dart';
 import 'state/activities_controller.dart';
 
-/// 活动列表。活动列表接口未证实（API 清单只有详情/报名），
-/// 本页呈现调用方传入/已缓存的活动，不编造列表请求（TODO）。
+/// 活动列表。套壳版无活动列表接口，活动挂在帖子上；
+/// 本页呈现信息流已缓存的活动，点开详情报名。
 class ActivitiesPage extends ConsumerWidget {
   const ActivitiesPage({super.key, this.activities = const []});
 
@@ -19,7 +19,9 @@ class ActivitiesPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.watch(activitiesControllerProvider);
-    final items = [for (final a in activities) controller.activity(a.id) ?? a];
+    final items = activities.isNotEmpty
+        ? [for (final a in activities) controller.activity(a.id) ?? a]
+        : controller.cachedActivities;
     return Scaffold(
       appBar: AppBar(title: Text(tr('活动'))),
       body: PreviewGuard(
@@ -205,7 +207,7 @@ class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
 }
 
 /// 投票：单选点选即投，多选勾选后提交；已投/过期只呈现结果事实。
-/// 投票详情接口未证实，poll 由调用方 upsert 注入（TODO）。
+/// 投票挂在帖子上（套壳版无投票详情接口），poll 由帖子卡 upsert 注入。
 class PollPage extends ConsumerWidget {
   const PollPage({super.key, required this.pollId});
 
