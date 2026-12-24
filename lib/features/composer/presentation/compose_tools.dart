@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import '../../../core/i18n/i18n.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../auth/session.dart';
 import '../state/compose_controller.dart';
 import '../../../core/cd/cd_api.dart';
+import '../../../core/cd/cd_binding.dart';
+import '../../../core/media/crop_page.dart';
+import '../../../core/media/image_pick.dart';
+import '../../../core/media/media_grid.dart';
+import '../../../core/media/media_repository.dart';
 
 class ComposeTools extends ConsumerWidget {
   const ComposeTools({super.key, required this.controller});
@@ -233,7 +239,7 @@ class ComposeTools extends ConsumerWidget {
     }
   }
 
-  Future<void> _activity(BuildContext context) async {
+  Future<void> _activity(BuildContext context, WidgetRef ref) async {
     final existing = controller.draft.activity;
     final title = TextEditingController(text: existing?['title']?.toString() ?? '');
     final place = TextEditingController(text: existing?['place']?.toString() ?? '');
@@ -241,6 +247,9 @@ class ComposeTools extends ConsumerWidget {
     final cap = TextEditingController(text: existing?['cap']?.toString() ?? '');
     final desc = TextEditingController(text: existing?['description']?.toString() ?? '');
     var online = existing?['online'] == true;
+    Object? coverId = existing?['coverMediaId'];
+    Uint8List? coverBytes;
+    var coverUploading = false;
     DateTime? startsAt = existing?['startsAt'] is num
         ? DateTime.fromMillisecondsSinceEpoch((existing!['startsAt'] as num).toInt())
         : null;
@@ -255,6 +264,47 @@ class ComposeTools extends ConsumerWidget {
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               TextField(controller: title, maxLength: 60, decoration: InputDecoration(labelText: tr('活动标题'))),
+              InkWell(
+                onTap: coverUploading ? null : () async {
+                  final binding = ref.read(cdBindingProvider);
+                  if (binding == null) { _toast(context, '未登录，无法上传'); return; }
+                  PickedImage? picked;
+                  try { picked = await pickImage(maxDimension: 1920); } catch (_) {
+                    if (context.mounted) _toast(context, '无法读取所选图片');
+                    return;
+                  }
+                  if (picked == null || !context.mounted) return;
+                  final cropped = await cropImage(context, picked.bytes, avatar: false);
+                  if (cropped == null || !context.mounted) return;
+                  setState(() { coverBytes = cropped; coverUploading = true; });
+                  _toast(context, '正在上传封面…');
+                  try {
+                    final uploaded = await binding.media.uploadBytes(cropped, 'activity-cover.jpg', mime: 'image/jpeg');
+                    setState(() { coverId = uploaded.id; coverUploading = false; });
+                  } catch (_) {
+                    setState(() { coverBytes = null; coverUploading = false; });
+                    if (context.mounted) _toast(context, '上传失败');
+                  }
+                },
+                child: Container(
+                  height: 120, width: double.infinity,
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), border: Border.all(color: Theme.of(context).dividerColor)),
+                  clipBehavior: Clip.antiAlias,
+                  child: coverBytes != null
+                      ? Image.memory(coverBytes!, fit: BoxFit.cover)
+                      : coverId != null && ref.read(cdBindingProvider) != null
+                          ? MediaImage(repository: ref.read(cdBindingProvider)!.media, media: MediaRef(id: coverId.toString(), kind: 'image'))
+                          : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                              const Icon(Icons.photo_camera_outlined),
+                              Text(tr('添加封面（可选）')),
+                            ]),
+                ),
+              ),
+              if (coverId != null || coverBytes != null)
+                Align(alignment: Alignment.centerLeft, child: TextButton(
+                  onPressed: coverUploading ? null : () => setState(() { coverId = null; coverBytes = null; }),
+                  child: Text(tr('移除封面')),
+                )),
               ListTile(
                 title: Text(tr('开始时间')),
                 subtitle: Text(startsAt == null ? '请选择' : '$startsAt'),
@@ -284,7 +334,7 @@ class ComposeTools extends ConsumerWidget {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('取消'))),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('完成'))),
+            FilledButton(onPressed: coverUploading ? null : () => Navigator.pop(context, true), child: Text(tr('完成'))),
           ],
         ),
       ),
@@ -315,7 +365,7 @@ class ComposeTools extends ConsumerWidget {
           'onlineUrl': online ? url.text.trim() : '',
           'description': desc.text.trim(),
           'cap': capValue,
-          'coverMediaId': existing?['coverMediaId'],
+          'coverMediaId': coverId,
         });
       }
     }
@@ -388,7 +438,7 @@ class ComposeTools extends ConsumerWidget {
             ActionChip(
               avatar: const Icon(Icons.event_outlined, size: 18),
               label: Text(tr('活动')),
-              onPressed: controller.busy ? null : () => _activity(context),
+              onPressed: controller.busy ? null : () => _activity(context, ref),
             ),
           ]),
           if (controller.draft.poll != null)
@@ -413,7 +463,7 @@ class ComposeTools extends ConsumerWidget {
                 icon: const Icon(Icons.close),
                 onPressed: () => controller.setActivity(null),
               ),
-              onTap: () => _activity(context),
+              onTap: () => _activity(context, ref),
             ),
         ],
         if (controller.quoteOf == null)
