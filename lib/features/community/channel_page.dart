@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -102,11 +103,10 @@ class _ChannelPageState extends ConsumerState<ChannelPage> {
         title: Text(channel?.name ?? '频道'),
         actions: [
           if (channel?.kind == ChannelKind.announce)
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(right: 16),
               child: Center(
-                child: Text(
-                  '公告频道',
+                child: Text(tr('公告频道'),
                   style: TextStyle(fontSize: 12, color: VexoColors.tertiary),
                 ),
               ),
@@ -204,7 +204,7 @@ class _ChannelPageState extends ConsumerState<ChannelPage> {
               controller: _input,
               minLines: 1,
               maxLines: 4,
-              decoration: const InputDecoration(hintText: '发送消息'),
+              decoration: InputDecoration(hintText: tr('发送消息')),
               onSubmitted: (_) => _send(),
             ),
           ),
@@ -246,7 +246,7 @@ class _MessageRow extends StatelessWidget {
           value: pinned ? 'unpin' : 'pin',
           child: Text(pinned ? '取消置顶' : '置顶'),
         ),
-      if (canDelete) const PopupMenuItem(value: 'delete', child: Text('删除')),
+      if (canDelete) PopupMenuItem(value: 'delete', child: Text(tr('删除'))),
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -282,8 +282,7 @@ class _MessageRow extends StatelessWidget {
                     ],
                     if (pinned) ...[
                       const SizedBox(width: 6),
-                      const Text(
-                        '置顶',
+                      Text(tr('置顶'),
                         style: TextStyle(
                           fontSize: 11,
                           color: VexoColors.accent,
@@ -292,8 +291,7 @@ class _MessageRow extends StatelessWidget {
                     ],
                     if (message.pending) ...[
                       const SizedBox(width: 6),
-                      const Text(
-                        '发送中',
+                      Text(tr('发送中'),
                         style: TextStyle(
                           fontSize: 11,
                           color: VexoColors.tertiary,
@@ -308,8 +306,7 @@ class _MessageRow extends StatelessWidget {
                     style: const TextStyle(fontSize: 15, height: 1.45),
                   ),
                 if (message.media != null)
-                  const Text(
-                    '媒体消息',
+                  Text(tr('媒体消息'),
                     style: TextStyle(fontSize: 13, color: VexoColors.secondary),
                   ),
               ],
@@ -317,7 +314,7 @@ class _MessageRow extends StatelessWidget {
           ),
           if (menuItems.isNotEmpty)
             PopupMenuButton<String>(
-              tooltip: '消息操作',
+              tooltip: tr('消息操作'),
               icon: const Icon(Icons.more_horiz),
               onSelected: onAction,
               itemBuilder: (_) => menuItems,

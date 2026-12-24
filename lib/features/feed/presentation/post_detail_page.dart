@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../../comments/state/comments_controller.dart';
 import '../../comments/presentation/comment_list.dart';
@@ -67,13 +68,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('帖子')),
+    appBar: AppBar(title: Text(tr('帖子'))),
     body: ListenableBuilder(
       listenable: Listenable.merge([entity, comments]),
       builder: (context, _) {
         final PostDto? post = widget.binding.postOf(widget.postId);
         if (_missing || comments.deletedPost) {
-          return const Center(child: Text('帖子不存在'));
+          return Center(child: Text(tr('帖子不存在')));
         }
         if (post == null) {
           return Center(

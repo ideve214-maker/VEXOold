@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/vexo_theme.dart';
@@ -53,10 +54,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     final controller = ref.watch(assistantControllerProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AI 助手'),
+        title: Text(tr('AI 助手')),
         actions: [
           if (controller.messages.isNotEmpty)
-            TextButton(onPressed: controller.clear, child: const Text('清空')),
+            TextButton(onPressed: controller.clear, child: Text(tr('清空'))),
         ],
       ),
       body: PreviewGuard(
@@ -71,8 +72,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                           if (controller.faq.isEmpty)
                             const StateMessage(text: '暂无常见问题')
                           else ...[
-                            const Text(
-                              '常见问题',
+                            Text(tr('常见问题'),
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
@@ -131,10 +131,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                       ),
               ),
               if (controller.busy)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 6),
-                  child: Text(
-                    '正在回答',
+                  child: Text(tr('正在回答'),
                     style: TextStyle(color: VexoColors.secondary),
                   ),
                 ),
@@ -152,8 +151,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                           minLines: 1,
                           maxLines: 4,
                           maxLength: 300,
-                          decoration: const InputDecoration(
-                            hintText: '输入问题',
+                          decoration: InputDecoration(
+                            hintText: tr('输入问题'),
                             counterText: '',
                           ),
                           onSubmitted: (_) => _ask(),
@@ -162,7 +161,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
                       const SizedBox(width: 8),
                       FilledButton(
                         onPressed: controller.busy ? null : () => _ask(),
-                        child: const Text('发送'),
+                        child: Text(tr('发送')),
                       ),
                     ],
                   ),

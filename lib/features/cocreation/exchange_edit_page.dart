@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -106,8 +107,7 @@ class _ExchangeEditPageState extends ConsumerState<ExchangeEditPage> {
                 child: ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    const Text(
-                      '分类',
+                    Text(tr('分类'),
                       style: TextStyle(
                         fontSize: 13,
                         color: VexoColors.tertiary,
@@ -145,21 +145,21 @@ class _ExchangeEditPageState extends ConsumerState<ExchangeEditPage> {
                       controller: _offers,
                       maxLength: 200,
                       maxLines: 3,
-                      decoration: const InputDecoration(labelText: '我会什么'),
+                      decoration: InputDecoration(labelText: tr('我会什么')),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _wants,
                       maxLength: 200,
                       maxLines: 3,
-                      decoration: const InputDecoration(labelText: '我想要什么'),
+                      decoration: InputDecoration(labelText: tr('我想要什么')),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _note,
                       maxLength: 500,
                       maxLines: 4,
-                      decoration: const InputDecoration(labelText: '补充说明'),
+                      decoration: InputDecoration(labelText: tr('补充说明')),
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: 12),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -76,10 +77,10 @@ class _CommunityPageState extends ConsumerState<CommunityPage> {
     final controller = ref.watch(communityControllerProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('社区'),
+        title: Text(tr('社区')),
         actions: [
           IconButton(
-            tooltip: '搜索',
+            tooltip: tr('搜索'),
             icon: const Icon(Icons.search),
             onPressed: phase == SessionPhase.preview
                 ? null
@@ -103,7 +104,7 @@ class _CommunityPageState extends ConsumerState<CommunityPage> {
                             child: FilledButton.icon(
                               onPressed: _create,
                               icon: const Icon(Icons.add, size: 18),
-                              label: const Text('创建社区'),
+                              label: Text(tr('创建社区')),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -113,7 +114,7 @@ class _CommunityPageState extends ConsumerState<CommunityPage> {
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size(0, VexoMetrics.tap),
                               ),
-                              child: const Text('邀请码加入'),
+                              child: Text(tr('邀请码加入')),
                             ),
                           ),
                         ],
@@ -133,7 +134,7 @@ class _CommunityPageState extends ConsumerState<CommunityPage> {
                                 Icons.sports_esports_outlined,
                                 size: 18,
                               ),
-                              label: const Text('小游戏'),
+                              label: Text(tr('小游戏')),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -147,7 +148,7 @@ class _CommunityPageState extends ConsumerState<CommunityPage> {
                                 Icons.terminal_outlined,
                                 size: 18,
                               ),
-                              label: const Text('命令速查'),
+                              label: Text(tr('命令速查')),
                             ),
                           ),
                         ],
@@ -247,7 +248,7 @@ class _CreateCommunityDialogState extends State<_CreateCommunityDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('创建社区'),
+    title: Text(tr('创建社区')),
     content: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -256,19 +257,19 @@ class _CreateCommunityDialogState extends State<_CreateCommunityDialog> {
           TextField(
             controller: _name,
             maxLength: 20,
-            decoration: const InputDecoration(labelText: '名称'),
+            decoration: InputDecoration(labelText: tr('名称')),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _description,
             maxLength: 80,
             maxLines: 2,
-            decoration: const InputDecoration(labelText: '简介'),
+            decoration: InputDecoration(labelText: tr('简介')),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('私密社区'),
-            subtitle: const Text('加入需要申请'),
+            title: Text(tr('私密社区')),
+            subtitle: Text(tr('加入需要申请')),
             value: _private,
             onChanged: (v) => setState(() => _private = v),
           ),
@@ -280,9 +281,9 @@ class _CreateCommunityDialogState extends State<_CreateCommunityDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
-      FilledButton(onPressed: _submit, child: const Text('创建')),
+      FilledButton(onPressed: _submit, child: Text(tr('创建'))),
     ],
   );
 }
@@ -305,21 +306,21 @@ class _JoinCodeDialogState extends State<_JoinCodeDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('邀请码加入'),
+    title: Text(tr('邀请码加入')),
     content: TextField(
       controller: _code,
       autofocus: true,
-      decoration: const InputDecoration(labelText: '邀请码'),
+      decoration: InputDecoration(labelText: tr('邀请码')),
       onSubmitted: (v) => Navigator.of(context).pop(v),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () => Navigator.of(context).pop(_code.text),
-        child: const Text('加入'),
+        child: Text(tr('加入')),
       ),
     ],
   );

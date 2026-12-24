@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/i18n/i18n.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/cd/cd_api.dart';
@@ -169,8 +170,7 @@ class AdCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          const Text(
-                            '推广',
+                          Text(tr('推广'),
                             style: TextStyle(
                               color: VexoColors.secondary,
                               fontSize: 12,
@@ -214,7 +214,7 @@ class AdCard extends StatelessWidget {
                       binding.onSdkAd != null && _https(sdk['slot']) != null
                       ? () => binding.onSdkAd!(_https(sdk['slot'])!)
                       : null,
-                  child: const Text('推广内容'),
+                  child: Text(tr('推广内容')),
                 ),
               if (media.isNotEmpty) ...[
                 MediaGrid(repository: binding.media, media: media),

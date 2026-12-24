@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -40,7 +41,7 @@ class _ChatInfoPageState extends ConsumerState<ChatInfoPage> {
     final controller = ref.watch(chatControllerProvider);
     final conv = controller.conversationById(widget.conversationId);
     return Scaffold(
-      appBar: AppBar(title: const Text('会话信息')),
+      appBar: AppBar(title: Text(tr('会话信息'))),
       body: PreviewGuard(
         child: conv == null
             ? const StateMessage(text: '会话未加载')
@@ -94,17 +95,17 @@ class _ChatInfoPageState extends ConsumerState<ChatInfoPage> {
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
-                      title: const Text('置顶'),
+                      title: Text(tr('置顶')),
                       value: conv.pinned,
                       onChanged: (v) => controller.setPinned(conv.id, v),
                     ),
                     SwitchListTile(
-                      title: const Text('静音'),
+                      title: Text(tr('静音')),
                       value: conv.muted,
                       onChanged: (v) => controller.setMuted(conv.id, v),
                     ),
                     SwitchListTile(
-                      title: const Text('隐藏会话'),
+                      title: Text(tr('隐藏会话')),
                       value: conv.hidden,
                       onChanged: (v) => controller.setHidden(conv.id, v),
                     ),
@@ -157,14 +158,13 @@ class _ChatInfoPageState extends ConsumerState<ChatInfoPage> {
                     ] else if (conv.peerId != null)
                       ListTile(
                         minTileHeight: VexoMetrics.tap,
-                        title: const Text('查看主页'),
+                        title: Text(tr('查看主页')),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => context.push('/user/${conv.peerId}'),
                       ),
                     ListTile(
                       minTileHeight: VexoMetrics.tap,
-                      title: const Text(
-                        '删除会话',
+                      title: Text(tr('删除会话'),
                         style: TextStyle(color: VexoColors.danger),
                       ),
                       onTap: () => _delete(context, controller, conv),
@@ -191,16 +191,16 @@ class _ChatInfoPageState extends ConsumerState<ChatInfoPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('删除会话'),
+        title: Text(tr('删除会话')),
         content: Text(conv.titleFor(controller.accountId)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
+            child: Text(tr('删除')),
           ),
         ],
       ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 
 import '../../../core/cd/cd_binding.dart';
 import 'story_page.dart';
@@ -53,8 +54,8 @@ class _StoryRoutePageState extends State<StoryRoutePage> {
     }
     if (_missing || post == null || !isStory(post)) {
       return Scaffold(
-        appBar: AppBar(title: const Text('日常')),
-        body: const Center(child: Text('日常不存在')),
+        appBar: AppBar(title: Text(tr('日常'))),
+        body: Center(child: Text(tr('日常不存在'))),
       );
     }
     final store = StorySeenStore(widget.binding.accountId);

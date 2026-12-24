@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'session.dart';
 
@@ -34,16 +35,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               shrinkWrap: true,
               padding: const EdgeInsets.all(24),
               children: [
-                const Text('登录', style: TextStyle(fontSize: 24)),
+                Text(tr('登录'), style: TextStyle(fontSize: 24)),
                 const SizedBox(height: 24),
                 TextField(controller: _account, enabled: !checking,
                     autofillHints: const [AutofillHints.username],
-                    decoration: const InputDecoration(labelText: '用户名或邮箱')),
+                    decoration: InputDecoration(labelText: tr('用户名或邮箱'))),
                 const SizedBox(height: 12),
                 TextField(controller: _password, enabled: !checking,
                     obscureText: true, autocorrect: false, enableSuggestions: false,
                     autofillHints: const [AutofillHints.password],
-                    decoration: const InputDecoration(labelText: '密码')),
+                    decoration: InputDecoration(labelText: tr('密码'))),
                 if (session.message != null) Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(session.message!),
@@ -59,7 +60,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 ),
                 if (unavailable) TextButton(
                   onPressed: () => ref.read(sessionProvider.notifier).restore(),
-                  child: const Text('重试'),
+                  child: Text(tr('重试')),
                 ),
               ],
             ),

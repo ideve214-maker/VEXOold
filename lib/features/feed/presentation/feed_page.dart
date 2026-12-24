@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/i18n/i18n.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -274,24 +275,24 @@ class _FeedContentState extends State<_FeedContent>
               },
               icon: Icon(Icons.translate,
                   color: on ? VexoColors.accent : null),
-              tooltip: '自动翻译',
+              tooltip: tr('自动翻译'),
             );
           },
         ),
         IconButton(
           onPressed: b == null ? null : _compose,
           icon: const Icon(Icons.add),
-          tooltip: '发帖',
+          tooltip: tr('发帖'),
         ),
         IconButton(
           onPressed: b?.onSearch,
           icon: const Icon(Icons.search),
-          tooltip: '搜索',
+          tooltip: tr('搜索'),
         ),
         IconButton(
           onPressed: b?.onNotifications,
           icon: const Icon(Icons.notifications_none),
-          tooltip: '通知',
+          tooltip: tr('通知'),
         ),
       ],
     ),
@@ -304,7 +305,7 @@ class _FeedContentState extends State<_FeedContent>
                   index: _selected.index,
                   children: [
                     for (final _ in FeedSegment.values)
-                      const Center(child: Text('预览模式')),
+                      Center(child: Text(tr('预览模式'))),
                   ],
                 ),
               ),
@@ -512,7 +513,7 @@ class _SegmentViewState extends State<_SegmentView> {
               height: 56,
               child: ListTile(
                 leading: const Icon(Icons.person_outline),
-                title: const Text('分享一下你的新鲜事'),
+                title: Text(tr('分享一下你的新鲜事')),
                 trailing: const Icon(Icons.image_outlined),
                 onTap: widget.compose,
               ),
@@ -610,15 +611,15 @@ class _SegmentViewState extends State<_SegmentView> {
                                 state.error.toString().isNotEmpty
                           ? TextButton(
                               onPressed: () => b.feed.refresh(widget.segment),
-                              child: const Text('加载失败 · 重试'),
+                              child: Text(tr('加载失败 · 重试')),
                             )
                           : state.hasMore == true
                           ? TextButton(
                               onPressed: _more,
-                              child: const Text('加载更多'),
+                              child: Text(tr('加载更多')),
                             )
                           : placements.isEmpty
-                          ? const Text('暂无动态')
+                          ? Text(tr('暂无动态'))
                           : const SizedBox.shrink(),
                     ),
                   ),
@@ -656,7 +657,7 @@ class _SegmentViewState extends State<_SegmentView> {
                         );
                       }
                     },
-                    tooltip: '回到顶部',
+                    tooltip: tr('回到顶部'),
                     child: const Icon(Icons.keyboard_arrow_up),
                   ),
                 ),

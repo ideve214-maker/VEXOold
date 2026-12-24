@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../../feed/data/post_dto.dart';
 import '../data/interest_repository.dart';
@@ -61,7 +62,7 @@ class _InterestSheetState extends State<InterestSheet> {
                   .toList(),
             ),
             if (_hidden.isNotEmpty) ...[
-              const Text('已隐藏来源'),
+              Text(tr('已隐藏来源')),
               Wrap(
                 children: _hidden
                     .map(
@@ -103,7 +104,7 @@ class _InterestSheetState extends State<InterestSheet> {
                             Navigator.pop(context);
                           }
                         },
-                  child: const Text('保存'),
+                  child: Text(tr('保存')),
                 ),
               ],
             ),
@@ -132,7 +133,7 @@ Future<void> showNotInterested(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: const Text('不感兴趣'),
+              title: Text(tr('不感兴趣')),
               onTap: () => Navigator.pop(ctx, InterestReason.post),
             ),
             if (category != null &&
@@ -160,7 +161,7 @@ Future<void> showNotInterested(
       if (context.mounted && !ok && controller.repository.supported != false) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('反馈提交失败')));
+        ).showSnackBar(SnackBar(content: Text(tr('反馈提交失败'))));
       }
     }
   } finally {

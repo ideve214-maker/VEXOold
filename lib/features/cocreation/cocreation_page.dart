@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -117,7 +118,7 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
     final controller = ref.watch(cocreationControllerProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('共创'),
+        title: Text(tr('共创')),
         actions: [
           if (phase != SessionPhase.preview)
             IconButton(
@@ -252,7 +253,7 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
             Center(
               child: FilledButton(
                 onPressed: () => context.push('/co/exchange/edit'),
-                child: const Text('发布技能交换'),
+                child: Text(tr('发布技能交换')),
               ),
             ),
           ],
@@ -298,7 +299,7 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
             Center(
               child: FilledButton(
                 onPressed: () => context.push('/co/project/edit'),
-                child: const Text('发起项目'),
+                child: Text(tr('发起项目')),
               ),
             ),
           ],

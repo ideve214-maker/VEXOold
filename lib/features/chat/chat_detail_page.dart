@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/i18n/i18n.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -219,6 +220,71 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
     }
   }
 
+
+  /// 贴纸面板：常用表情 + 香槟金系列（VIP），照套壳版 18_stk。
+  Future<void> _stickerPanel(Conversation conv) async {
+    final controller = ref.read(chatControllerProvider);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final pack in builtinStickerPacks) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(tr(pack.title)),
+                ),
+                GridView.count(
+                  crossAxisCount: 8,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (final item in pack.items)
+                      IconButton(
+                        tooltip: tr(item.name),
+                        onPressed: () async {
+                          Navigator.pop(sheetContext);
+                          if (pack.premium && !pack.usable) {
+                            if (mounted) {
+                              setState(() => _sendError =
+                                  '这项功能需要 VEXO VIP，才能使用「专属表情包」。');
+                            }
+                            return;
+                          }
+                          try {
+                            await controller.sendSticker(
+                              conv.id,
+                              StickerRef(
+                                pack: pack.id,
+                                id: item.id,
+                                glyph: item.glyph,
+                                name: item.name,
+                                premium: pack.premium,
+                              ),
+                            );
+                            _jumpToBottom();
+                          } catch (_) {
+                            if (mounted) {
+                              setState(() => _sendError = '贴纸发送失败');
+                            }
+                          }
+                        },
+                        icon: Text(item.glyph,
+                            style: const TextStyle(fontSize: 24)),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 图片发送：私聊走加密附件（绝不退回明文上传），群聊照套壳版
   /// 78_chatbar cbSendMedia：POST /api/media 上传后发消息带 mediaId。
   Future<void> _sendImage(Conversation conv) async {
@@ -411,12 +477,12 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: const Text('回复'),
+              title: Text(tr('回复')),
               onTap: () => Navigator.pop(context, 'reply'),
             ),
             if (!m.mine)
               ListTile(
-                title: const Text('举报'),
+                title: Text(tr('举报')),
                 onTap: () => Navigator.pop(context, 'report'),
               ),
           ],
@@ -434,7 +500,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
-          title: const Text('举报消息'),
+          title: Text(tr('举报消息')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -454,18 +520,18 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
               TextField(
                 controller: detail,
                 maxLength: ReportInput.maxDetailLength,
-                decoration: const InputDecoration(labelText: '补充说明（选填）'),
+                decoration: InputDecoration(labelText: tr('补充说明（选填）')),
               ),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('提交举报'),
+              child: Text(tr('提交举报')),
             ),
           ],
         ),
@@ -513,13 +579,11 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
           children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
             if (conv != null && controller.isTyping(conv.id))
-              const Text(
-                '对方正在输入',
+              Text(tr('对方正在输入'),
                 style: TextStyle(fontSize: 12, color: VexoColors.secondary),
               )
             else if (conv?.isE2ee ?? false)
-              const Text(
-                '端到端加密私聊',
+              Text(tr('端到端加密私聊'),
                 style: TextStyle(fontSize: 12, color: VexoColors.secondary),
               ),
           ],
@@ -529,13 +593,13 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
               conv.isE2ee &&
               ref.watch(e2eeEngineProvider) is AccountEngine)
             IconButton(
-              tooltip: '核对设备身份',
+              tooltip: tr('核对设备身份'),
               icon: const Icon(Icons.shield_outlined),
               onPressed: () => _review(conv, manual: true),
             ),
           IconButton(
             icon: const Icon(Icons.more_horiz),
-            tooltip: '会话信息',
+            tooltip: tr('会话信息'),
             onPressed: conv == null
                 ? null
                 : () => context.push('/chat/${conv.id}/info'),
@@ -567,7 +631,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
                             child: TextButton(
                               onPressed: () =>
                                   controller.loadMoreMessages(conv.id),
-                              child: const Text('加载更早消息'),
+                              child: Text(tr('加载更早消息')),
                             ),
                           );
                         }
@@ -595,7 +659,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
               TextButton.icon(
                 onPressed: _sending ? null : () => _send(conv, retry: true),
                 icon: const Icon(Icons.refresh),
-                label: const Text('有私聊消息未确认，重试原密文'),
+                label: Text(tr('有私聊消息未确认，重试原密文')),
               ),
             _Composer(
               input: _input,
@@ -607,6 +671,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
               onPickImage: conv == null ? null : () => _sendImage(conv),
               onPickFile: conv == null ? null : () => _sendFile(conv),
               onVoice: conv == null ? null : () => _toggleVoice(conv),
+              onSticker: conv == null ? null : () => _stickerPanel(conv),
               recording: _recording,
               onSend: conv == null
                   ? null
@@ -670,6 +735,7 @@ class _Composer extends StatelessWidget {
     required this.onPickImage,
     required this.onPickFile,
     required this.onVoice,
+    required this.onSticker,
     required this.recording,
   });
 
@@ -681,6 +747,7 @@ class _Composer extends StatelessWidget {
   final VoidCallback? onPickImage;
   final VoidCallback? onPickFile;
   final VoidCallback? onVoice;
+  final VoidCallback? onSticker;
   final bool recording;
 
   @override
@@ -692,14 +759,19 @@ class _Composer extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           IconButton(
-            tooltip: '发送图片',
+            tooltip: tr('发送图片'),
             icon: const Icon(Icons.image_outlined),
             onPressed: enabled ? onPickImage : null,
           ),
           IconButton(
-            tooltip: '发送文件',
+            tooltip: tr('发送文件'),
             icon: const Icon(Icons.attach_file),
             onPressed: enabled ? onPickFile : null,
+          ),
+          IconButton(
+            tooltip: tr('贴纸'),
+            icon: const Icon(Icons.emoji_emotions_outlined),
+            onPressed: enabled ? onSticker : null,
           ),
           IconButton(
             tooltip: recording ? '停止并发送语音' : '录制语音',
@@ -720,7 +792,7 @@ class _Composer extends StatelessWidget {
           const SizedBox(width: 8),
           FilledButton(
             onPressed: enabled ? onSend : null,
-            child: const Text('发送'),
+            child: Text(tr('发送')),
           ),
         ],
       ),
@@ -744,11 +816,10 @@ class _MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = message;
     if (m.deleted) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.symmetric(vertical: 6),
         child: Center(
-          child: Text(
-            '消息已撤回',
+          child: Text(tr('消息已撤回'),
             style: TextStyle(fontSize: 12, color: VexoColors.tertiary),
           ),
         ),
@@ -783,8 +854,7 @@ class _MessageBubble extends StatelessWidget {
                   ),
                 ),
               if (m.forwarded)
-                const Text(
-                  '转发消息',
+                Text(tr('转发消息'),
                   style: TextStyle(fontSize: 12, color: VexoColors.tertiary),
                 ),
               if (m.replyTo != null)
@@ -830,7 +900,7 @@ class _MessageBubble extends StatelessWidget {
         children: [
           Icon(Icons.lock, size: 14, color: color),
           const SizedBox(width: 4),
-          Text('加密消息', style: TextStyle(color: color, fontSize: 15)),
+          Text(tr('加密消息'), style: TextStyle(color: color, fontSize: 15)),
         ],
       );
     }

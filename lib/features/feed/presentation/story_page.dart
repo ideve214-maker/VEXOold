@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/i18n/i18n.dart';
 import 'package:flutter/material.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../../../core/media/media_repository.dart';
@@ -179,7 +180,7 @@ class _StoryPageState extends State<StoryPage> with WidgetsBindingObserver {
               trailing: IconButton(
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(Icons.close),
-                tooltip: '关闭',
+                tooltip: tr('关闭'),
               ),
             ),
             Expanded(
@@ -263,13 +264,13 @@ class _StoryPageState extends State<StoryPage> with WidgetsBindingObserver {
                 IconButton(
                   onPressed: _previous,
                   icon: const Icon(Icons.chevron_left),
-                  tooltip: '上一条',
+                  tooltip: tr('上一条'),
                 ),
                 Text('${_index + 1} / ${_group.posts.length}'),
                 IconButton(
                   onPressed: _next,
                   icon: const Icon(Icons.chevron_right),
-                  tooltip: '下一条',
+                  tooltip: tr('下一条'),
                 ),
                 if (authorId(post) == widget.binding.accountId)
                   TextButton(
@@ -283,11 +284,11 @@ class _StoryPageState extends State<StoryPage> with WidgetsBindingObserver {
                         if (context.mounted) {
                           ScaffoldMessenger.of(
                             context,
-                          ).showSnackBar(const SnackBar(content: Text('删除失败')));
+                          ).showSnackBar(SnackBar(content: Text(tr('删除失败'))));
                         }
                       }
                     },
-                    child: const Text('删除'),
+                    child: Text(tr('删除')),
                   ),
               ],
             ),

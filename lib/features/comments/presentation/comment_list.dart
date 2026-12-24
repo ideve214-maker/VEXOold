@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import '../data/comment_dto.dart';
 import '../state/comments_controller.dart';
 import 'comment_tile.dart';
@@ -51,7 +52,7 @@ class CommentList extends StatelessWidget {
               child: Text(controller.error!),
             ),
           if (controller.loaded && items.isEmpty && !controller.deletedPost)
-            const Padding(padding: EdgeInsets.all(16), child: Text('暂无评论')),
+            Padding(padding: EdgeInsets.all(16), child: Text(tr('暂无评论'))),
           for (final root in roots)
             if (rendered.add(root.id)) ...[
               CommentTile(

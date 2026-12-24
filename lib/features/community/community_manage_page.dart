@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -164,7 +165,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
     final community = controller.communityOf(widget.communityId);
     if (community != null) _seed(community);
     return Scaffold(
-      appBar: AppBar(title: const Text('社区管理')),
+      appBar: AppBar(title: Text(tr('社区管理'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -208,19 +209,19 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
                 TextField(
                   controller: _name,
                   maxLength: 20,
-                  decoration: const InputDecoration(labelText: '名称'),
+                  decoration: InputDecoration(labelText: tr('名称')),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _description,
                   maxLength: 80,
                   maxLines: 2,
-                  decoration: const InputDecoration(labelText: '简介'),
+                  decoration: InputDecoration(labelText: tr('简介')),
                 ),
                 const SizedBox(height: 12),
                 FilledButton(
                   onPressed: () => _saveInfo(c),
-                  child: const Text('保存'),
+                  child: Text(tr('保存')),
                 ),
               ],
             ),
@@ -233,7 +234,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
             child: FilledButton.icon(
               onPressed: () => _createInvite(c),
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('生成邀请码'),
+              label: Text(tr('生成邀请码')),
             ),
           ),
           for (final invite in controller.invitesOf(c.id))
@@ -247,7 +248,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
               child: FilledButton.icon(
                 onPressed: () => _createChannel(c),
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('创建频道'),
+                label: Text(tr('创建频道')),
               ),
             ),
           for (final channel in c.channels)
@@ -262,20 +263,20 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
               ),
               title: Text(channel.name),
               subtitle: channel.kind == ChannelKind.announce
-                  ? const Text('公告频道')
+                  ? Text(tr('公告频道'))
                   : null,
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (canEditChannel)
                     IconButton(
-                      tooltip: '改名',
+                      tooltip: tr('改名'),
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: () => _renameChannel(c, channel),
                     ),
                   if (canDeleteChannel)
                     IconButton(
-                      tooltip: '删除频道',
+                      tooltip: tr('删除频道'),
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () => _deleteChannel(c, channel),
                     ),
@@ -314,7 +315,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: '复制邀请码',
+            tooltip: tr('复制邀请码'),
             icon: const Icon(Icons.copy_outlined),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: invite.code));
@@ -329,7 +330,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
                     .revokeInvite(c.id, invite.id),
                 '撤销失败',
               ),
-              child: const Text('撤销'),
+              child: Text(tr('撤销')),
             ),
         ],
       ),
@@ -348,7 +349,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
       trailing: (assignable.isEmpty && !canKick)
           ? RoleChip(role: member.role)
           : PopupMenuButton<String>(
-              tooltip: '成员操作',
+              tooltip: tr('成员操作'),
               icon: const Icon(Icons.more_horiz),
               onSelected: (value) {
                 if (value == 'kick') {
@@ -367,7 +368,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
                     child: Text('设为${role.label}'),
                   ),
                 if (canKick)
-                  const PopupMenuItem(value: 'kick', child: Text('移出社区')),
+                  PopupMenuItem(value: 'kick', child: Text(tr('移出社区'))),
               ],
             ),
     );
@@ -394,7 +395,7 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('创建频道'),
+    title: Text(tr('创建频道')),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -402,13 +403,13 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
         TextField(
           controller: _name,
           maxLength: 20,
-          decoration: const InputDecoration(labelText: '频道名'),
+          decoration: InputDecoration(labelText: tr('频道名')),
         ),
-        const SizedBox(height: 12),
+        SizedBox(height: 12),
         SegmentedButton<ChannelKind>(
-          segments: const [
-            ButtonSegment(value: ChannelKind.text, label: Text('文字频道')),
-            ButtonSegment(value: ChannelKind.announce, label: Text('公告频道')),
+          segments: [
+            ButtonSegment(value: ChannelKind.text, label: Text(tr('文字频道'))),
+            ButtonSegment(value: ChannelKind.announce, label: Text(tr('公告频道'))),
           ],
           selected: {_kind},
           onSelectionChanged: (v) => setState(() => _kind = v.first),
@@ -422,7 +423,7 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () {
@@ -434,7 +435,7 @@ class _CreateChannelDialogState extends State<_CreateChannelDialog> {
           }
           Navigator.of(context).pop(input);
         },
-        child: const Text('创建'),
+        child: Text(tr('创建')),
       ),
     ],
   );
@@ -466,17 +467,17 @@ class _TextInputDialogState extends State<_TextInputDialog> {
       controller: _text,
       autofocus: true,
       maxLength: 20,
-      decoration: const InputDecoration(labelText: '名称'),
+      decoration: InputDecoration(labelText: tr('名称')),
       onSubmitted: (v) => Navigator.of(context).pop(v),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () => Navigator.of(context).pop(_text.text),
-        child: const Text('保存'),
+        child: Text(tr('保存')),
       ),
     ],
   );

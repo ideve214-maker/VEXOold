@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -39,7 +40,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
     if (!mounted || ok) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('操作失败')));
+    ).showSnackBar(SnackBar(content: Text(tr('操作失败'))));
   }
 
   @override
@@ -48,7 +49,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
     final relations = ref.watch(relationsControllerProvider);
     final requestCount = relations.incoming.length + relations.outgoing.length;
     return Scaffold(
-      appBar: AppBar(title: const Text('好友')),
+      appBar: AppBar(title: Text(tr('好友'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -112,14 +113,14 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
         return _row(
           entry,
           PopupMenuButton<String>(
-            tooltip: '更多',
+            tooltip: tr('更多'),
             onSelected: (value) {
               if (value == 'remove') {
                 _action(FriendAction.remove, entry.userId);
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'remove', child: Text('删除好友')),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'remove', child: Text(tr('删除好友'))),
             ],
           ),
         );
@@ -145,12 +146,12 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                   OutlinedButton(
                     onPressed: () =>
                         _action(FriendAction.decline, entry.userId),
-                    child: const Text('拒绝'),
+                    child: Text(tr('拒绝')),
                   ),
                   const SizedBox(width: 8),
                   FilledButton(
                     onPressed: () => _action(FriendAction.accept, entry.userId),
-                    child: const Text('接受'),
+                    child: Text(tr('接受')),
                   ),
                 ],
               ),
@@ -165,7 +166,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
               entry,
               OutlinedButton(
                 onPressed: () => _action(FriendAction.cancel, entry.userId),
-                child: const Text('撤销'),
+                child: Text(tr('撤销')),
               ),
             ),
             const SizedBox(height: VexoMetrics.cardGap),

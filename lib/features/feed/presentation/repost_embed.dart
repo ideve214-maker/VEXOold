@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../../../core/media/media_grid.dart';
 import '../../../core/media/media_repository.dart';
@@ -60,9 +61,9 @@ class RepostEmbed extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: reference.deleted
-              ? const Center(child: Text('原帖已删除'))
+              ? Center(child: Text(tr('原帖已删除')))
               : p == null
-              ? const Center(child: Text('查看原帖'))
+              ? Center(child: Text(tr('查看原帖')))
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

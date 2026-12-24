@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 
 import '../../core/theme/vexo_theme.dart';
 import '../profile/profile_widgets.dart';
@@ -25,7 +26,7 @@ Future<bool> confirmAction(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('取消'),
+          child: Text(tr('取消')),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
@@ -149,8 +150,7 @@ class CommunityRow extends StatelessWidget {
                           ),
                           if (c.isPrivate) ...[
                             const SizedBox(width: 6),
-                            const Text(
-                              '私密',
+                            Text(tr('私密'),
                               style: TextStyle(
                                 fontSize: 11,
                                 color: VexoColors.tertiary,
@@ -211,20 +211,17 @@ class CommunityJoinButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = community;
     if (c.banned) {
-      return const Text(
-        '已封禁',
+      return Text(tr('已封禁'),
         style: TextStyle(fontSize: 13, color: VexoColors.danger),
       );
     }
     if (c.joined) {
-      return const Text(
-        '已加入',
+      return Text(tr('已加入'),
         style: TextStyle(fontSize: 13, color: VexoColors.secondary),
       );
     }
     if (c.pending) {
-      return const Text(
-        '已申请',
+      return Text(tr('已申请'),
         style: TextStyle(fontSize: 13, color: VexoColors.secondary),
       );
     }

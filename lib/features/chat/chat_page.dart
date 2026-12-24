@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -55,11 +56,11 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     );
     return Scaffold(
       appBar: AppBar(
-        title: const Text('聊天'),
+        title: Text(tr('聊天')),
         actions: [
           IconButton(
             icon: const Icon(Icons.search),
-            tooltip: '搜索',
+            tooltip: tr('搜索'),
             onPressed: () => context.push('/search'),
           ),
         ],
@@ -67,7 +68,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       body: isPreview(ref)
           ? ListView(
               children: [
-                const ListTile(
+                ListTile(
                   minTileHeight: VexoMetrics.tap,
                   leading: CircleAvatar(
                     backgroundColor: VexoColors.surface3,
@@ -76,7 +77,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                       color: VexoColors.secondary,
                     ),
                   ),
-                  title: Text('消息请求'),
+                  title: Text(tr('消息请求')),
                 ),
                 const Divider(height: 1),
                 const Padding(
@@ -135,7 +136,7 @@ class _ConversationList extends StatelessWidget {
               backgroundColor: VexoColors.surface3,
               child: Icon(Icons.person_add_alt, color: VexoColors.secondary),
             ),
-            title: const Text('消息请求'),
+            title: Text(tr('消息请求')),
             trailing: UnreadBadge(count: controller.pendingRequests),
             onTap: () => context.push('/chat/requests'),
           ),
@@ -208,16 +209,16 @@ class _ConversationList extends StatelessWidget {
         final ok = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('删除会话'),
+            title: Text(tr('删除会话')),
             content: Text(conv.titleFor(controller.accountId)),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('取消'),
+                child: Text(tr('取消')),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('删除'),
+                child: Text(tr('删除')),
               ),
             ],
           ),
@@ -366,8 +367,7 @@ class _ConversationTile extends StatelessWidget {
             ),
             ListTile(
               minTileHeight: VexoMetrics.tap,
-              title: const Text(
-                '删除会话',
+              title: Text(tr('删除会话'),
                 style: TextStyle(color: VexoColors.danger),
               ),
               onTap: () {

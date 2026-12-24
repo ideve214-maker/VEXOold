@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -76,7 +77,7 @@ class _UserPageState extends ConsumerState<UserPage> {
         actions: [
           if (!isSelf && profile != null && !profile.hidden)
             PopupMenuButton<String>(
-              tooltip: '更多',
+              tooltip: tr('更多'),
               onSelected: (value) {
                 if (value == 'report') _showReport(profile);
                 if (value == 'block') _confirmBlock(profile);
@@ -85,11 +86,11 @@ class _UserPageState extends ConsumerState<UserPage> {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(value: 'report', child: Text('举报')),
+                PopupMenuItem(value: 'report', child: Text(tr('举报'))),
                 if (relations.isBlocked(widget.userId))
-                  const PopupMenuItem(value: 'unblock', child: Text('解除拉黑'))
+                  PopupMenuItem(value: 'unblock', child: Text(tr('解除拉黑')))
                 else
-                  const PopupMenuItem(value: 'block', child: Text('拉黑')),
+                  PopupMenuItem(value: 'block', child: Text(tr('拉黑'))),
               ],
             ),
         ],
@@ -115,7 +116,7 @@ class _UserPageState extends ConsumerState<UserPage> {
                       actions: isSelf
                           ? OutlinedButton(
                               onPressed: () => context.push('/me/edit'),
-                              child: const Text('编辑资料'),
+                              child: Text(tr('编辑资料')),
                             )
                           : null,
                     ),
@@ -164,7 +165,7 @@ class _UserPageState extends ConsumerState<UserPage> {
                             () => relations.unblock(widget.userId),
                             '解除拉黑失败',
                           ),
-                    child: const Text('已拉黑 · 解除'),
+                    child: Text(tr('已拉黑 · 解除')),
                   )
                 : following
                 ? OutlinedButton(
@@ -174,7 +175,7 @@ class _UserPageState extends ConsumerState<UserPage> {
                             () => relations.toggleFollow(widget.userId),
                             '取消关注失败',
                           ),
-                    child: const Text('已关注'),
+                    child: Text(tr('已关注')),
                   )
                 : FilledButton(
                     onPressed: _busy
@@ -183,7 +184,7 @@ class _UserPageState extends ConsumerState<UserPage> {
                             () => relations.toggleFollow(widget.userId),
                             '关注失败',
                           ),
-                    child: const Text('关注'),
+                    child: Text(tr('关注')),
                   ),
           ),
           const SizedBox(width: 12),
@@ -203,10 +204,10 @@ class _UserPageState extends ConsumerState<UserPage> {
   ) {
     // AI 内部账号不能发好友请求（旧行为，2.5 规格）。
     if (profile.isInternal) {
-      return const OutlinedButton(onPressed: null, child: Text('官方内部账号'));
+      return OutlinedButton(onPressed: null, child: Text(tr('官方内部账号')));
     }
     if (blocked) {
-      return const OutlinedButton(onPressed: null, child: Text('加好友'));
+      return OutlinedButton(onPressed: null, child: Text(tr('加好友')));
     }
     return switch (status) {
       FriendStatus.none => OutlinedButton(
@@ -223,7 +224,7 @@ class _UserPageState extends ConsumerState<UserPage> {
                 ),
                 '好友申请发送失败',
               ),
-        child: const Text('加好友'),
+        child: Text(tr('加好友')),
       ),
       FriendStatus.outgoing => OutlinedButton(
         onPressed: _busy
@@ -233,7 +234,7 @@ class _UserPageState extends ConsumerState<UserPage> {
                     relations.friendAction(FriendAction.cancel, widget.userId),
                 '撤销申请失败',
               ),
-        child: const Text('已申请 · 撤销'),
+        child: Text(tr('已申请 · 撤销')),
       ),
       FriendStatus.incoming => FilledButton(
         onPressed: _busy
@@ -243,11 +244,11 @@ class _UserPageState extends ConsumerState<UserPage> {
                     relations.friendAction(FriendAction.accept, widget.userId),
                 '接受申请失败',
               ),
-        child: const Text('接受好友申请'),
+        child: Text(tr('接受好友申请')),
       ),
       FriendStatus.accepted => OutlinedButton(
         onPressed: _busy ? null : () => _confirmRemoveFriend(relations),
-        child: const Text('已是好友'),
+        child: Text(tr('已是好友')),
       ),
     };
   }
@@ -257,15 +258,15 @@ class _UserPageState extends ConsumerState<UserPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('拉黑 ${profile.displayLabel}？'),
-        content: const Text('拉黑后解除好友与关注关系。'),
+        content: Text(tr('拉黑后解除好友与关注关系。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('拉黑'),
+            child: Text(tr('拉黑')),
           ),
         ],
       ),
@@ -290,15 +291,15 @@ class _UserPageState extends ConsumerState<UserPage> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('删除好友？'),
+        title: Text(tr('删除好友？')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
+            child: Text(tr('删除')),
           ),
         ],
       ),
@@ -343,7 +344,7 @@ class _UserPageState extends ConsumerState<UserPage> {
                   controller: detailController,
                   maxLength: ReportInput.maxDetailLength,
                   maxLines: 3,
-                  decoration: const InputDecoration(labelText: '补充说明'),
+                  decoration: InputDecoration(labelText: tr('补充说明')),
                 ),
               ],
             ),
@@ -351,11 +352,11 @@ class _UserPageState extends ConsumerState<UserPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('提交举报'),
+              child: Text(tr('提交举报')),
             ),
           ],
         ),
@@ -384,7 +385,7 @@ class _UserPageState extends ConsumerState<UserPage> {
     if (mounted && ok) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('举报已提交')));
+      ).showSnackBar(SnackBar(content: Text(tr('举报已提交'))));
     }
   }
 }

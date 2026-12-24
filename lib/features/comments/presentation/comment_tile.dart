@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../../../shared/markdown_text.dart';
 import '../data/comment_dto.dart';
@@ -65,7 +66,7 @@ class CommentTile extends StatelessWidget {
                     ),
                     TextButton(
                       onPressed: () => controller.reply(comment),
-                      child: const Text('回复'),
+                      child: Text(tr('回复')),
                     ),
                     if (controller.binding.onTranslate != null)
                       TextButton(
@@ -74,7 +75,7 @@ class CommentTile extends StatelessWidget {
                           comment.id,
                           comment.text,
                         ),
-                        child: const Text('翻译'),
+                        child: Text(tr('翻译')),
                       ),
                     if (comment.authorId == controller.binding.accountId)
                       TextButton(
@@ -82,22 +83,22 @@ class CommentTile extends StatelessWidget {
                           final confirm = await showDialog<bool>(
                             context: context,
                             builder: (ctx) => AlertDialog(
-                              title: const Text('删除评论？'),
+                              title: Text(tr('删除评论？')),
                               actions: [
                                 TextButton(
                                   onPressed: () => Navigator.pop(ctx, false),
-                                  child: const Text('取消'),
+                                  child: Text(tr('取消')),
                                 ),
                                 FilledButton(
                                   onPressed: () => Navigator.pop(ctx, true),
-                                  child: const Text('删除'),
+                                  child: Text(tr('删除')),
                                 ),
                               ],
                             ),
                           );
                           if (confirm == true) await controller.delete(comment);
                         },
-                        child: const Text('删除'),
+                        child: Text(tr('删除')),
                       ),
                   ],
                 ],

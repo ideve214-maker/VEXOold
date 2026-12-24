@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import '../state/comments_controller.dart';
 
 class CommentComposer extends StatefulWidget {
@@ -47,7 +48,7 @@ class _CommentComposerState extends State<CommentComposer> {
                     IconButton(
                       onPressed: c.sending ? null : () => c.reply(null),
                       icon: const Icon(Icons.close),
-                      tooltip: '取消回复',
+                      tooltip: tr('取消回复'),
                     ),
                   ],
                 ),
@@ -63,8 +64,8 @@ class _CommentComposerState extends State<CommentComposer> {
                       maxLength: 280,
                       minLines: 1,
                       maxLines: 5,
-                      decoration: const InputDecoration(
-                        hintText: '发表评论',
+                      decoration: InputDecoration(
+                        hintText: tr('发表评论'),
                         counterText: '',
                       ),
                     ),

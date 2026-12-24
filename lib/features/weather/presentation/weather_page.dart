@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/i18n/i18n.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -128,13 +129,13 @@ class _WeatherPageState extends ConsumerState<WeatherPage> {
         : <String, dynamic>{};
     final days = d?['daily'] is List ? d!['daily'] as List : const [];
     return Scaffold(
-      appBar: AppBar(title: const Text('天气')),
+      appBar: AppBar(title: Text(tr('天气'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           TextField(
-            decoration: const InputDecoration(
-              hintText: '搜索城市',
+            decoration: InputDecoration(
+              hintText: tr('搜索城市'),
               prefixIcon: Icon(Icons.search),
             ),
             onChanged: _onQuery,
@@ -161,9 +162,9 @@ class _WeatherPageState extends ConsumerState<WeatherPage> {
             ),
           const SizedBox(height: 16),
           if (repo != null && !repo.configured)
-            const Text('天气服务尚未配置。')
+            Text(tr('天气服务尚未配置。'))
           else if (repo?.loading == true && d == null)
-            const Text('正在获取天气…')
+            Text(tr('正在获取天气…'))
           else if (repo?.error != null && d == null)
             Text(repo!.error!)
           else if (d != null) ...[
@@ -200,8 +201,7 @@ class _WeatherPageState extends ConsumerState<WeatherPage> {
                 ),
           ],
           const SizedBox(height: 16),
-          const Text(
-            '天气服务由和风天气提供',
+          Text(tr('天气服务由和风天气提供'),
             style: TextStyle(color: VexoColors.secondary, fontSize: 12),
           ),
         ],

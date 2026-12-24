@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -23,7 +24,7 @@ class ExchangeDetailPage extends ConsumerWidget {
     final controller = ref.watch(cocreationControllerProvider);
     final post = controller.exchangeOf(exchangeId);
     return Scaffold(
-      appBar: AppBar(title: const Text('技能交换')),
+      appBar: AppBar(title: Text(tr('技能交换'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -57,7 +58,7 @@ class ExchangeDetailPage extends ConsumerWidget {
                       FilledButton(
                         onPressed: () =>
                             consultAndGoChat(context, ref, post.id),
-                        child: const Text('咨询'),
+                        child: Text(tr('咨询')),
                       ),
                     if (post.mine) ...[
                       OutlinedButton(
@@ -66,7 +67,7 @@ class ExchangeDetailPage extends ConsumerWidget {
                         style: OutlinedButton.styleFrom(
                           minimumSize: const Size(0, VexoMetrics.tap),
                         ),
-                        child: const Text('编辑'),
+                        child: Text(tr('编辑')),
                       ),
                       const SizedBox(height: 12),
                       OutlinedButton(

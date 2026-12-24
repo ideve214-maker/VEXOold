@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../../../core/i18n/i18n.dart';
 import 'package:flutter/material.dart';
 import '../../e2ee_engine.dart';
 
@@ -112,8 +113,7 @@ class _IdentityReviewState extends State<IdentityReview> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          '设备身份待确认',
+                        Text(tr('设备身份待确认'),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w600,
@@ -126,7 +126,7 @@ class _IdentityReviewState extends State<IdentityReview> {
                           children: [
                             TextButton(
                               onPressed: _busy ? null : () => _dismiss(e),
-                              child: const Text('取消'),
+                              child: Text(tr('取消')),
                             ),
                             TextButton(
                               onPressed: _busy ? null : () => _action(e),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -15,7 +16,7 @@ class AboutPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('关于')),
+    appBar: AppBar(title: Text(tr('关于'))),
     body: SafeArea(
       top: false,
       bottom: false,
@@ -37,7 +38,7 @@ class AboutPage extends StatelessWidget {
               ),
             ),
             const Divider(height: 1),
-            const ListTile(title: Text('帮助')),
+            ListTile(title: Text(tr('帮助'))),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: Text(
@@ -52,18 +53,18 @@ class AboutPage extends StatelessWidget {
             ),
             Divider(height: 1),
             ListTile(
-              title: const Text('隐私政策'),
+              title: Text(tr('隐私政策')),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => context.push('/settings/legal/privacy'),
             ),
             ListTile(
-              title: const Text('用户协议'),
+              title: Text(tr('用户协议')),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => context.push('/settings/legal/terms'),
             ),
             const Divider(height: 1),
-            const ListTile(
-              title: Text('版本'),
+            ListTile(
+              title: Text(tr('版本')),
               // TODO 版本号待打包批次接 package_info，现与 pubspec 一致。
               trailing: Text(
                 '2.1.8+1',

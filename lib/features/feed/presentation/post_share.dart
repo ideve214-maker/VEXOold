@@ -1,4 +1,5 @@
 import 'dart:ui' as ui;
+import '../../../core/i18n/i18n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
@@ -176,21 +177,21 @@ class PostShare {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const ListTile(title: Text('分享帖子')),
+            ListTile(title: Text(tr('分享帖子'))),
             ListTile(
-              title: const Text('复制帖子链接'),
+              title: Text(tr('复制帖子链接')),
               onTap: () => Navigator.pop(ctx, 'link'),
             ),
             ListTile(
-              title: const Text('复制正文'),
+              title: Text(tr('复制正文')),
               onTap: () => Navigator.pop(ctx, 'text'),
             ),
             ListTile(
-              title: const Text('通过其他应用分享'),
+              title: Text(tr('通过其他应用分享')),
               onTap: () => Navigator.pop(ctx, 'share'),
             ),
             ListTile(
-              title: const Text('图片卡片'),
+              title: Text(tr('图片卡片')),
               onTap: () => Navigator.pop(ctx, 'poster'),
             ),
           ],
@@ -229,7 +230,7 @@ class PostShare {
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('分享失败')));
+        ).showSnackBar(SnackBar(content: Text(tr('分享失败'))));
       }
     }
   }

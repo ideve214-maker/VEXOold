@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -89,8 +90,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '举报帖子',
+          Text(tr('举报帖子'),
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
@@ -116,7 +116,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> {
             maxLength: ReportInput.maxDetailLength,
             minLines: 1,
             maxLines: 3,
-            decoration: const InputDecoration(labelText: '补充说明'),
+            decoration: InputDecoration(labelText: tr('补充说明')),
           ),
           const SizedBox(height: 12),
           Row(
@@ -127,7 +127,7 @@ class _ReportSheetState extends ConsumerState<_ReportSheet> {
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, VexoMetrics.tap),
                   ),
-                  child: const Text('取消'),
+                  child: Text(tr('取消')),
                 ),
               ),
               const SizedBox(width: 12),
@@ -216,8 +216,7 @@ class _TranslateSheetState extends ConsumerState<_TranslateSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '翻译',
+          Text(tr('翻译'),
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 12),
@@ -227,13 +226,11 @@ class _TranslateSheetState extends ConsumerState<_TranslateSheet> {
               child: Center(child: CircularProgressIndicator()),
             )
           else if (widget.text.trim().isEmpty)
-            const Text(
-              '没有可以翻译的文字',
+            Text(tr('没有可以翻译的文字'),
               style: TextStyle(color: VexoColors.secondary),
             )
           else if (_failed)
-            const Text(
-              '翻译失败，请稍后再试',
+            Text(tr('翻译失败，请稍后再试'),
               style: TextStyle(color: VexoColors.secondary),
             )
           else ...[
@@ -242,8 +239,7 @@ class _TranslateSheetState extends ConsumerState<_TranslateSheet> {
               style: const TextStyle(fontSize: 16, height: 1.5),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'AI 翻译',
+            Text(tr('AI 翻译'),
               style: TextStyle(fontSize: 12, color: VexoColors.tertiary),
             ),
           ],
@@ -255,7 +251,7 @@ class _TranslateSheetState extends ConsumerState<_TranslateSheet> {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, VexoMetrics.tap),
               ),
-              child: const Text('关闭'),
+              child: Text(tr('关闭')),
             ),
           ),
         ],

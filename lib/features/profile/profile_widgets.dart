@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 
 import '../../core/network/api_client.dart';
 import '../../core/theme/vexo_theme.dart';
@@ -162,7 +163,7 @@ class StateMessage extends StatelessWidget {
           ),
           if (onRetry != null) ...[
             const SizedBox(height: 12),
-            OutlinedButton(onPressed: onRetry, child: const Text('重试')),
+            OutlinedButton(onPressed: onRetry, child: Text(tr('重试'))),
           ],
         ],
       ),
@@ -287,8 +288,7 @@ class OfficialChip extends StatelessWidget {
       color: VexoColors.surface3,
       borderRadius: BorderRadius.circular(8),
     ),
-    child: const Text(
-      '官方内部账号',
+    child: Text(tr('官方内部账号'),
       style: TextStyle(fontSize: 11, color: VexoColors.secondary),
     ),
   );

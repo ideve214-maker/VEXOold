@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../../core/i18n/i18n.dart';
 import 'dart:io';
 import 'dart:async';
 import 'package:path_provider/path_provider.dart';
@@ -208,9 +209,9 @@ class _MediaImageState extends State<MediaImage> {
       if (snap.hasError) {
         return GestureDetector(
           onTap: () => setState(_start),
-          child: const ColoredBox(
+          child: ColoredBox(
             color: VexoColors.surface2,
-            child: Center(child: Text('媒体加载失败')),
+            child: Center(child: Text(tr('媒体加载失败'))),
           ),
         );
       }
@@ -223,7 +224,7 @@ class _MediaImageState extends State<MediaImage> {
         fit: widget.fit,
         cacheWidth: w.clamp(64, 2048).toInt(),
         gaplessPlayback: true,
-        errorBuilder: (_, __, ___) => const Center(child: Text('媒体加载失败')),
+        errorBuilder: (_, __, ___) => Center(child: Text(tr('媒体加载失败'))),
       );
     },
   );
@@ -380,7 +381,7 @@ class _MediaVideoState extends State<MediaVideo> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => _failed
-      ? const Center(child: Text('视频加载失败'))
+      ? Center(child: Text(tr('视频加载失败')))
       : _controller == null
       ? const Center(child: CircularProgressIndicator())
       : Video(controller: _controller!);

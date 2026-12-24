@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/i18n/i18n.dart';
 import '../core/theme/vexo_theme.dart';
 
 /// IndexedStack preserves all segment subtrees. PageStorage keys preserve offsets.
@@ -67,9 +68,9 @@ class _SegmentedPageState extends State<SegmentedPage> {
                     ListView(
                       key: PageStorageKey('${widget.storagePrefix}.$i'),
                       padding: const EdgeInsets.all(24),
-                      children: const [
+                      children: [
                         SizedBox(height: 32),
-                        Center(child: Text('功能尚未接入')),
+                        Center(child: Text(tr('功能尚未接入'))),
                       ],
                     ),
                   ),

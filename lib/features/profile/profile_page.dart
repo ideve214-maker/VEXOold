@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -49,12 +50,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         title: Text(handle != null && handle.isNotEmpty ? '@$handle' : '我的'),
         actions: [
           IconButton(
-            tooltip: '搜索',
+            tooltip: tr('搜索'),
             icon: const Icon(Icons.search),
             onPressed: () => context.push('/search'),
           ),
           IconButton(
-            tooltip: '设置',
+            tooltip: tr('设置'),
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => context.push('/settings'),
           ),
@@ -83,7 +84,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                       isSelf: true,
                       actions: OutlinedButton(
                         onPressed: () => context.push('/me/edit'),
-                        child: const Text('编辑资料'),
+                        child: Text(tr('编辑资料')),
                       ),
                       onTapFollowing: () =>
                           context.push('/me/follows?kind=following'),

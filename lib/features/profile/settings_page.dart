@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../core/i18n/i18n.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -39,7 +40,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!mounted || ok) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('保存失败')));
+    ).showSnackBar(SnackBar(content: Text(tr('保存失败'))));
   }
 
   @override
@@ -49,7 +50,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final prefs = settings.prefs;
     final controller = ref.read(settingsControllerProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
+      appBar: AppBar(title: Text(tr('设置'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -113,24 +114,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               SwitchListTile(
-                title: const Text('VIP 主题'),
+                title: Text(tr('VIP 主题')),
                 value: prefs.vipThemeEnabled,
                 onChanged: (v) =>
                     _patch(() => controller.setVipThemeEnabled(v)),
               ),
               const _SectionTitle('反馈'),
               SwitchListTile(
-                title: const Text('音效'),
+                title: Text(tr('音效')),
                 value: prefs.sound,
                 onChanged: (v) => _patch(() => controller.setSound(v)),
               ),
               SwitchListTile(
-                title: const Text('触觉反馈'),
+                title: Text(tr('触觉反馈')),
                 value: prefs.haptic,
                 onChanged: (v) => _patch(() => controller.setHaptic(v)),
               ),
               SwitchListTile(
-                title: const Text('减少动效'),
+                title: Text(tr('减少动效')),
                 value: prefs.reducedMotion,
                 onChanged: (v) => _patch(() => controller.setReducedMotion(v)),
               ),
@@ -153,8 +154,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 title: '关于',
                 onTap: () => context.push('/settings/about'),
               ),
-              const ListTile(
-                title: Text('版本'),
+              ListTile(
+                title: Text(tr('版本')),
                 // TODO 版本号待打包批次接 package_info，现与 pubspec 一致。
                 trailing: Text(
                   '2.1.8+1',
@@ -163,8 +164,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
               if (phase == SessionPhase.signedIn)
                 ListTile(
-                  title: const Text(
-                    '退出登录',
+                  title: Text(tr('退出登录'),
                     style: TextStyle(color: VexoColors.danger),
                   ),
                   onTap: _confirmLogout,
@@ -180,7 +180,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final picked = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('皮肤'),
+        title: Text(tr('皮肤')),
         children: [
           for (final skin in skinCatalog)
             SimpleDialogOption(
@@ -253,15 +253,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('退出登录？'),
+        title: Text(tr('退出登录？')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('退出登录'),
+            child: Text(tr('退出登录')),
           ),
         ],
       ),
@@ -296,7 +296,7 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
     if (!mounted || ok) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('保存失败')));
+    ).showSnackBar(SnackBar(content: Text(tr('保存失败'))));
   }
 
   @override
@@ -305,7 +305,7 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
     final safety = ref.watch(safetyControllerProvider);
     final privacy = safety.privacy;
     return Scaffold(
-      appBar: AppBar(title: const Text('隐私')),
+      appBar: AppBar(title: Text(tr('隐私'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -337,24 +337,24 @@ class _PrivacySettingsPageState extends ConsumerState<PrivacySettingsPage> {
                       onTap: () => _chooseFriendRequests(privacy),
                     ),
                     SwitchListTile(
-                      title: const Text('显示生日'),
+                      title: Text(tr('显示生日')),
                       value: privacy.showBirthday,
                       onChanged: (v) =>
                           _update(privacy.copyWith(showBirthday: v)),
                     ),
                     SwitchListTile(
-                      title: const Text('显示年龄'),
+                      title: Text(tr('显示年龄')),
                       value: privacy.showAge,
                       onChanged: (v) => _update(privacy.copyWith(showAge: v)),
                     ),
                     SwitchListTile(
-                      title: const Text('显示性别'),
+                      title: Text(tr('显示性别')),
                       value: privacy.showGender,
                       onChanged: (v) =>
                           _update(privacy.copyWith(showGender: v)),
                     ),
                     SwitchListTile(
-                      title: const Text('可被搜索'),
+                      title: Text(tr('可被搜索')),
                       value: privacy.searchable,
                       onChanged: (v) =>
                           _update(privacy.copyWith(searchable: v)),
@@ -453,7 +453,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
     final safety = ref.watch(safetyControllerProvider);
     final relations = ref.watch(relationsControllerProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('安全')),
+      appBar: AppBar(title: Text(tr('安全'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -470,7 +470,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
                         child: Center(child: CircularProgressIndicator()),
                       )
                     else if (safety.sessions.isEmpty)
-                      const ListTile(title: Text('暂无会话记录'))
+                      ListTile(title: Text(tr('暂无会话记录')))
                     else
                       for (final session in safety.sessions)
                         ListTile(
@@ -490,12 +490,12 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
                                         .revokeSession(session.id),
                                     '撤销会话失败',
                                   ),
-                                  child: const Text('撤销'),
+                                  child: Text(tr('撤销')),
                                 ),
                         ),
                     if (safety.otherSessionCount > 0)
                       ListTile(
-                        title: const Text('撤销其他设备'),
+                        title: Text(tr('撤销其他设备')),
                         onTap: () => _run(
                           () => ref
                               .read(safetyControllerProvider)
@@ -505,7 +505,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
                       ),
                     const _SectionTitle('黑名单'),
                     if (relations.blocks.isEmpty)
-                      const ListTile(title: Text('暂无拉黑用户'))
+                      ListTile(title: Text(tr('暂无拉黑用户')))
                     else
                       for (final block in relations.blocks)
                         ListTile(
@@ -517,7 +517,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
                                   .unblock(block.userId),
                               '解除拉黑失败',
                             ),
-                            child: const Text('解除拉黑'),
+                            child: Text(tr('解除拉黑')),
                           ),
                           onTap: () => context.push('/user/${block.userId}'),
                         ),
@@ -525,8 +525,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
                     _NavTile(title: '修改密码', onTap: _changePassword),
                     _NavTile(title: '导出数据', onTap: _exportData),
                     ListTile(
-                      title: const Text(
-                        '注销账号',
+                      title: Text(tr('注销账号'),
                         style: TextStyle(color: VexoColors.danger),
                       ),
                       onTap: _deleteAccount,
@@ -544,22 +543,22 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
     final submit = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('修改密码'),
+        title: Text(tr('修改密码')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: oldController,
               obscureText: true,
-              decoration: const InputDecoration(labelText: '当前密码'),
+              decoration: InputDecoration(labelText: tr('当前密码')),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: newController,
               obscureText: true,
-              decoration: const InputDecoration(
-                labelText: '新密码',
-                helperText: '8–128 位，含字母和数字',
+              decoration: InputDecoration(
+                labelText: tr('新密码'),
+                helperText: tr('8–128 位，含字母和数字'),
               ),
             ),
           ],
@@ -567,11 +566,11 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -586,7 +585,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
       newController.dispose();
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('新密码需 8–128 位，含字母和数字')));
+      ).showSnackBar(SnackBar(content: Text(tr('新密码需 8–128 位，含字母和数字'))));
       return;
     }
     final ok = await ref
@@ -606,7 +605,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
     if (data == null) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('导出失败')));
+      ).showSnackBar(SnackBar(content: Text(tr('导出失败'))));
       return;
     }
     final bytes = Uint8List.fromList(
@@ -631,24 +630,23 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
-          title: const Text('注销账号？'),
+          title: Text(tr('注销账号？')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                '注销后不能自行恢复。用户名和邮箱会匿名，密码作废，所有设备退出，VIP 取消；动态和评论不再对外展示；关注、好友、草稿、收藏和加密设备密钥会被清除。与他人的聊天密文、已上传媒体、支付和举报记录可能保留。请先导出需要保留的数据。',
+              Text(tr('注销后不能自行恢复。用户名和邮箱会匿名，密码作废，所有设备退出，VIP 取消；动态和评论不再对外展示；关注、好友、草稿、收藏和加密设备密钥会被清除。与他人的聊天密文、已上传媒体、支付和举报记录可能保留。请先导出需要保留的数据。'),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: passwordController,
                 obscureText: true,
-                decoration: const InputDecoration(labelText: '密码'),
+                decoration: InputDecoration(labelText: tr('密码')),
               ),
               CheckboxListTile(
                 value: understood,
                 onChanged: (v) => setLocal(() => understood = v ?? false),
-                title: const Text('我了解上述后果，确认要注销'),
+                title: Text(tr('我了解上述后果，确认要注销')),
                 controlAffinity: ListTileControlAffinity.leading,
                 contentPadding: EdgeInsets.zero,
               ),
@@ -657,14 +655,13 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: Text(tr('取消')),
             ),
             TextButton(
               onPressed: understood && passwordController.text.isNotEmpty
                   ? () => Navigator.pop(context, true)
                   : null,
-              child: const Text(
-                '注销账号',
+              child: Text(tr('注销账号'),
                 style: TextStyle(color: VexoColors.danger),
               ),
             ),
@@ -687,7 +684,7 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
     } else {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('注销失败')));
+      ).showSnackBar(SnackBar(content: Text(tr('注销失败'))));
     }
   }
 }

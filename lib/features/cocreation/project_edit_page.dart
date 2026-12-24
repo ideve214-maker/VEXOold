@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -124,30 +125,30 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
                     TextField(
                       controller: _title,
                       maxLength: 40,
-                      decoration: const InputDecoration(labelText: '项目名称'),
+                      decoration: InputDecoration(labelText: tr('项目名称')),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _goal,
                       maxLength: 200,
                       maxLines: 3,
-                      decoration: const InputDecoration(labelText: '目标'),
+                      decoration: InputDecoration(labelText: tr('目标')),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _skills,
-                      decoration: const InputDecoration(
-                        labelText: '需要的技能',
-                        hintText: '逗号分隔，最多 8 个',
+                      decoration: InputDecoration(
+                        labelText: tr('需要的技能'),
+                        hintText: tr('逗号分隔，最多 8 个'),
                       ),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _capacity,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: '人数上限',
-                        hintText: '2 到 50',
+                      decoration: InputDecoration(
+                        labelText: tr('人数上限'),
+                        hintText: tr('2 到 50'),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -155,28 +156,27 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
                       controller: _description,
                       maxLength: 2000,
                       maxLines: 5,
-                      decoration: const InputDecoration(labelText: '详细介绍'),
+                      decoration: InputDecoration(labelText: tr('详细介绍')),
                     ),
                     if (_isEdit) ...[
                       const SizedBox(height: 16),
-                      const Text(
-                        '项目状态',
+                      Text(tr('项目状态'),
                         style: TextStyle(
                           fontSize: 13,
                           color: VexoColors.tertiary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      SizedBox(height: 8),
                       SegmentedButton<ProjectStatus>(
-                        segments: const [
+                        segments: [
                           ButtonSegment(
                             value: ProjectStatus.recruiting,
-                            label: Text('招募中'),
+                            label: Text(tr('招募中')),
                           ),
                           ButtonSegment(
                             value: ProjectStatus.active,
-                            label: Text('进行中'),
+                            label: Text(tr('进行中')),
                           ),
                         ],
                         selected: {_status},

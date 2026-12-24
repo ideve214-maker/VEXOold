@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart' hide SearchController;
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -40,12 +41,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           autofocus: true,
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
-            hintText: '搜索用户、帖子、社区',
+            hintText: tr('搜索用户、帖子、社区'),
             isDense: true,
             suffixIcon: _input.text.isEmpty
                 ? null
                 : IconButton(
-                    tooltip: '清除',
+                    tooltip: tr('清除'),
                     icon: const Icon(Icons.close, size: 20),
                     onPressed: () {
                       _input.clear();
@@ -106,12 +107,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
         const Divider(height: 1),
         if (search.error != null)
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text(
-                '搜索失败，显示上次结果',
+              child: Text(tr('搜索失败，显示上次结果'),
                 style: TextStyle(fontSize: 12, color: VexoColors.warning),
               ),
             ),

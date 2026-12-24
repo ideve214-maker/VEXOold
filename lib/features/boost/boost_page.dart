@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/vexo_theme.dart';
@@ -39,7 +40,7 @@ class _BoostPageState extends ConsumerState<BoostPage> {
     final catalog = controller.catalog;
     final postId = widget.postId;
     return Scaffold(
-      appBar: AppBar(title: const Text('帖子推广')),
+      appBar: AppBar(title: Text(tr('帖子推广'))),
       body: PreviewGuard(
         child: WideContent(
           child: postId == null || postId.isEmpty
@@ -63,8 +64,7 @@ class _BoostPageState extends ConsumerState<BoostPage> {
                             : () => controller.load(postId),
                       )
                     else ...[
-                      const Text(
-                        '套餐',
+                      Text(tr('套餐'),
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
@@ -98,8 +98,7 @@ class _BoostPageState extends ConsumerState<BoostPage> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      const Text(
-                        '收款方式',
+                      Text(tr('收款方式'),
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       RadioGroup<String>(
@@ -129,18 +128,16 @@ class _BoostPageState extends ConsumerState<BoostPage> {
                       ),
                     ],
                     const SizedBox(height: 20),
-                    const Text(
-                      '订单',
+                    Text(tr('订单'),
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     if (controller.orders.isEmpty)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.symmetric(vertical: 16),
-                        child: Text(
-                          '暂无订单',
+                        child: Text(tr('暂无订单'),
                           style: TextStyle(color: VexoColors.secondary),
                         ),
                       ),
@@ -238,7 +235,7 @@ class _BoostOrderTile extends StatelessWidget {
               padding: const EdgeInsets.only(top: 10),
               child: FilledButton(
                 onPressed: busy ? null : onSubmitPaid,
-                child: const Text('我已付款'),
+                child: Text(tr('我已付款')),
               ),
             ),
         ],

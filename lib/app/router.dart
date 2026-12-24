@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -157,7 +158,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           builder: (_, ref, __) {
             final binding = ref.watch(cdBindingProvider);
             if (binding == null) {
-              return const Scaffold(body: Center(child: Text('预览模式')));
+              return Scaffold(body: Center(child: Text(tr('预览模式'))));
             }
             return ComposePage(
               binding: binding,
@@ -173,7 +174,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           builder: (_, ref, __) {
             final binding = ref.watch(cdBindingProvider);
             if (binding == null) {
-              return const Scaffold(body: Center(child: Text('预览模式')));
+              return Scaffold(body: Center(child: Text(tr('预览模式'))));
             }
             return PostDetailPage(
               binding: binding,
@@ -188,7 +189,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           builder: (_, ref, __) {
             final binding = ref.watch(cdBindingProvider);
             if (binding == null) {
-              return const Scaffold(body: Center(child: Text('预览模式')));
+              return Scaffold(body: Center(child: Text(tr('预览模式'))));
             }
             return StoryRoutePage(
               binding: binding,
@@ -284,7 +285,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
     ],
-    errorBuilder: (_, __) => const Scaffold(body: Center(child: Text('页面不存在'))),
+    errorBuilder: (_, __) => Scaffold(body: Center(child: Text(tr('页面不存在')))),
   );
   ref.onDispose(() {
     router.dispose();

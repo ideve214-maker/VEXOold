@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -20,7 +21,7 @@ class ActivitiesPage extends ConsumerWidget {
     final controller = ref.watch(activitiesControllerProvider);
     final items = [for (final a in activities) controller.activity(a.id) ?? a];
     return Scaffold(
-      appBar: AppBar(title: const Text('活动')),
+      appBar: AppBar(title: Text(tr('活动'))),
       body: PreviewGuard(
         child: WideContent(
           child: items.isEmpty
@@ -104,7 +105,7 @@ class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
     final a = controller.activity(widget.activityId);
     final signups = controller.signups(widget.activityId);
     return Scaffold(
-      appBar: AppBar(title: const Text('活动详情')),
+      appBar: AppBar(title: Text(tr('活动详情'))),
       body: PreviewGuard(
         child: WideContent(
           child: a == null
@@ -153,8 +154,7 @@ class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
                       ),
                     const SizedBox(height: 20),
                     if (a.mine)
-                      const Text(
-                        '我发起的活动',
+                      Text(tr('我发起的活动'),
                         style: TextStyle(color: VexoColors.secondary),
                       )
                     else if (a.joined)
@@ -162,7 +162,7 @@ class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
                         onPressed: controller.busy || !a.canCancel
                             ? null
                             : () => controller.cancelSignup(a.id),
-                        child: const Text('取消报名'),
+                        child: Text(tr('取消报名')),
                       )
                     else
                       FilledButton(
@@ -217,7 +217,7 @@ class PollPage extends ConsumerWidget {
     final poll = controller.poll(pollId);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     return Scaffold(
-      appBar: AppBar(title: const Text('投票')),
+      appBar: AppBar(title: Text(tr('投票'))),
       body: PreviewGuard(
         child: WideContent(
           child: poll == null
@@ -279,7 +279,7 @@ class PollPage extends ConsumerWidget {
                                   controller.picks(poll.id).isEmpty
                               ? null
                               : () => controller.vote(poll.id),
-                          child: const Text('投票'),
+                          child: Text(tr('投票')),
                         ),
                       ),
                   ],

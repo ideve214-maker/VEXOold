@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/cd/cd_api.dart';
 import '../../../core/cd/cd_binding.dart';
@@ -66,7 +67,7 @@ class WeatherCard extends StatelessWidget {
                   ),
                   IconButton(
                     onPressed: onDismiss,
-                    tooltip: '关闭',
+                    tooltip: tr('关闭'),
                     icon: const Icon(Icons.close),
                   ),
                 ],
@@ -108,7 +109,7 @@ class WeatherCard extends StatelessWidget {
                   ),
                   TextButton(
                     onPressed: binding.onLocation,
-                    child: const Text('用我的位置'),
+                    child: Text(tr('用我的位置')),
                   ),
                 ],
               ),

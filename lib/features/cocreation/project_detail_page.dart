@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -259,8 +260,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
         ],
         if (p.showcase?.summary != null && p.showcase!.summary!.isNotEmpty) ...[
           const SizedBox(height: 16),
-          const Text(
-            '成果',
+          Text(tr('成果'),
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
@@ -285,14 +285,14 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
       runSpacing: 8,
       children: [
         if (p.canApply)
-          FilledButton(onPressed: () => _apply(p), child: const Text('申请加入')),
+          FilledButton(onPressed: () => _apply(p), child: Text(tr('申请加入'))),
         if (p.canEdit)
           OutlinedButton(
             onPressed: () => context.push('/co/project/edit?id=${p.id}'),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(0, VexoMetrics.tap),
             ),
-            child: const Text('编辑项目'),
+            child: Text(tr('编辑项目')),
           ),
         if (p.canComplete)
           OutlinedButton(
@@ -300,7 +300,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(0, VexoMetrics.tap),
             ),
-            child: const Text('完成项目'),
+            child: Text(tr('完成项目')),
           ),
         if (p.canCancel || p.canLeave)
           OutlinedButton(
@@ -337,7 +337,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
                   ),
                   '审核失败',
                 ),
-                child: const Text('拒绝'),
+                child: Text(tr('拒绝')),
               ),
               FilledButton(
                 onPressed: () => _run(
@@ -348,7 +348,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
                   ),
                   '审核失败',
                 ),
-                child: const Text('通过'),
+                child: Text(tr('通过')),
               ),
             ],
           ),
@@ -364,17 +364,16 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
           child: OutlinedButton.icon(
             onPressed: () => _addTask(p),
             icon: const Icon(Icons.add, size: 18),
-            label: const Text('添加任务'),
+            label: Text(tr('添加任务')),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(0, VexoMetrics.tap),
             ),
           ),
         ),
       if (p.tasks.isEmpty)
-        const Padding(
+        Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: Text(
-            '暂无任务',
+          child: Text(tr('暂无任务'),
             style: TextStyle(fontSize: 13, color: VexoColors.secondary),
           ),
         ),
@@ -405,7 +404,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
               : Text('负责人 ${task.assignee!.displayLabel}'),
           trailing: p.canDeleteTask(task, controller.accountId)
               ? IconButton(
-                  tooltip: '删除任务',
+                  tooltip: tr('删除任务'),
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () => _run(
                     controller.deleteProjectTask(p.id, task.id),
@@ -419,11 +418,10 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
 
   List<Widget> _members(CocreationController controller, ProjectDto p) {
     if (p.members.isEmpty) {
-      return const [
+      return [
         Padding(
           padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: Text(
-            '成员列表未加载',
+          child: Text(tr('成员列表未加载'),
             style: TextStyle(fontSize: 13, color: VexoColors.secondary),
           ),
         ),
@@ -466,7 +464,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
             child: OutlinedButton.icon(
               onPressed: () => _addNotice(p),
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('发布公告'),
+              label: Text(tr('发布公告')),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, VexoMetrics.tap),
               ),
@@ -485,7 +483,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
                 : Text(notice.author!.displayLabel),
             trailing: p.isOwner && p.isOpen
                 ? IconButton(
-                    tooltip: '删除公告',
+                    tooltip: tr('删除公告'),
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () => _run(
                       controller.deleteProjectPost(p.id, notice.id),
@@ -506,7 +504,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
             child: OutlinedButton.icon(
               onPressed: () => _addLink(p),
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('添加链接'),
+              label: Text(tr('添加链接')),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, VexoMetrics.tap),
               ),
@@ -524,7 +522,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
             subtitle: Text(link.host ?? link.url),
             trailing: p.isOwner && p.isOpen
                 ? IconButton(
-                    tooltip: '删除链接',
+                    tooltip: tr('删除链接'),
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () => _run(
                       controller.deleteProjectPost(p.id, link.id),
@@ -553,7 +551,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
                 : Text(file.author!.displayLabel),
             trailing: p.isOwner && p.isOpen
                 ? IconButton(
-                    tooltip: '删除文件',
+                    tooltip: tr('删除文件'),
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () => _run(
                       controller.deleteProjectPost(p.id, file.id),
@@ -595,20 +593,20 @@ class _ApplyDialogState extends State<_ApplyDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('申请加入'),
+    title: Text(tr('申请加入')),
     content: TextField(
       controller: _message,
       maxLines: 3,
-      decoration: const InputDecoration(labelText: '申请说明'),
+      decoration: InputDecoration(labelText: tr('申请说明')),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () => Navigator.of(context).pop(_message.text.trim()),
-        child: const Text('提交申请'),
+        child: Text(tr('提交申请')),
       ),
     ],
   );
@@ -635,7 +633,7 @@ class _CompleteDialogState extends State<_CompleteDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('完成项目'),
+    title: Text(tr('完成项目')),
     content: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -645,15 +643,15 @@ class _CompleteDialogState extends State<_CompleteDialog> {
             controller: _summary,
             maxLength: 1000,
             maxLines: 4,
-            decoration: const InputDecoration(labelText: '成果介绍'),
+            decoration: InputDecoration(labelText: tr('成果介绍')),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _links,
             maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: '成果链接',
-              hintText: '每行一个，最多 6 个',
+            decoration: InputDecoration(
+              labelText: tr('成果链接'),
+              hintText: tr('每行一个，最多 6 个'),
             ),
           ),
           if (_error != null) ...[
@@ -666,7 +664,7 @@ class _CompleteDialogState extends State<_CompleteDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () {
@@ -681,7 +679,7 @@ class _CompleteDialogState extends State<_CompleteDialog> {
           }
           Navigator.of(context).pop(input);
         },
-        child: const Text('完成项目'),
+        child: Text(tr('完成项目')),
       ),
     ],
   );
@@ -718,11 +716,11 @@ class _SingleTextDialogState extends State<_SingleTextDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () => Navigator.of(context).pop(_text.text),
-        child: const Text('确定'),
+        child: Text(tr('确定')),
       ),
     ],
   );
@@ -749,20 +747,20 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('添加链接'),
+    title: Text(tr('添加链接')),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
           controller: _url,
-          decoration: const InputDecoration(labelText: '链接'),
+          decoration: InputDecoration(labelText: tr('链接')),
         ),
         const SizedBox(height: 12),
         TextField(
           controller: _title,
           maxLength: 60,
-          decoration: const InputDecoration(labelText: '标题'),
+          decoration: InputDecoration(labelText: tr('标题')),
         ),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -773,7 +771,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () {
@@ -788,7 +786,7 @@ class _AddLinkDialogState extends State<_AddLinkDialog> {
           }
           Navigator.of(context).pop(input);
         },
-        child: const Text('添加'),
+        child: Text(tr('添加')),
       ),
     ],
   );

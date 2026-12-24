@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../../../core/cd/cd_api.dart';
 import '../../composer/data/compose_draft_store.dart';
@@ -33,7 +34,7 @@ class PostActionBar extends StatelessWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('操作失败')));
+        ).showSnackBar(SnackBar(content: Text(tr('操作失败'))));
       }
     }
   }
@@ -83,7 +84,7 @@ class PostActionBar extends StatelessWidget {
                   Navigator.pop(ctx, existing == null ? 'repost' : 'undo'),
             ),
             ListTile(
-              title: const Text('引用转帖'),
+              title: Text(tr('引用转帖')),
               onTap: () => Navigator.pop(ctx, 'quote'),
             ),
           ],
@@ -212,14 +213,14 @@ class PostActionBar extends StatelessWidget {
           () => showDialog<void>(
             context: context,
             builder: (ctx) => AlertDialog(
-              title: const Text('阅读'),
+              title: Text(tr('阅读')),
               content: Text(
                 post.viewCount == null ? '暂无阅读数据' : post.viewCount.toString(),
               ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(ctx),
-                  child: const Text('关闭'),
+                  child: Text(tr('关闭')),
                 ),
               ],
             ),

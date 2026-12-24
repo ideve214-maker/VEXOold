@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../core/i18n/i18n.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -42,7 +43,7 @@ class _GamePlayPageState extends ConsumerState<GamePlayPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.game.name)),
     body: InAppWebViewPlatform.instance == null
-        ? const Center(child: Text('游戏加载中'))
+        ? Center(child: Text(tr('游戏加载中')))
         : Stack(
       children: [
         InAppWebView(

@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../../core/i18n/i18n.dart';
 import 'package:flutter/material.dart';
 import '../../../core/cd/cd_binding.dart';
 import '../data/compose_draft_store.dart';
@@ -89,18 +90,18 @@ class _ComposePageState extends State<ComposePage> {
                     minLines: 4,
                     maxLines: 12,
                     maxLength: _controller.limit,
-                    decoration: const InputDecoration(hintText: '写点什么…'),
+                    decoration: InputDecoration(hintText: tr('写点什么…')),
                   ),
                   if (widget.quoteOf != null)
                     ListTile(
-                      title: const Text('引用转帖'),
+                      title: Text(tr('引用转帖')),
                       subtitle: Text(
                         widget.binding.postOf(widget.quoteOf!)?.text ??
                             '原帖未加载',
                       ),
                     ),
                   if (widget.story) ...[
-                    const Text('公开'),
+                    Text(tr('公开')),
                     if (_controller.draft.attachments.isNotEmpty &&
                         _controller.draft.attachments.first.kind == 'image')
                       SizedBox(
@@ -109,7 +110,7 @@ class _ComposePageState extends State<ComposePage> {
                           File(_controller.draft.attachments.first.path),
                           fit: BoxFit.contain,
                           errorBuilder: (_, __, ___) =>
-                              const Center(child: Text('图片不可用')),
+                              Center(child: Text(tr('图片不可用'))),
                         ),
                       ),
                   ],
@@ -121,7 +122,7 @@ class _ComposePageState extends State<ComposePage> {
                         await _controller.discardConfirmed();
                         if (mounted && !_controller.accepted) _text.clear();
                       },
-                      child: const Text("清除已发布草稿"),
+                      child: Text(tr("清除已发布草稿")),
                     ),
                   if (_controller.busy)
                     LinearProgressIndicator(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/vexo_theme.dart';
@@ -40,7 +41,7 @@ class _VipPageState extends ConsumerState<VipPage> {
     _period ??= catalog?.prices.firstOrNull?.period;
     _method ??= catalog?.enabledMethods.firstOrNull?.id;
     return Scaffold(
-      appBar: AppBar(title: const Text('会员')),
+      appBar: AppBar(title: Text(tr('会员'))),
       body: PreviewGuard(
         child: WideContent(
           child: RefreshIndicator(
@@ -100,8 +101,7 @@ class _VipPageState extends ConsumerState<VipPage> {
                       ),
                     ),
                   const SizedBox(height: 12),
-                  const Text(
-                    '收款方式',
+                  Text(tr('收款方式'),
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   RadioGroup<String>(
@@ -119,8 +119,7 @@ class _VipPageState extends ConsumerState<VipPage> {
                     ),
                   ),
                   if (catalog.enabledMethods.isEmpty)
-                    const Text(
-                      '当前没有可用的收款方式',
+                    Text(tr('当前没有可用的收款方式'),
                       style: TextStyle(color: VexoColors.secondary),
                     ),
                   const SizedBox(height: 12),
@@ -155,8 +154,7 @@ class _VipPageState extends ConsumerState<VipPage> {
                     ),
                   if (catalog.entitlements.isNotEmpty) ...[
                     const SizedBox(height: 20),
-                    const Text(
-                      '权益',
+                    Text(tr('权益'),
                       style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
@@ -173,15 +171,13 @@ class _VipPageState extends ConsumerState<VipPage> {
                   ],
                 ],
                 const SizedBox(height: 20),
-                const Text(
-                  '订单',
+                Text(tr('订单'),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                 ),
                 if (controller.orders.isEmpty)
-                  const Padding(
+                  Padding(
                     padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      '暂无订单',
+                    child: Text(tr('暂无订单'),
                       style: TextStyle(color: VexoColors.secondary),
                     ),
                   ),
@@ -338,8 +334,7 @@ class _OrderTile extends StatelessWidget {
             ),
           if (order.status.canSubmitPaid) ...[
             const SizedBox(height: 8),
-            const Text(
-              '付款截图上传未接入，可先提交已付款等待核对',
+            Text(tr('付款截图上传未接入，可先提交已付款等待核对'),
               style: TextStyle(fontSize: 12, color: VexoColors.tertiary),
             ),
             const SizedBox(height: 8),
@@ -347,12 +342,12 @@ class _OrderTile extends StatelessWidget {
               children: [
                 FilledButton(
                   onPressed: busy ? null : onSubmitPaid,
-                  child: const Text('我已付款'),
+                  child: Text(tr('我已付款')),
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton(
                   onPressed: busy ? null : onRefresh,
-                  child: const Text('刷新状态'),
+                  child: Text(tr('刷新状态')),
                 ),
               ],
             ),
@@ -361,7 +356,7 @@ class _OrderTile extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: OutlinedButton(
                 onPressed: busy ? null : onRefresh,
-                child: const Text('刷新状态'),
+                child: Text(tr('刷新状态')),
               ),
             ),
         ],

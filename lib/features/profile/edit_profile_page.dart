@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/cd/cd_binding.dart';
+import '../../core/media/crop_page.dart';
 import '../../core/media/image_pick.dart';
 import '../../core/theme/vexo_theme.dart';
 import '../auth/session.dart';
@@ -74,7 +76,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     if (name.isEmpty) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('昵称不能为空')));
+      ).showSnackBar(SnackBar(content: Text(tr('昵称不能为空'))));
       return;
     }
     setState(() => _busy = true);
@@ -96,7 +98,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     } else {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('保存失败')));
+      ).showSnackBar(SnackBar(content: Text(tr('保存失败'))));
     }
   }
 
@@ -121,7 +123,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     if (binding == null) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('未登录，无法上传')));
+      ).showSnackBar(SnackBar(content: Text(tr('未登录，无法上传'))));
       return;
     }
     final PickedImage? picked;
@@ -131,18 +133,20 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('无法读取所选图片')));
+        ).showSnackBar(SnackBar(content: Text(tr('无法读取所选图片'))));
       }
       return;
     }
     if (picked == null || !mounted) return;
+    final cropped = await cropImage(context, picked.bytes, avatar: avatar);
+    if (cropped == null || !mounted) return;
     setState(() => _busy = true);
     var ok = false;
     try {
       final uploaded = await binding.media.uploadBytes(
-        picked.bytes,
-        picked.name,
-        mime: picked.mime,
+        cropped,
+        avatar ? 'avatar.jpg' : 'cover.jpg',
+        mime: 'image/jpeg',
       );
       // updateLook 成功后 controller 已 upsert 回包资料或回拉 /api/me，
       // 本页 watch myProfile 自动刷新头像/封面。
@@ -169,7 +173,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     final profile = ref.watch(profileControllerProvider).myProfile;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('编辑资料'),
+        title: Text(tr('编辑资料')),
         actions: [
           TextButton(
             onPressed: _busy || phase != SessionPhase.signedIn ? null : _save,
@@ -189,29 +193,28 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                     TextField(
                       controller: _name,
                       maxLength: 30,
-                      decoration: const InputDecoration(labelText: '昵称'),
+                      decoration: InputDecoration(labelText: tr('昵称')),
                     ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _bio,
                       maxLength: 200,
                       maxLines: 3,
-                      decoration: const InputDecoration(labelText: '简介'),
+                      decoration: InputDecoration(labelText: tr('简介')),
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      '性别',
+                    SizedBox(height: 12),
+                    Text(tr('性别'),
                       style: TextStyle(
                         fontSize: 13,
                         color: VexoColors.secondary,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    SizedBox(height: 8),
                     SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: '', label: Text('未设置')),
-                        ButtonSegment(value: 'female', label: Text('女')),
-                        ButtonSegment(value: 'male', label: Text('男')),
+                      segments: [
+                        ButtonSegment(value: '', label: Text(tr('未设置'))),
+                        ButtonSegment(value: 'female', label: Text(tr('女'))),
+                        ButtonSegment(value: 'male', label: Text(tr('男'))),
                       ],
                       selected: {_gender},
                       onSelectionChanged: (v) =>
@@ -221,14 +224,13 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                     TextField(
                       controller: _birthday,
                       keyboardType: TextInputType.datetime,
-                      decoration: const InputDecoration(
-                        labelText: '生日',
+                      decoration: InputDecoration(
+                        labelText: tr('生日'),
                         hintText: '2000-01-01',
                       ),
                     ),
                     const SizedBox(height: 20),
-                    const Text(
-                      '头像颜色',
+                    Text(tr('头像颜色'),
                       style: TextStyle(
                         fontSize: 13,
                         color: VexoColors.secondary,
@@ -292,7 +294,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 bottom: 12,
                 child: OutlinedButton(
                   onPressed: _busy ? null : () => _pickLook(avatar: false),
-                  child: const Text('更换封面'),
+                  child: Text(tr('更换封面')),
                 ),
               ),
             ],
@@ -305,7 +307,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
             const SizedBox(width: 16),
             OutlinedButton(
               onPressed: _busy ? null : () => _pickLook(avatar: true),
-              child: const Text('更换头像'),
+              child: Text(tr('更换头像')),
             ),
           ],
         ),
@@ -316,13 +318,13 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
               onPressed: _busy || profile?.avatarImage == null
                   ? null
                   : () => _resetLook(avatar: true),
-              child: const Text('恢复默认头像'),
+              child: Text(tr('恢复默认头像')),
             ),
             TextButton(
               onPressed: _busy || profile?.cover == null
                   ? null
                   : () => _resetLook(avatar: false),
-              child: const Text('恢复默认封面'),
+              child: Text(tr('恢复默认封面')),
             ),
           ],
         ),

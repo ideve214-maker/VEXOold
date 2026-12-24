@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -83,7 +84,7 @@ class _TldrPageState extends ConsumerState<TldrPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('命令速查')),
+    appBar: AppBar(title: Text(tr('命令速查'))),
     body: PreviewGuard(
       child: WideContent(
         child: Column(
@@ -92,8 +93,8 @@ class _TldrPageState extends ConsumerState<TldrPage> {
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               child: TextField(
                 controller: _query,
-                decoration: const InputDecoration(
-                  hintText: '搜索命令，例如 ls、git、curl',
+                decoration: InputDecoration(
+                  hintText: tr('搜索命令，例如 ls、git、curl'),
                   prefixIcon: Icon(Icons.search),
                 ),
                 textInputAction: TextInputAction.search,

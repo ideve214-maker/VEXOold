@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -46,7 +47,7 @@ class _MessageRequestsPageState extends ConsumerState<MessageRequestsPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('操作失败')));
+        ).showSnackBar(SnackBar(content: Text(tr('操作失败'))));
       }
     } finally {
       if (mounted) setState(() => _busy.remove(id));
@@ -58,7 +59,7 @@ class _MessageRequestsPageState extends ConsumerState<MessageRequestsPage> {
     final controller = ref.watch(chatControllerProvider);
     final requests = controller.requests;
     return Scaffold(
-      appBar: AppBar(title: const Text('消息请求')),
+      appBar: AppBar(title: Text(tr('消息请求'))),
       body: PreviewGuard(
         child: WideContent(
           child: requests.isEmpty
@@ -104,8 +105,7 @@ class _MessageRequestsPageState extends ConsumerState<MessageRequestsPage> {
                                   ),
                                 ),
                                 const SizedBox(height: 2),
-                                const Text(
-                                  '加密消息请求',
+                                Text(tr('加密消息请求'),
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: VexoColors.secondary,
@@ -123,18 +123,17 @@ class _MessageRequestsPageState extends ConsumerState<MessageRequestsPage> {
                           ),
                           TextButton(
                             onPressed: busy ? null : () => _act(r.id, 'block'),
-                            child: const Text(
-                              '拉黑',
+                            child: Text(tr('拉黑'),
                               style: TextStyle(color: VexoColors.danger),
                             ),
                           ),
                           TextButton(
                             onPressed: busy ? null : () => _act(r.id, 'delete'),
-                            child: const Text('拒绝'),
+                            child: Text(tr('拒绝')),
                           ),
                           FilledButton(
                             onPressed: busy ? null : () => _act(r.id, 'accept'),
-                            child: const Text('接受'),
+                            child: Text(tr('接受')),
                           ),
                         ],
                       ),

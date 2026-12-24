@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../../core/i18n/i18n.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../state/compose_controller.dart';
@@ -31,7 +32,7 @@ class ComposeTools extends StatelessWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text("附件选择失败")));
+        ).showSnackBar(SnackBar(content: Text(tr("附件选择失败"))));
       }
     }
   }
@@ -46,14 +47,14 @@ class ComposeTools extends StatelessWidget {
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('位置'),
+        title: Text(tr('位置')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: input,
               maxLength: 80,
-              decoration: const InputDecoration(hintText: '位置'),
+              decoration: InputDecoration(hintText: tr('位置')),
             ),
             Wrap(
               children: recent
@@ -70,11 +71,11 @@ class ComposeTools extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, input.text),
-            child: const Text('确定'),
+            child: Text(tr('确定')),
           ),
         ],
       ),
@@ -99,7 +100,7 @@ class ComposeTools extends StatelessWidget {
         builder: (context, setState) => SafeArea(
           child: ListView(
             children: [
-              const ListTile(title: Text('标记好友')),
+              ListTile(title: Text(tr('标记好友'))),
               for (final item in items)
                 if (idOf(item['id']) != null)
                   CheckboxListTile(
@@ -148,10 +149,10 @@ class ComposeTools extends StatelessWidget {
                     : (v) => controller.setAudience(v!),
               ),
               PopupMenuButton<String>(
-                tooltip: '心情',
+                tooltip: tr('心情'),
                 onSelected: controller.setMood,
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: '', child: Text('清除心情')),
+                  PopupMenuItem(value: '', child: Text(tr('清除心情'))),
                   ...moods.map((m) => PopupMenuItem(value: m, child: Text(m))),
                 ],
                 child: Chip(
@@ -203,14 +204,14 @@ class ComposeTools extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
-                  tooltip: '前移',
+                  tooltip: tr('前移'),
                   onPressed: controller.busy || i == 0
                       ? null
                       : () => controller.move(i, -1),
                   icon: const Icon(Icons.arrow_upward),
                 ),
                 IconButton(
-                  tooltip: '后移',
+                  tooltip: tr('后移'),
                   onPressed:
                       controller.busy ||
                           i == controller.draft.attachments.length - 1
@@ -219,7 +220,7 @@ class ComposeTools extends StatelessWidget {
                   icon: const Icon(Icons.arrow_downward),
                 ),
                 IconButton(
-                  tooltip: '移除',
+                  tooltip: tr('移除'),
                   onPressed: controller.busy
                       ? null
                       : () => controller.removeAt(i),

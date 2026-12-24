@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../core/i18n/i18n.dart';
 import '../core/theme/vexo_theme.dart';
 
 const branchLabels = ['首页', '社区', '共创', '聊天', '我的'];
@@ -73,7 +74,7 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = selected ? VexoColors.accent : VexoColors.secondary;
     final icon = Icon(branchIcons[index], color: color, size: 24);
-    final label = Text(branchLabels[index], textAlign: TextAlign.center,
+    final label = Text(tr(branchLabels[index]), textAlign: TextAlign.center,
       style: TextStyle(color: color, fontSize: 12,
         fontWeight: selected ? FontWeight.w600 : FontWeight.w400));
     return Semantics(

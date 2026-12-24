@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 
 import '../../core/theme/vexo_theme.dart';
 import '../profile/profile_widgets.dart';
@@ -60,7 +61,7 @@ class _GamesPageState extends State<GamesPage> {
         ? gameCatalog
         : gameCatalog.where((g) => g.category == _category).toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('小游戏')),
+      appBar: AppBar(title: Text(tr('小游戏'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -92,8 +93,7 @@ class _GamesPageState extends State<GamesPage> {
                             title: Text(game.name),
                             subtitle: Text(game.desc),
                             trailing: game.score
-                                ? const Text(
-                                    '记分',
+                                ? Text(tr('记分'),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: VexoColors.tertiary,

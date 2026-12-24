@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/i18n/i18n.dart';
 import 'package:flutter/services.dart';
 import '../../../core/cd/cd_api.dart';
 import '../../../core/cd/cd_binding.dart';
@@ -16,7 +17,7 @@ class PostMenu extends StatelessWidget {
     final value = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('编辑帖子'),
+        title: Text(tr('编辑帖子')),
         content: TextField(
           controller: controller,
           minLines: 3,
@@ -26,11 +27,11 @@ class PostMenu extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
+            child: Text(tr('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('保存'),
+            child: Text(tr('保存')),
           ),
         ],
       ),
@@ -61,21 +62,21 @@ class PostMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PopupMenuButton<String>(
-    tooltip: '更多',
+    tooltip: tr('更多'),
     itemBuilder: (_) => [
-      const PopupMenuItem(value: 'copy', child: Text('复制正文')),
+      PopupMenuItem(value: 'copy', child: Text(tr('复制正文'))),
       if (mine) ...[
-        const PopupMenuItem(value: 'edit', child: Text('编辑')),
-        const PopupMenuItem(value: 'delete', child: Text('删除')),
+        PopupMenuItem(value: 'edit', child: Text(tr('编辑'))),
+        PopupMenuItem(value: 'delete', child: Text(tr('删除'))),
         if (isPublicPost(post) && binding.onBoost != null)
-          const PopupMenuItem(value: 'boost', child: Text('推流加热')),
+          PopupMenuItem(value: 'boost', child: Text(tr('推流加热'))),
       ] else ...[
-        const PopupMenuItem(value: 'hide', child: Text('不感兴趣')),
+        PopupMenuItem(value: 'hide', child: Text(tr('不感兴趣'))),
         if (binding.onReport != null)
-          const PopupMenuItem(value: 'report', child: Text('举报')),
+          PopupMenuItem(value: 'report', child: Text(tr('举报'))),
       ],
       if (binding.onTranslate != null)
-        const PopupMenuItem(value: 'translate', child: Text('翻译')),
+        PopupMenuItem(value: 'translate', child: Text(tr('翻译'))),
     ],
     onSelected: (value) async {
       try {
@@ -88,15 +89,15 @@ class PostMenu extends StatelessWidget {
             final yes = await showDialog<bool>(
               context: context,
               builder: (ctx) => AlertDialog(
-                title: const Text('删除帖子？'),
+                title: Text(tr('删除帖子？')),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('取消'),
+                    child: Text(tr('取消')),
                   ),
                   FilledButton(
                     onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('删除'),
+                    child: Text(tr('删除')),
                   ),
                 ],
               ),
@@ -115,7 +116,7 @@ class PostMenu extends StatelessWidget {
         if (context.mounted) {
           ScaffoldMessenger.of(
             context,
-          ).showSnackBar(const SnackBar(content: Text('操作失败')));
+          ).showSnackBar(SnackBar(content: Text(tr('操作失败'))));
         }
       }
     },

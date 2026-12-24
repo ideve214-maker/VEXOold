@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -33,7 +34,7 @@ class _SavedPageState extends ConsumerState<SavedPage> {
     if (!mounted || ok) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('取消收藏失败')));
+    ).showSnackBar(SnackBar(content: Text(tr('取消收藏失败'))));
   }
 
   @override
@@ -41,7 +42,7 @@ class _SavedPageState extends ConsumerState<SavedPage> {
     final phase = ref.watch(sessionProvider).phase;
     final saved = ref.watch(savedControllerProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('收藏')),
+      appBar: AppBar(title: Text(tr('收藏'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -152,7 +153,7 @@ class _SavedRow extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: '取消收藏',
+                tooltip: tr('取消收藏'),
                 icon: const Icon(Icons.bookmark, color: VexoColors.accent),
                 onPressed: onUnsave,
               ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -41,7 +42,7 @@ class _FollowsPageState extends ConsumerState<FollowsPage> {
     if (!mounted || ok) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('操作失败')));
+    ).showSnackBar(SnackBar(content: Text(tr('操作失败'))));
   }
 
   @override
@@ -49,7 +50,7 @@ class _FollowsPageState extends ConsumerState<FollowsPage> {
     final phase = ref.watch(sessionProvider).phase;
     final relations = ref.watch(relationsControllerProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('关注与粉丝')),
+      appBar: AppBar(title: Text(tr('关注与粉丝'))),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -105,11 +106,11 @@ class _FollowsPageState extends ConsumerState<FollowsPage> {
               : following
               ? OutlinedButton(
                   onPressed: () => _toggle(entry.id),
-                  child: const Text('已关注'),
+                  child: Text(tr('已关注')),
                 )
               : FilledButton(
                   onPressed: () => _toggle(entry.id),
-                  child: const Text('关注'),
+                  child: Text(tr('关注')),
                 ),
           onTap: () => context.push('/user/${entry.id}'),
         );

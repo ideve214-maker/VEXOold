@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -55,7 +56,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('关闭'),
+              child: Text(tr('关闭')),
             ),
           ],
         ),
@@ -70,11 +71,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
     final items = controller.visibleItems;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('通知'),
+        title: Text(tr('通知')),
         actions: [
           TextButton(
             onPressed: controller.unread == 0 ? null : controller.markAllRead,
-            child: const Text('全部已读'),
+            child: Text(tr('全部已读')),
           ),
         ],
       ),
@@ -123,7 +124,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                           ),
                           IconButton(
                             icon: const Icon(Icons.close, size: 18),
-                            tooltip: '关闭公告',
+                            tooltip: tr('关闭公告'),
                             onPressed: announcement.acknowledge,
                           ),
                         ],
@@ -195,7 +196,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> {
                     padding: const EdgeInsets.all(16),
                     child: OutlinedButton(
                       onPressed: controller.loadMore,
-                      child: const Text('加载更多'),
+                      child: Text(tr('加载更多')),
                     ),
                   ),
               ],

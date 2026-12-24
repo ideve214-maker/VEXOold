@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/i18n/i18n.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -216,8 +217,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
                         ),
                         if (c.isPrivate) ...[
                           const SizedBox(width: 6),
-                          const Text(
-                            '私密',
+                          Text(tr('私密'),
                             style: TextStyle(
                               fontSize: 11,
                               color: VexoColors.tertiary,
@@ -276,16 +276,16 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
               ),
               child: Text(c.canApply ? '申请加入' : '加入社区'),
             ),
-          if (c.pending) const Chip(label: Text('已申请，等待审核')),
+          if (c.pending) Chip(label: Text(tr('已申请，等待审核'))),
           if (c.banned)
-            const Chip(
-              label: Text('已封禁', style: TextStyle(color: VexoColors.danger)),
+            Chip(
+              label: Text(tr('已封禁'), style: TextStyle(color: VexoColors.danger)),
             ),
           if (canManage)
             OutlinedButton.icon(
               onPressed: () => context.push('/community/${c.id}/manage'),
               icon: const Icon(Icons.settings_outlined, size: 18),
-              label: const Text('管理'),
+              label: Text(tr('管理')),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, VexoMetrics.tap),
               ),
@@ -296,7 +296,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, VexoMetrics.tap),
               ),
-              child: const Text('退出社区'),
+              child: Text(tr('退出社区')),
             ),
           if (c.can(CommunityAction.dissolve))
             OutlinedButton(
@@ -305,7 +305,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
                 minimumSize: const Size(0, VexoMetrics.tap),
                 foregroundColor: VexoColors.danger,
               ),
-              child: const Text('解散社区'),
+              child: Text(tr('解散社区')),
             ),
         ],
       ),
@@ -322,11 +322,10 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
 
   List<Widget> _channelTiles(CommunityDto c) {
     if (c.channels.isEmpty) {
-      return const [
+      return [
         Padding(
           padding: EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Text(
-            '暂无频道',
+          child: Text(tr('暂无频道'),
             style: TextStyle(fontSize: 13, color: VexoColors.secondary),
           ),
         ),
@@ -347,7 +346,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
             ),
             title: Text(channel.name),
             subtitle: channel.kind == ChannelKind.announce
-                ? const Text('公告频道')
+                ? Text(tr('公告频道'))
                 : null,
             trailing: const Icon(Icons.chevron_right),
             onTap: () =>
@@ -359,11 +358,10 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
 
   List<Widget> _memberTiles(CommunityDto c) {
     if (c.members.isEmpty) {
-      return const [
+      return [
         Padding(
           padding: EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Text(
-            '成员列表未加载',
+          child: Text(tr('成员列表未加载'),
             style: TextStyle(fontSize: 13, color: VexoColors.secondary),
           ),
         ),
@@ -400,7 +398,7 @@ class _AppealDialogState extends State<_AppealDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('提交申诉'),
+    title: Text(tr('提交申诉')),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -408,7 +406,7 @@ class _AppealDialogState extends State<_AppealDialog> {
         TextField(
           controller: _body,
           maxLines: 4,
-          decoration: const InputDecoration(labelText: '申诉内容'),
+          decoration: InputDecoration(labelText: tr('申诉内容')),
         ),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -419,7 +417,7 @@ class _AppealDialogState extends State<_AppealDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
+        child: Text(tr('取消')),
       ),
       FilledButton(
         onPressed: () {
@@ -429,7 +427,7 @@ class _AppealDialogState extends State<_AppealDialog> {
           }
           Navigator.of(context).pop(_body.text);
         },
-        child: const Text('提交'),
+        child: Text(tr('提交')),
       ),
     ],
   );
