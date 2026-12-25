@@ -100,10 +100,10 @@ class _PollCardViewState extends ConsumerState<PollCardView> {
             child: Text(
               [
                 poll.allowMultiple ? '多选' : '单选',
-                if (show) '${poll.totalVotes}票',
+                if (show) trf('{0}票', [poll.totalVotes]),
                 if (poll.voted) '已投票',
                 if (poll.isExpiredAt(nowMs)) '已截止'
-                else if (poll.closesAt != null) '截止 ${formatChatTime(poll.closesAt)}',
+                else if (poll.closesAt != null) trf('截止 {0}', [formatChatTime(poll.closesAt)]),
               ].join(' · '),
               style: const TextStyle(color: VexoColors.secondary, fontSize: 12),
             ),
@@ -208,8 +208,12 @@ class _ActivityCardViewState extends ConsumerState<ActivityCardView> {
                   style: const TextStyle(color: VexoColors.secondary, fontSize: 12),
                 ),
                 Text(
-                  '${a.count}${a.cap != null ? ' / ${a.cap}' : ''} 人报名'
-                  '${a.joined ? ' · 已报名' : a.full ? ' · 名额已满' : ''}',
+                  trf('{0}{1} 人报名', [a.count, a.cap != null ? ' / ${a.cap}' : '']) +
+                      (a.joined
+                          ? ' · ${tr('已报名')}'
+                          : a.full
+                              ? ' · ${tr('名额已满')}'
+                              : ''),
                   style: const TextStyle(color: VexoColors.secondary, fontSize: 12),
                 ),
               ]),
