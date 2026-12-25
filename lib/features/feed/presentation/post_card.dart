@@ -16,6 +16,7 @@ import '../data/post_dto.dart';
 import 'post_action_bar.dart';
 import 'post_menu.dart';
 import 'repost_embed.dart';
+import '../../../core/i18n/i18n.dart';
 
 const _aud = {
   'public': '公开',
@@ -167,7 +168,7 @@ class PostCard extends StatelessWidget {
     return [
       if (str(p.mood).isNotEmpty && p.mood != '__nova_story__') str(p.mood),
       if (str(p.location).isNotEmpty) '📍 ${p.location}',
-      if (tags.isNotEmpty) '${tags.length} 位好友',
+      if (tags.isNotEmpty) trf('{0} 位好友', [tags.length]),
     ].join(' · ');
   }
 
