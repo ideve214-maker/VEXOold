@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../../../core/i18n/i18n.dart';
 
 /// 帖子与作者 DTO。
 ///
@@ -311,7 +312,7 @@ class PostDto {
       // 这里只做旧版兜底文案「来自 <source>」，不编造来源名。
       sourceLabel:
           _strOrNull(json['sourceLabel']) ??
-          (source == null ? null : '来自 $source'),
+          (source == null ? null : trf('来自 {0}', [source])),
       sourceUrl: _strOrNull(json['sourceUrl']),
       // TODO: 服务器帖子对象是否带「我已收藏」字段未证实（旧版靠收藏列表判断），
       // savedByMe 为本地状态，由 PostActions / 收藏列表同步，不从回包解析。
