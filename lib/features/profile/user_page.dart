@@ -257,7 +257,7 @@ class _UserPageState extends ConsumerState<UserPage> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('拉黑 ${profile.displayLabel}？'),
+        title: Text(trf('拉黑 {0}？', [profile.displayLabel])),
         content: Text(tr('拉黑后解除好友与关注关系。')),
         actions: [
           TextButton(
@@ -319,7 +319,7 @@ class _UserPageState extends ConsumerState<UserPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
-          title: Text('举报 ${profile.displayLabel}'),
+          title: Text(trf('举报 {0}', [profile.displayLabel])),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
