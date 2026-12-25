@@ -39,7 +39,7 @@ String formatCount(int? value) {
   if (value == null) return '—';
   if (value >= 10000) {
     final wan = value / 10000;
-    return '${wan.toStringAsFixed(wan >= 100 ? 0 : 1)}万';
+    return trf('{0}万', [wan.toStringAsFixed(wan >= 100 ? 0 : 1)]);
   }
   return '$value';
 }
@@ -564,7 +564,7 @@ class SimplePostRow extends StatelessWidget {
                 ),
                 if (post.media.isNotEmpty)
                   Text(
-                    '${post.media.length} 张媒体',
+                    trf('{0} 张媒体', [post.media.length]),
                     style: const TextStyle(
                       fontSize: 12,
                       color: VexoColors.tertiary,
@@ -583,7 +583,7 @@ class SimplePostRow extends StatelessWidget {
             ],
             const SizedBox(height: 8),
             Text(
-              '评论 ${formatCount(post.commentCount)} · 收藏 ${formatCount(post.bookmarkCount)} · 转帖 ${formatCount(post.repostCount)}',
+              trf('评论 {0} · 收藏 {1} · 转帖 {2}', [formatCount(post.commentCount), formatCount(post.bookmarkCount), formatCount(post.repostCount)]),
               style: const TextStyle(fontSize: 12, color: VexoColors.tertiary),
             ),
           ],
