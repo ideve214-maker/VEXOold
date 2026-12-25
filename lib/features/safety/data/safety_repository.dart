@@ -131,9 +131,8 @@ class HttpSafetyRepository implements SafetyRepository {
     _okJson(reply);
   }
 
-  /// 数据导出：回包 {export:{...}} 原样返回。
-  /// TODO 导出格式与 E2EE 本机解密（旧版 e2eeDecryptExport）阶段5 定型；
-  /// 服务端只应提供密文，本层不解密不落盘。
+  /// 数据导出：回包 {export:{...}} 原样返回，服务端只提供密文；
+  /// 本机解密由上层 decryptExportOnClient 在写文件前完成。
   @override
   Future<Map<String, dynamic>> exportData() async {
     final reply = await _client.post('/api/me/export');
