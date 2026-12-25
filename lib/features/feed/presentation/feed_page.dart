@@ -638,7 +638,7 @@ class _SegmentViewState extends State<_SegmentView> {
                         if (scroll.hasClients) scroll.jumpTo(0);
                         b.onNewPosts!();
                       },
-                      child: Text('有 ${pending > 99 ? "99+" : pending} 条新动态'),
+                      child: Text(trf('有 {0} 条新动态', [pending > 99 ? "99+" : pending])),
                     ),
                   ),
                 ),
