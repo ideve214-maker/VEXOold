@@ -88,8 +88,8 @@ class _BoostPageState extends ConsumerState<BoostPage> {
                                     if (plan.priceLabel.isNotEmpty)
                                       plan.priceLabel,
                                     if (plan.impressions > 0)
-                                      '${plan.impressions} 次曝光',
-                                    if (plan.days > 0) '${plan.days} 天',
+                                      trf('{0} 次曝光', [plan.impressions]),
+                                    if (plan.days > 0) trf('{0} 天', [plan.days]),
                                   ].join(' · '),
                                 ),
                                 contentPadding: EdgeInsets.zero,
@@ -185,7 +185,7 @@ class _BoostOrderTile extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  order.code.isEmpty ? '订单 ${order.id}' : order.code,
+                  order.code.isEmpty ? trf('订单 {0}', [order.id]) : order.code,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -218,7 +218,7 @@ class _BoostOrderTile extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              '已投放 ${order.delivered} / ${order.impressions}',
+              trf('已投放 {0} / {1}', [order.delivered, order.impressions]),
               style: const TextStyle(fontSize: 12, color: VexoColors.secondary),
             ),
           ],
@@ -241,7 +241,7 @@ class _BoostOrderTile extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '拒绝原因：${order.rejectReason}',
+                trf('拒绝原因：{0}', [order.rejectReason]),
                 style: const TextStyle(color: VexoColors.danger, fontSize: 13),
               ),
             ),
