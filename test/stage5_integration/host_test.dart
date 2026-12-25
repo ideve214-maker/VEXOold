@@ -54,7 +54,7 @@ class _ReviewEngine extends FakeE2eeEngine {
 
 void main() {
   test(
-    'Production root ignores preview and disables all transports by default',
+    'Production root ignores preview; private switches on, push off',
     () async {
       final session = _Session();
       final container = ProviderContainer(
@@ -68,22 +68,19 @@ void main() {
       session.signIn('1');
       final account = container.read(stage5AccountProvider)!;
       expect(account.syncBearer(), 'synthetic');
-      expect(container.read(e2eeEngineProvider), isA<UnavailableE2eeEngine>());
-      expect(container.read(stage5ReceiverProvider), isNull);
+      expect(container.read(e2eeEngineProvider), isA<AccountEngine>());
+      expect(container.read(stage5ReceiverProvider), isNotNull);
       expect(container.read(stage5PushProvider), isNull);
       expect(
         container.read(stage5ServicesProvider).mobileContractVerified,
         isFalse,
       );
-      final chat = container.read(chatControllerProvider);
-      await expectLater(
-        chat.sendEncryptedRequest(
-          '2',
-          const E2eePayload.text('secret'),
-          clientId: 'x',
-        ),
-        throwsA(isA<E2eeException>()),
-      );
+      final flags = container.read(stage5ServicesProvider).flags;
+      expect(flags.olm && flags.send && flags.sse, isTrue);
+      expect(flags.privateContractVerified, isTrue);
+      expect(flags.push, isFalse);
+      expect(flags.migration, isFalse);
+      expect(flags.mobileJim, isFalse);
       session.signIn('2');
       expect(container.read(stage5AccountProvider)!.config.id, '2');
       expect(account.active, isFalse);
