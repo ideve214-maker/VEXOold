@@ -181,10 +181,10 @@ class _WeatherPageState extends ConsumerState<WeatherPage> {
             Text(
               [
                 str(now['text']),
-                if (now['feelsLike'] is num) '体感 ${now['feelsLike']}°',
-                if (now['humidity'] != null) '湿度 ${now['humidity']}%',
+                if (now['feelsLike'] is num) trf('体感 {0}°', [now['feelsLike']]),
+                if (now['humidity'] != null) trf('湿度 {0}%', [now['humidity']]),
                 if (str(now['windDir']).isNotEmpty)
-                  '风 ${now['windDir']}${now['windScale'] ?? ''}级',
+                  trf('风 {0}{1}级', [now['windDir'], now['windScale'] ?? '']),
               ].where((s) => s.isNotEmpty).join(' · '),
               style: const TextStyle(color: VexoColors.secondary),
             ),
