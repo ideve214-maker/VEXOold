@@ -132,9 +132,9 @@ class _LegalPageState extends ConsumerState<LegalPage> {
     final doc = _doc;
     final meta = [
       if ((doc?['effectiveDate']?.toString() ?? '').isNotEmpty)
-        '生效日期：${doc!['effectiveDate']}',
+        trf('生效日期：{0}', [doc!['effectiveDate']]),
       if ((doc?['version']?.toString() ?? '').isNotEmpty)
-        '版本 ${doc!['version']}',
+        trf('版本 {0}', [doc!['version']]),
     ].join(' · ');
     return Scaffold(
       appBar: AppBar(title: Text(doc?['title']?.toString() ?? _fallbackTitle)),
