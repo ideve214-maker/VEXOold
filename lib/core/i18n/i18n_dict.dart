@@ -801,7 +801,8 @@ const Map<String, String> i18nEn = {
   '点一下，听声音、感受震动': 'Tap to hear the sound and feel the vibration',
   '至少 8 位，含字母和数字': 'At least 8 characters with letters and digits',
   '密码已修改，其他设备已退出': 'Password changed, other devices logged out',
-  '小组消息暂时只能转发到群聊': 'Group messages can only be forwarded to group chats for now',
+  '小组消息暂时只能转发到群聊':
+      'Group messages can only be forwarded to group chats for now',
   '只有群主和管理员能@所有人': 'Only the owner and admins can @everyone',
   '群里每个人都会看到高亮提醒': 'Everyone in the group will see a highlight',
   '维护已结束，所有功能已恢复': 'Maintenance is over, all features are back',
@@ -837,7 +838,8 @@ const Map<String, String> i18nEn = {
   '私聊已加密。换账号不会串数据。': 'DMs are encrypted. Switching accounts won\'t mix data.',
   '暂时无法加密发送，消息没有发出': 'Can\'t send encrypted right now; message not sent',
   '账号（登录用户名，不可在此修改）': 'Account (login username, can\'t be changed here)',
-  '只在这个群里显示，不影响账号名。': 'Only shown in this group; doesn\'t change your account name.',
+  '只在这个群里显示，不影响账号名。':
+      'Only shown in this group; doesn\'t change your account name.',
   '裁剪结果太大，请缩小一点或换一张': 'Crop is too large; zoom out or choose another',
   '请填写申诉理由（至少 4 个字）': 'Enter an appeal reason (at least 4 characters)',
   '还没有好友。先加好友，再来建群。': 'No friends yet. Add friends first, then create a group.',
@@ -850,119 +852,218 @@ const Map<String, String> i18nEn = {
   '［无法解密：不是发给这台设备的］': '[Can\'t decrypt: not sent to this device]',
   '这台设备不能振动，仍会播放提示音': 'This device can\'t vibrate; sounds will still play',
   '连不上服务器，请检查网络后重试。': 'Can\'t reach the server; check your network and retry.',
-  '资料可见、好友请求等，保存在服务器': 'Profile visibility, friend requests etc., saved on server',
+  '资料可见、好友请求等，保存在服务器':
+      'Profile visibility, friend requests etc., saved on server',
   '请重新核对安全号码，确认后再发送。': 'Re-verify the safety number before sending.',
   '所有成员将被移出，此操作不可撤销。': 'All members will be removed. This can\'t be undone.',
   '已开启按键震动（设备支持时会振动）': 'Key vibration on (when supported)',
   '最多 20 个字，留空则使用账号名': 'Up to 20 characters; leave empty to use account name',
   '消息记录会被清除，只影响你这一侧。': 'Message history will be cleared on your side only.',
   '已记录（仅演示，不会发送给任何人）': 'Recorded (demo only, not sent to anyone)',
-  '频道里的消息也会被删除，无法恢复。': 'Messages in the channel will also be deleted permanently.',
-  '登录后，隐私设置会保存在服务器上。': 'After logging in, privacy settings are saved on the server.',
-  '公告账号不能私聊，这条用来演示拒绝。': 'The announcement account can\'t be messaged; this demos a refusal.',
+  '频道里的消息也会被删除，无法恢复。':
+      'Messages in the channel will also be deleted permanently.',
+  '登录后，隐私设置会保存在服务器上。':
+      'After logging in, privacy settings are saved on the server.',
+  '公告账号不能私聊，这条用来演示拒绝。':
+      'The announcement account can\'t be messaged; this demos a refusal.',
   '图片超过 12MB，请换一张小一点的': 'Image exceeds 12MB, choose a smaller one',
-  '已提交，等待管理员核对。不会立刻开通。': 'Submitted, waiting for admin review. Not activated immediately.',
-  '你已有正式 VIP，测试开关不会改动它': 'You already have VIP; the test switch won\'t change it',
-  '缩放字体、按钮和间距。偏好保存在本机。': 'Scale text, buttons and spacing. Saved on this device.',
-  '条上限。这是私人收藏，与公共置顶无关。': 'limit. This is a private collection, unrelated to public pins.',
-  '一对一聊天会加密。群聊暂时还没有加密。': 'One-to-one chats are encrypted. Group chats aren\'t yet.',
-  '公告频道只有所有者、管理员和版主能发言': 'Only owners, admins and moderators can post in announcements',
-  '已拉黑。双方不再是好友，也不能再发私聊。': 'Blocked. You\'re no longer friends and can\'t DM each other.',
-  '改密后其他设备会退出，这台设备保持登录。': 'Changing the password logs out other devices; this one stays logged in.',
-  '尚未生成本机加密设备，登录后会自动创建。': 'No encrypted device yet; it\'s created after you log in.',
-  '请先阅读并同意《用户协议》和《隐私政策》': 'Please read and agree to the Terms of Service and Privacy Policy',
-  '只有所有者、管理员和版主能在公告频道发言': 'Only owners, admins and moderators can post in announcements',
-  '还没有好友。关注不是好友，需要双方确认。': 'No friends yet. Following isn\'t friendship; both sides must confirm.',
+  '已提交，等待管理员核对。不会立刻开通。':
+      'Submitted, waiting for admin review. Not activated immediately.',
+  '你已有正式 VIP，测试开关不会改动它':
+      'You already have VIP; the test switch won\'t change it',
+  '缩放字体、按钮和间距。偏好保存在本机。':
+      'Scale text, buttons and spacing. Saved on this device.',
+  '条上限。这是私人收藏，与公共置顶无关。':
+      'limit. This is a private collection, unrelated to public pins.',
+  '一对一聊天会加密。群聊暂时还没有加密。':
+      'One-to-one chats are encrypted. Group chats aren\'t yet.',
+  '公告频道只有所有者、管理员和版主能发言':
+      'Only owners, admins and moderators can post in announcements',
+  '已拉黑。双方不再是好友，也不能再发私聊。':
+      'Blocked. You\'re no longer friends and can\'t DM each other.',
+  '改密后其他设备会退出，这台设备保持登录。':
+      'Changing the password logs out other devices; this one stays logged in.',
+  '尚未生成本机加密设备，登录后会自动创建。':
+      'No encrypted device yet; it\'s created after you log in.',
+  '请先阅读并同意《用户协议》和《隐私政策》':
+      'Please read and agree to the Terms of Service and Privacy Policy',
+  '只有所有者、管理员和版主能在公告频道发言':
+      'Only owners, admins and moderators can post in announcements',
+  '还没有好友。关注不是好友，需要双方确认。':
+      'No friends yet. Following isn\'t friendship; both sides must confirm.',
   '加入后可以查看频道里的发言，并参与讨论。': 'Join to view channel posts and take part.',
   '截图只接受 JPG、PNG 或 WebP': 'Screenshots must be JPG, PNG or WebP',
   '这张图片读不了，请换 jpg 或 png': 'Can\'t read this image; use jpg or png',
-  '已登录。动态、社区和聊天会保存在账号里。': 'Logged in. Posts, communities and chats are saved to your account.',
-  '群里没有其他成员了，退出后群聊会被解散。': 'No other members; leaving will dissolve the group chat.',
-  '已填入坐标，可以改成地名后再点“确定”。': 'Coordinates filled in; change to a place name, then tap "OK".',
-  '提示：点一下查看详情，左滑可标为已读/删除': 'Tip: tap for details, swipe left to mark read / delete',
-  '，现在不能购买，也不会产生任何订单或扣款。': '; purchase isn\'t available now and no order or charge will be made.',
-  '关注是单行道。对方走不走回来，都不叫好友。': 'Following is one-way. It isn\'t friendship either way.',
-  '和这个账号的本地内容分开保存，不会互相覆盖': 'Stored separately from this account\'s local content; no overwriting',
+  '已登录。动态、社区和聊天会保存在账号里。':
+      'Logged in. Posts, communities and chats are saved to your account.',
+  '群里没有其他成员了，退出后群聊会被解散。':
+      'No other members; leaving will dissolve the group chat.',
+  '已填入坐标，可以改成地名后再点“确定”。':
+      'Coordinates filled in; change to a place name, then tap "OK".',
+  '提示：点一下查看详情，左滑可标为已读/删除':
+      'Tip: tap for details, swipe left to mark read / delete',
+  '，现在不能购买，也不会产生任何订单或扣款。':
+      '; purchase isn\'t available now and no order or charge will be made.',
+  '关注是单行道。对方走不走回来，都不叫好友。':
+      'Following is one-way. It isn\'t friendship either way.',
+  '和这个账号的本地内容分开保存，不会互相覆盖':
+      'Stored separately from this account\'s local content; no overwriting',
   '此操作不能自行撤销。建议已经完成数据导出。': 'This can\'t be undone. Export your data first.',
-  '账号（4–15 位小写字母、数字、下划线）': 'Account (4–15 lowercase letters, digits, underscores)',
-  '勾选要提交的消息（不会把整段会话交给管理员）': 'Select messages to submit (the whole chat isn\'t sent to admins)',
-  '密码需 8–128 位，且同时包含字母和数字': 'Password must be 8–128 characters with letters and digits',
+  '账号（4–15 位小写字母、数字、下划线）':
+      'Account (4–15 lowercase letters, digits, underscores)',
+  '勾选要提交的消息（不会把整段会话交给管理员）':
+      'Select messages to submit (the whole chat isn\'t sent to admins)',
+  '密码需 8–128 位，且同时包含字母和数字':
+      'Password must be 8–128 characters with letters and digits',
   '还没有可标记的好友。互相加为好友后就能标记。': 'No friends to tag. Become mutual friends to tag.',
-  '可勾选相关消息（选填，不勾选则举报整个群聊）': 'Select related messages (optional; otherwise the whole group chat is reported)',
-  '回到 Basic。你发过、收藏过的内容都还在。': 'Back to Basic. Everything you posted and saved stays.',
-  '免费使用。核心的社交、聊天、安全能力都已包含。': 'Free. Core social, chat and security features included.',
+  '可勾选相关消息（选填，不勾选则举报整个群聊）':
+      'Select related messages (optional; otherwise the whole group chat is reported)',
+  '回到 Basic。你发过、收藏过的内容都还在。':
+      'Back to Basic. Everything you posted and saved stays.',
+  '免费使用。核心的社交、聊天、安全能力都已包含。':
+      'Free. Core social, chat and security features included.',
   '定位超时了，可以再试一次，或者直接在下面输入。': 'Location timed out; try again or type below.',
-  '对方尚未启用加密，无法发送。不会改为明文发送。': 'The other person hasn\'t enabled encryption; can\'t send. It won\'t fall back to plaintext.',
-  '用户名需 3–20 位，仅限文字、数字、下划线': 'Username must be 3–20 letters, digits or underscores',
-  '选择原因，可附简短说明。提交后进入管理端队列。': 'Choose a reason and add a short note. It goes to the admin queue.',
-  '注册一个只给你和朋友用的账号。密码会安全保存。': 'Create an account for you and your friends. Your password is stored securely.',
-  '没有连上服务器，所以不能登录。数据只在这台设备。': 'Not connected to the server, so you can\'t log in. Data stays on this device.',
-  '解散后，频道和消息都会被删除，成员也无法再进入。': 'After dissolving, channels and messages are deleted and members can\'t enter.',
-  '演示里的字刷新就没了。所以重要的话不要写在这里。': 'Demo text disappears on refresh. Don\'t write anything important here.',
-  '其他设备的登录将立即失效，当前这台设备保持登录。': 'Other devices are logged out immediately; this one stays logged in.',
-  '会员信息保存在服务器上。离线演示模式下无法读取。': 'VIP info is stored on the server and can\'t be read in offline demo.',
-  '账号需要 4 到 15 位小写字母、数字或下划线': 'Account must be 4 to 15 lowercase letters, digits or underscores',
-  '维护结束前不能发帖、发言或修改资料。请稍后再试。': 'Posting, chatting and profile changes are paused until maintenance ends. Please try later.',
-  '这台 iPhone 的浏览器不能振动，已自动关掉': 'This iPhone browser can\'t vibrate; turned off automatically',
-  '换一套按键和主题色彩。加载失败时会回到可用的皮肤。': 'Change key and theme colors. Falls back to a working skin if loading fails.',
-  '，可以邀请成员、在公告频道发言，并置顶或删除消息。': ', can invite members, post announcements, and pin or delete messages.',
-  '发一条日常，只在这一排显示，24 小时后自动消失。': 'Post a moment. It shows only in this row and disappears after 24 hours.',
-  '预览仅作示意。VIP 有效期内自动使用香槟金主题。': 'Preview only. The champagne gold theme is used while VIP is active.',
-  '当前版本未开放本机演示，不会在离线时进入演示数据。': 'Local demo isn\'t available; offline won\'t switch to demo data.',
-  '本环境没有 Web Crypto，无法计算安全号码': 'No Web Crypto here; can\'t compute the safety number',
-  '你已申请加入这个小组，等管理员通过后就能参与讨论。': 'You\'ve requested to join; you can take part once an admin approves.',
-  '已删除好友。此前的私聊记录仍在，但不能再发新消息。': 'Friend removed. Past DMs remain, but you can\'t send new ones.',
-  '天。到期后自动回到 Basic，你的内容都会保留。': 'days. Then you go back to Basic automatically; your content stays.',
-  '你选择了默认主题，VIP 有效期内可随时切回香槟金。': 'You chose the default theme; switch back to champagne gold anytime while VIP.',
-  '退出其他设备后，那些设备需要重新登录，这台保持登录。': 'Other devices will need to log in again; this one stays logged in.',
-  '该社区因存在问题已被管理员下架，你的申诉正在处理中。': 'This community was taken down by an admin; your appeal is being processed.',
-  '维护期间可以浏览，暂时不能发帖、发言、上传或修改资料': 'You can browse during maintenance; posting, chatting, uploads and profile edits are paused',
-  '暂时获取不到位置，可以再试一次，或者直接在下面输入。': 'Can\'t get your location; try again or type below.',
-  '正在准备加密，或对方还没开启加密。就绪前消息不会发出。': 'Preparing encryption, or the other person hasn\'t enabled it. Messages won\'t send until ready.',
-  '会员状态保存在服务器上，由服务器判断，不能在本机修改。': 'VIP status is decided by the server and can\'t be changed on this device.',
-  '条。这是你的私人收藏，不会出现在群聊或社区的公共置顶里。': '. This is your private collection; it won\'t show in public pins.',
-  '对方通过后才能进入正常聊天。接受前对方不会向你透露已读。': 'Normal chat starts after they accept. They won\'t show read receipts before accepting.',
-  '这项功能需要 VEXO VIP，才能使用「专属表情包」。': 'This feature requires VEXO VIP to use "Exclusive stickers".',
-  '还没有收藏。帖子或消息的菜单里可以收藏，只你自己看得到。': 'Nothing saved yet. Save from a post or message menu; only you can see it.',
-  '拉黑后双方不再是好友，也不能再发私聊。此前的聊天记录仍在。': 'After blocking you\'re no longer friends and can\'t DM. Past chats remain.',
-  '的情况和你的理由，管理员会尽快处理，结果会通过通知告诉你。': 'and your reasons; an admin will handle it soon and notify you of the result.',
-  '已回到 Basic，你的内容都还在。如有疑问请联系管理员。': 'Back to Basic; your content is all still here. Contact an admin with questions.',
-  '，可以邀请和管理成员、管理频道、发布公告，也可以编辑小组资料。': ', can invite and manage members, manage channels, post announcements and edit group info.',
-  '可选：上传付款截图（JPG/PNG/WebP，最大 5 MB）': 'Optional: upload a payment screenshot (JPG/PNG/WebP, max 5 MB)',
-  '演示内容只留在这台设备，和真实账号的内容分开存，不会互相覆盖。': 'Demo content stays on this device, separate from your real account.',
-  '被下架的情况和你的理由，管理员会尽快处理，结果会通过通知告诉你。': 'was taken down and your reasons; an admin will handle it soon and notify you.',
-  '仅开发环境可见。只影响你自己的账号，由服务器记录，不是真实购买。': 'Dev only. Affects only your account, recorded by the server, not a real purchase.',
-  '选一张官方背景，或从相册导入，再裁成横幅。换好后其他人也能看到。': 'Pick an official background or import from album and crop to a banner. Others will see it too.',
-  '一对一聊天会加密后发送。群聊暂时还没有加密。请核对手友的安全号码。': 'One-to-one chats are encrypted. Group chats aren\'t yet. Verify your friends\' safety numbers.',
-  '已发出的贴纸所有人可见。专属包内容为原创 Unicode 白名单。': 'Sent stickers are visible to everyone. Exclusive packs use an original Unicode whitelist.',
-  '对方还没开启加密，或本机还没准备好。双方都就绪之前，消息不会发出。': 'The other person hasn\'t enabled encryption, or this device isn\'t ready. Messages won\'t send until both are ready.',
-  '拖动调整位置。双指或下面的滑杆可以缩放，圆框或横框里的部分会被留下。': 'Drag to position. Pinch or use the slider to zoom; the framed area is kept.',
-  '这个账号近期被多人举报。请核实对方身份，不要轻信转账、投资或私下链接。': 'This account was recently reported by several people. Verify who they are; beware of transfers, investments or private links.',
-  '只清现在这个身份在本机的帖子和消息，不影响另一个身份，也不删除服务器账号': 'Clears only this identity\'s local posts and messages; doesn\'t affect the other identity or delete the server account',
-  '，可以管理成员、频道和小组资料；所有者不能退出小组，不再需要时可以解散。': ', can manage members, channels and group info; the owner can\'t leave but can dissolve the group.',
-  '该社区因存在问题已被管理员下架。你可以提交申诉，说明情况后等待管理员处理。': 'This community was taken down by an admin. You can submit an appeal and wait for review.',
-  '所有者可以设置管理员和版主，管理员可以设置版主；只能管理身份比自己低的成员。': 'Owners can set admins and moderators; admins can set moderators. You can only manage lower roles.',
-  '用官方默认群头像，或从相册导入后再裁成圆形。保存在服务器，所有成员都能看到。': 'Use the official default group avatar or import from album and crop. Saved on the server for all members.',
-  '没有定位权限。可以到系统设置里允许 VEXO 使用大致位置，或者直接在下面输入地点。': 'No location permission. Allow VEXO approximate location in system settings, or type a place below.',
-  '导出你的资料、动态和消息。端到端加密的消息会先在本机解密再写入文件；服务端只提供密文。': 'Export your profile, posts and messages. E2E messages are decrypted on this device before writing; the server only has ciphertext.',
-  '。生成订单后请扫码转账，并在备注中填写订单码。开通需管理员核对，不会自动扣款或立刻到账。': '. After creating the order, scan to transfer and put the order code in the note. An admin verifies it; no automatic charge or instant activation.',
-  '屏蔽后对方不能再向你发送消息请求，当前请求也会关闭。与「删除」不同，删除只处理这一条请求。': 'After blocking they can\'t send you message requests and this request closes. Unlike "Delete", which only removes this request.',
-  '开通 VEXO VIP 后可使用。已发出的贴纸所有人都能看见，免费用户可以继续用常用表情交流。': 'Available with VEXO VIP. Sent stickers are visible to everyone; free users can keep using common emoji.',
-  '用官方默认头像，或者从相册导入自己的照片（可以拖动、缩放，再裁成圆形）。换好后其他人也能看到。': 'Use the official default avatar, or import your own photo (drag, zoom and crop). Others will see it too.',
-  '这是给你和朋友用的版本。登录后刷新页面仍会保持登录。演示内容和真实账号的内容分开存放，互不影响。': 'This version is for you and your friends. You stay logged in on refresh. Demo content is kept separate from your real account.',
-  '该社区因存在问题已被管理员下架，暂时无法访问。如果你是社区所有者，可以在本页或「通知」里提交申诉。': 'This community was taken down by an admin and is unavailable. If you\'re the owner, appeal here or in Notifications.',
-  '公开，所有人可见。日常只出现在首页顶部那一排，24 小时后自动消失；不会出现在帖子列表里，也不计入帖子数。': 'Public. Moments appear only in the top row of Home and disappear after 24 hours; they aren\'t in the post list or post count.',
-  '你可以选择谁能看到资料：所有人、仅好友，或仅自己。邮箱在设置里会部分隐藏。一对一聊天会加密；群聊暂时还没有加密。': 'Choose who can see your profile: everyone, friends only, or only you. Email is partly hidden in Settings. One-to-one chats are encrypted; group chats aren\'t yet.',
-  '每台设备有自己的加密身份，密钥只留在该设备上。撤销后，那台设备不能再解开之后的聊天。退出登录不会同时撤销加密身份。': 'Each device has its own encryption identity; keys stay on that device. After revoking, it can\'t decrypt later chats. Logging out doesn\'t revoke it.',
-  '密码经过保护，别人看不到原文。退出登录后，这台设备需要重新登录。一对一聊天的密钥只留在本机。请核对手友的安全号码。': 'Your password is protected. After logging out this device must log in again. One-to-one chat keys stay on this device. Verify your friends\' safety numbers.',
-  '支持账号、动态、社区、聊天、好友和图片视频。': 'Supports accounts, posts, communities, chat, friends, photos and video.',
-  '密码经过保护，别人看不到原文。一对一聊天会加密，密钥只留在这台设备。请核对手友的安全号码。退出登录不会同时撤销加密身份。': 'Your password is protected. One-to-one chats are encrypted and keys stay on this device. Verify your friends\' safety numbers. Logging out doesn\'t revoke encryption identity.',
-  '请与对方当面或通过其他可信渠道核对这些数字。数字相同表示正在和同一把身份密钥通话。密钥变化时会再次提示。独立安全审查尚未完成。': 'Compare these numbers in person or via another trusted channel. Matching numbers mean you\'re talking to the same identity key. You\'ll be warned if it changes. Independent security audit not yet done.',
-  '每项都有默认值，修改后保存在服务器。「仅好友」只对已接受的好友开放资料；「仅自己」对其他人显示为找不到该用户。不公开的生日、年龄、性别不会出现在他人看到的资料里。「不接受」好友申请会直接拒绝。': 'Each item has a default and changes are saved on the server. "Friends only" shows your profile to accepted friends; "Only me" makes you appear not found. Hidden birthday, age and gender aren\'t shown to others. "Don\'t accept" declines friend requests automatically.',
-  '注销后不能自行恢复。用户名和邮箱会匿名，密码作废，所有设备退出，VIP 取消；你的动态和评论不再对外展示；关注、好友、草稿、收藏和加密设备密钥会被清除。与他人的聊天密文、已上传媒体、支付和举报记录可能因对方或财务、安全需要而保留。请先导出需要保留的数据。': 'Deletion can\'t be undone. Username and email are anonymized, password voided, all devices logged out, VIP canceled; your posts and comments are no longer shown; follows, friends, drafts, saves and device keys are cleared. Chat ciphertext with others, uploaded media, payment and report records may be kept for the other party or financial and safety needs. Export anything you want to keep first.',
+  '对方尚未启用加密，无法发送。不会改为明文发送。':
+      'The other person hasn\'t enabled encryption; can\'t send. It won\'t fall back to plaintext.',
+  '用户名需 3–20 位，仅限文字、数字、下划线':
+      'Username must be 3–20 letters, digits or underscores',
+  '选择原因，可附简短说明。提交后进入管理端队列。':
+      'Choose a reason and add a short note. It goes to the admin queue.',
+  '注册一个只给你和朋友用的账号。密码会安全保存。':
+      'Create an account for you and your friends. Your password is stored securely.',
+  '没有连上服务器，所以不能登录。数据只在这台设备。':
+      'Not connected to the server, so you can\'t log in. Data stays on this device.',
+  '解散后，频道和消息都会被删除，成员也无法再进入。':
+      'After dissolving, channels and messages are deleted and members can\'t enter.',
+  '演示里的字刷新就没了。所以重要的话不要写在这里。':
+      'Demo text disappears on refresh. Don\'t write anything important here.',
+  '其他设备的登录将立即失效，当前这台设备保持登录。':
+      'Other devices are logged out immediately; this one stays logged in.',
+  '会员信息保存在服务器上。离线演示模式下无法读取。':
+      'VIP info is stored on the server and can\'t be read in offline demo.',
+  '账号需要 4 到 15 位小写字母、数字或下划线':
+      'Account must be 4 to 15 lowercase letters, digits or underscores',
+  '维护结束前不能发帖、发言或修改资料。请稍后再试。':
+      'Posting, chatting and profile changes are paused until maintenance ends. Please try later.',
+  '这台 iPhone 的浏览器不能振动，已自动关掉':
+      'This iPhone browser can\'t vibrate; turned off automatically',
+  '换一套按键和主题色彩。加载失败时会回到可用的皮肤。':
+      'Change key and theme colors. Falls back to a working skin if loading fails.',
+  '，可以邀请成员、在公告频道发言，并置顶或删除消息。':
+      ', can invite members, post announcements, and pin or delete messages.',
+  '发一条日常，只在这一排显示，24 小时后自动消失。':
+      'Post a moment. It shows only in this row and disappears after 24 hours.',
+  '预览仅作示意。VIP 有效期内自动使用香槟金主题。':
+      'Preview only. The champagne gold theme is used while VIP is active.',
+  '当前版本未开放本机演示，不会在离线时进入演示数据。':
+      'Local demo isn\'t available; offline won\'t switch to demo data.',
+  '本环境没有 Web Crypto，无法计算安全号码':
+      'No Web Crypto here; can\'t compute the safety number',
+  '你已申请加入这个小组，等管理员通过后就能参与讨论。':
+      'You\'ve requested to join; you can take part once an admin approves.',
+  '已删除好友。此前的私聊记录仍在，但不能再发新消息。':
+      'Friend removed. Past DMs remain, but you can\'t send new ones.',
+  '天。到期后自动回到 Basic，你的内容都会保留。':
+      'days. Then you go back to Basic automatically; your content stays.',
+  '你选择了默认主题，VIP 有效期内可随时切回香槟金。':
+      'You chose the default theme; switch back to champagne gold anytime while VIP.',
+  '退出其他设备后，那些设备需要重新登录，这台保持登录。':
+      'Other devices will need to log in again; this one stays logged in.',
+  '该社区因存在问题已被管理员下架，你的申诉正在处理中。':
+      'This community was taken down by an admin; your appeal is being processed.',
+  '维护期间可以浏览，暂时不能发帖、发言、上传或修改资料':
+      'You can browse during maintenance; posting, chatting, uploads and profile edits are paused',
+  '暂时获取不到位置，可以再试一次，或者直接在下面输入。':
+      'Can\'t get your location; try again or type below.',
+  '正在准备加密，或对方还没开启加密。就绪前消息不会发出。':
+      'Preparing encryption, or the other person hasn\'t enabled it. Messages won\'t send until ready.',
+  '会员状态保存在服务器上，由服务器判断，不能在本机修改。':
+      'VIP status is decided by the server and can\'t be changed on this device.',
+  '条。这是你的私人收藏，不会出现在群聊或社区的公共置顶里。':
+      '. This is your private collection; it won\'t show in public pins.',
+  '对方通过后才能进入正常聊天。接受前对方不会向你透露已读。':
+      'Normal chat starts after they accept. They won\'t show read receipts before accepting.',
+  '这项功能需要 VEXO VIP，才能使用「专属表情包」。':
+      'This feature requires VEXO VIP to use "Exclusive stickers".',
+  '还没有收藏。帖子或消息的菜单里可以收藏，只你自己看得到。':
+      'Nothing saved yet. Save from a post or message menu; only you can see it.',
+  '拉黑后双方不再是好友，也不能再发私聊。此前的聊天记录仍在。':
+      'After blocking you\'re no longer friends and can\'t DM. Past chats remain.',
+  '的情况和你的理由，管理员会尽快处理，结果会通过通知告诉你。':
+      'and your reasons; an admin will handle it soon and notify you of the result.',
+  '已回到 Basic，你的内容都还在。如有疑问请联系管理员。':
+      'Back to Basic; your content is all still here. Contact an admin with questions.',
+  '，可以邀请和管理成员、管理频道、发布公告，也可以编辑小组资料。':
+      ', can invite and manage members, manage channels, post announcements and edit group info.',
+  '可选：上传付款截图（JPG/PNG/WebP，最大 5 MB）':
+      'Optional: upload a payment screenshot (JPG/PNG/WebP, max 5 MB)',
+  '演示内容只留在这台设备，和真实账号的内容分开存，不会互相覆盖。':
+      'Demo content stays on this device, separate from your real account.',
+  '被下架的情况和你的理由，管理员会尽快处理，结果会通过通知告诉你。':
+      'was taken down and your reasons; an admin will handle it soon and notify you.',
+  '仅开发环境可见。只影响你自己的账号，由服务器记录，不是真实购买。':
+      'Dev only. Affects only your account, recorded by the server, not a real purchase.',
+  '选一张官方背景，或从相册导入，再裁成横幅。换好后其他人也能看到。':
+      'Pick an official background or import from album and crop to a banner. Others will see it too.',
+  '一对一聊天会加密后发送。群聊暂时还没有加密。请核对手友的安全号码。':
+      'One-to-one chats are encrypted. Group chats aren\'t yet. Verify your friends\' safety numbers.',
+  '已发出的贴纸所有人可见。专属包内容为原创 Unicode 白名单。':
+      'Sent stickers are visible to everyone. Exclusive packs use an original Unicode whitelist.',
+  '对方还没开启加密，或本机还没准备好。双方都就绪之前，消息不会发出。':
+      'The other person hasn\'t enabled encryption, or this device isn\'t ready. Messages won\'t send until both are ready.',
+  '拖动调整位置。双指或下面的滑杆可以缩放，圆框或横框里的部分会被留下。':
+      'Drag to position. Pinch or use the slider to zoom; the framed area is kept.',
+  '这个账号近期被多人举报。请核实对方身份，不要轻信转账、投资或私下链接。':
+      'This account was recently reported by several people. Verify who they are; beware of transfers, investments or private links.',
+  '只清现在这个身份在本机的帖子和消息，不影响另一个身份，也不删除服务器账号':
+      'Clears only this identity\'s local posts and messages; doesn\'t affect the other identity or delete the server account',
+  '，可以管理成员、频道和小组资料；所有者不能退出小组，不再需要时可以解散。':
+      ', can manage members, channels and group info; the owner can\'t leave but can dissolve the group.',
+  '该社区因存在问题已被管理员下架。你可以提交申诉，说明情况后等待管理员处理。':
+      'This community was taken down by an admin. You can submit an appeal and wait for review.',
+  '所有者可以设置管理员和版主，管理员可以设置版主；只能管理身份比自己低的成员。':
+      'Owners can set admins and moderators; admins can set moderators. You can only manage lower roles.',
+  '用官方默认群头像，或从相册导入后再裁成圆形。保存在服务器，所有成员都能看到。':
+      'Use the official default group avatar or import from album and crop. Saved on the server for all members.',
+  '没有定位权限。可以到系统设置里允许 VEXO 使用大致位置，或者直接在下面输入地点。':
+      'No location permission. Allow VEXO approximate location in system settings, or type a place below.',
+  '导出你的资料、动态和消息。端到端加密的消息会先在本机解密再写入文件；服务端只提供密文。':
+      'Export your profile, posts and messages. E2E messages are decrypted on this device before writing; the server only has ciphertext.',
+  '。生成订单后请扫码转账，并在备注中填写订单码。开通需管理员核对，不会自动扣款或立刻到账。':
+      '. After creating the order, scan to transfer and put the order code in the note. An admin verifies it; no automatic charge or instant activation.',
+  '屏蔽后对方不能再向你发送消息请求，当前请求也会关闭。与「删除」不同，删除只处理这一条请求。':
+      'After blocking they can\'t send you message requests and this request closes. Unlike "Delete", which only removes this request.',
+  '开通 VEXO VIP 后可使用。已发出的贴纸所有人都能看见，免费用户可以继续用常用表情交流。':
+      'Available with VEXO VIP. Sent stickers are visible to everyone; free users can keep using common emoji.',
+  '用官方默认头像，或者从相册导入自己的照片（可以拖动、缩放，再裁成圆形）。换好后其他人也能看到。':
+      'Use the official default avatar, or import your own photo (drag, zoom and crop). Others will see it too.',
+  '这是给你和朋友用的版本。登录后刷新页面仍会保持登录。演示内容和真实账号的内容分开存放，互不影响。':
+      'This version is for you and your friends. You stay logged in on refresh. Demo content is kept separate from your real account.',
+  '该社区因存在问题已被管理员下架，暂时无法访问。如果你是社区所有者，可以在本页或「通知」里提交申诉。':
+      'This community was taken down by an admin and is unavailable. If you\'re the owner, appeal here or in Notifications.',
+  '公开，所有人可见。日常只出现在首页顶部那一排，24 小时后自动消失；不会出现在帖子列表里，也不计入帖子数。':
+      'Public. Moments appear only in the top row of Home and disappear after 24 hours; they aren\'t in the post list or post count.',
+  '你可以选择谁能看到资料：所有人、仅好友，或仅自己。邮箱在设置里会部分隐藏。一对一聊天会加密；群聊暂时还没有加密。':
+      'Choose who can see your profile: everyone, friends only, or only you. Email is partly hidden in Settings. One-to-one chats are encrypted; group chats aren\'t yet.',
+  '每台设备有自己的加密身份，密钥只留在该设备上。撤销后，那台设备不能再解开之后的聊天。退出登录不会同时撤销加密身份。':
+      'Each device has its own encryption identity; keys stay on that device. After revoking, it can\'t decrypt later chats. Logging out doesn\'t revoke it.',
+  '密码经过保护，别人看不到原文。退出登录后，这台设备需要重新登录。一对一聊天的密钥只留在本机。请核对手友的安全号码。':
+      'Your password is protected. After logging out this device must log in again. One-to-one chat keys stay on this device. Verify your friends\' safety numbers.',
+  '支持账号、动态、社区、聊天、好友和图片视频。':
+      'Supports accounts, posts, communities, chat, friends, photos and video.',
+  '密码经过保护，别人看不到原文。一对一聊天会加密，密钥只留在这台设备。请核对手友的安全号码。退出登录不会同时撤销加密身份。':
+      'Your password is protected. One-to-one chats are encrypted and keys stay on this device. Verify your friends\' safety numbers. Logging out doesn\'t revoke encryption identity.',
+  '请与对方当面或通过其他可信渠道核对这些数字。数字相同表示正在和同一把身份密钥通话。密钥变化时会再次提示。独立安全审查尚未完成。':
+      'Compare these numbers in person or via another trusted channel. Matching numbers mean you\'re talking to the same identity key. You\'ll be warned if it changes. Independent security audit not yet done.',
+  '每项都有默认值，修改后保存在服务器。「仅好友」只对已接受的好友开放资料；「仅自己」对其他人显示为找不到该用户。不公开的生日、年龄、性别不会出现在他人看到的资料里。「不接受」好友申请会直接拒绝。':
+      'Each item has a default and changes are saved on the server. "Friends only" shows your profile to accepted friends; "Only me" makes you appear not found. Hidden birthday, age and gender aren\'t shown to others. "Don\'t accept" declines friend requests automatically.',
+  '注销后不能自行恢复。用户名和邮箱会匿名，密码作废，所有设备退出，VIP 取消；你的动态和评论不再对外展示；关注、好友、草稿、收藏和加密设备密钥会被清除。与他人的聊天密文、已上传媒体、支付和举报记录可能因对方或财务、安全需要而保留。请先导出需要保留的数据。':
+      'Deletion can\'t be undone. Username and email are anonymized, password voided, all devices logged out, VIP canceled; your posts and comments are no longer shown; follows, friends, drafts, saves and device keys are cleared. Chat ciphertext with others, uploaded media, payment and report records may be kept for the other party or financial and safety needs. Export anything you want to keep first.',
   '语言': 'Language',
-  '只切换界面文字，用户发的内容不翻译': 'Switches interface text only; user content isn\'t translated',
-  '一对一聊天会加密后发送，群聊暂时还没有加密。请核对手友的安全号码。': 'One-to-one chats are encrypted. Group chats aren\'t yet. Verify your friends\' safety numbers.',
+  '只切换界面文字，用户发的内容不翻译':
+      'Switches interface text only; user content isn\'t translated',
+  '一对一聊天会加密后发送，群聊暂时还没有加密。请核对手友的安全号码。':
+      'One-to-one chats are encrypted. Group chats aren\'t yet. Verify your friends\' safety numbers.',
   '赞': 'Likes',
   '小': 'Small',
   '大': 'Large',
@@ -980,42 +1081,58 @@ const Map<String, String> i18nEn = {
   '评论了你的帖子': 'commented on your post',
   '有一条新公告': 'has a new announcement',
   '对你的帖子表态': 'reacted to your post',
-  '说明社区被下架的情况和你的理由，管理员会尽快处理，结果会通过通知告诉你。': 'Explain why the community was taken down and your reasons; an admin will handle it soon and notify you.',
+  '说明社区被下架的情况和你的理由，管理员会尽快处理，结果会通过通知告诉你。':
+      'Explain why the community was taken down and your reasons; an admin will handle it soon and notify you.',
   '我': 'Me',
   '火': 'Fire',
   '金星': 'Gold star',
-  '整套香槟金配色，深色与浅色模式都有，可随时切回默认。': 'A full champagne-gold palette for dark and light mode. Switch back to default anytime.',
-  '预览仅作示意。VIP 有效期内自动使用香槟金主题。 到期后：立即恢复默认主题；你的偏好会保留，续订后自动恢复。': 'Preview is for illustration only. The champagne-gold theme is used automatically while VIP is active. After it expires, the default theme returns right away; your preference is kept and restored when you renew.',
+  '整套香槟金配色，深色与浅色模式都有，可随时切回默认。':
+      'A full champagne-gold palette for dark and light mode. Switch back to default anytime.',
+  '预览仅作示意。VIP 有效期内自动使用香槟金主题。 到期后：立即恢复默认主题；你的偏好会保留，续订后自动恢复。':
+      'Preview is for illustration only. The champagne-gold theme is used automatically while VIP is active. After it expires, the default theme returns right away; your preference is kept and restored when you renew.',
   '完整的核心社交与安全能力，永久免费': 'All core social and safety features, free forever',
   '¥9.9/月': '¥9.9/mo',
   '¥99/年': '¥99/yr',
-  '更多个性化与适度额度，不影响任何人的基本使用': 'More personalization and higher limits, without limiting anyone\'s basic use',
+  '更多个性化与适度额度，不影响任何人的基本使用':
+      'More personalization and higher limits, without limiting anyone\'s basic use',
   '开通 ¥9.9/月': 'Get ¥9.9/mo',
   '开通 ¥99/年': 'Get ¥99/yr',
-  '月度 ¥9.9，年度 ¥99。 通过微信或支付宝收款码转账，在备注中填写订单码，管理员核对后开通。不会自动扣款，也不会即时到账。': 'Monthly ¥9.9, yearly ¥99. Pay with the WeChat or Alipay QR code and put the order code in the note; an admin activates it after checking. There is no auto-renewal, and it is not instant.',
+  '月度 ¥9.9，年度 ¥99。 通过微信或支付宝收款码转账，在备注中填写订单码，管理员核对后开通。不会自动扣款，也不会即时到账。':
+      'Monthly ¥9.9, yearly ¥99. Pay with the WeChat or Alipay QR code and put the order code in the note; an admin activates it after checking. There is no auto-renewal, and it is not instant.',
   'VEXO VIP 标识': 'VEXO VIP badge',
-  '名字旁显示 VIP 标识。它只表示订阅状态，不是实名认证。': 'A VIP badge next to your name. It only shows subscription status, not identity verification.',
+  '名字旁显示 VIP 标识。它只表示订阅状态，不是实名认证。':
+      'A VIP badge next to your name. It only shows subscription status, not identity verification.',
   '— 无': '— None',
   '✓ 有': '✓ Yes',
   '资料边框与装饰': 'Profile frame & decorations',
   '头像金边与个人主页装饰。': 'A gold avatar ring and profile decorations.',
   '更多个人收藏': 'More saved items',
-  '只增加你自己的私有收藏额度；群聊、社区的公共置顶不受影响。': 'Only raises your own private saved-items limit; pinned items in group chats and communities are not affected.',
+  '只增加你自己的私有收藏额度；群聊、社区的公共置顶不受影响。':
+      'Only raises your own private saved-items limit; pinned items in group chats and communities are not affected.',
   '更长的发帖与发言': 'Longer posts and messages',
-  '适度提高单条文字上限；上限由服务端校验，不是无限制。': 'Moderately raises the per-message text limit; the server enforces it, so it is not unlimited.',
-  '动态 280 · 聊天消息 500 · 社区频道发言 280 字': 'Posts 280 · Chat messages 500 · Channel messages 280 chars',
-  '动态 1000 · 聊天消息 1500 · 社区频道发言 800 字': 'Posts 1000 · Chat messages 1500 · Channel messages 800 chars',
+  '适度提高单条文字上限；上限由服务端校验，不是无限制。':
+      'Moderately raises the per-message text limit; the server enforces it, so it is not unlimited.',
+  '动态 280 · 聊天消息 500 · 社区频道发言 280 字':
+      'Posts 280 · Chat messages 500 · Channel messages 280 chars',
+  '动态 1000 · 聊天消息 1500 · 社区频道发言 800 字':
+      'Posts 1000 · Chat messages 1500 · Channel messages 800 chars',
   '专属表情包': 'Exclusive stickers',
-  '香槟金系列贴纸，可在聊天中从面板选用；所有人都能正常看到并交流。': 'Champagne-gold stickers you can pick from the chat panel; everyone can see them as usual.',
+  '香槟金系列贴纸，可在聊天中从面板选用；所有人都能正常看到并交流。':
+      'Champagne-gold stickers you can pick from the chat panel; everyone can see them as usual.',
   '更大的媒体额度': 'More media storage',
-  '本地存储总量：免费 200MB，VIP 2GB。数值暂定，上线前可能按成本调整。超额由服务端拒绝新上传。': 'Total storage: 200MB free, 2GB with VIP. These numbers are provisional and may change with costs. The server rejects new uploads over the limit.',
-  '到期后由服务端立即按 Basic 处理，没有宽限期。已创建的内容和数据一律保留；到期只失去「新增 / 使用」该权益的能力。': 'When it expires, the server treats you as Basic right away, with no grace period. Everything you created is kept; you only lose the ability to add or use these perks.',
+  '本地存储总量：免费 200MB，VIP 2GB。数值暂定，上线前可能按成本调整。超额由服务端拒绝新上传。':
+      'Total storage: 200MB free, 2GB with VIP. These numbers are provisional and may change with costs. The server rejects new uploads over the limit.',
+  '到期后由服务端立即按 Basic 处理，没有宽限期。已创建的内容和数据一律保留；到期只失去「新增 / 使用」该权益的能力。':
+      'When it expires, the server treats you as Basic right away, with no grace period. Everything you created is kept; you only lose the ability to add or use these perks.',
   '· 发帖、评论、关注与基础聊天': '· Posts, comments, follows and basic chat',
   '· 好友、举报与拉黑': '· Friends, reporting and blocking',
   '· 账号安全与隐私设置': '· Account security and privacy settings',
-  '· 私聊端到端加密（功能落地后同样对所有人开放）': '· End-to-end encrypted DMs (open to everyone once released)',
-  '· 社区与群的管理权限只按角色授予，不因 VIP 自动获得': '· Community and group admin rights come only from roles, never from VIP',
-  '我们不出售：推荐与曝光优先级、聊天优先级、公共置顶名额。': 'We don\'t sell: feed or exposure priority, chat priority, or public pin slots.',
+  '· 私聊端到端加密（功能落地后同样对所有人开放）':
+      '· End-to-end encrypted DMs (open to everyone once released)',
+  '· 社区与群的管理权限只按角色授予，不因 VIP 自动获得':
+      '· Community and group admin rights come only from roles, never from VIP',
+  '我们不出售：推荐与曝光优先级、聊天优先级、公共置顶名额。':
+      'We don\'t sell: feed or exposure priority, chat priority, or public pin slots.',
   '普通主题预览': 'Standard theme preview',
   '香槟金主题预览': 'Champagne-gold theme preview',
   'CSRF 令牌无效': 'Invalid CSRF token',
@@ -1036,7 +1153,8 @@ const Map<String, String> i18nEn = {
   '你们还不是好友': 'You\'re not friends yet',
   '你在这个社区被禁言': 'You\'re muted in this community',
   '你已经投过票，不能重复投票': 'You\'ve already voted',
-  '你已被管理员禁言，暂时不能在这个社区发言': 'An admin has muted you; you can\'t post in this community for now',
+  '你已被管理员禁言，暂时不能在这个社区发言':
+      'An admin has muted you; you can\'t post in this community for now',
   '公共置顶最多 5 条': 'Up to 5 public pins',
   '内容包含平台禁止的词语': 'The content contains words that aren\'t allowed',
   '加密消息功能尚未就绪': 'Encrypted messages aren\'t ready yet',
@@ -1045,7 +1163,8 @@ const Map<String, String> i18nEn = {
   '发送过于频繁，请稍后再试': 'You\'re sending too fast. Try again later',
   '只有作者的关注者才能投票': 'Only the author\'s followers can vote',
   '只有公开的动态才能设为热门': 'Only public posts can be featured',
-  '只有双向好友才能直接私聊，请先发送消息请求': 'Only mutual friends can message directly. Send a message request first',
+  '只有双向好友才能直接私聊，请先发送消息请求':
+      'Only mutual friends can message directly. Send a message request first',
   '只有所有者能设管理员': 'Only the owner can set admins',
   '只有社区成员才能发起投票': 'Only community members can start polls',
   '只有社区成员才能投票': 'Only community members can vote',
@@ -1077,7 +1196,8 @@ const Map<String, String> i18nEn = {
   '回复的评论不存在': 'The comment you replied to doesn\'t exist',
   '因拉黑无法发送': 'Can\'t send because of a block',
   '因拉黑无法私聊': 'Can\'t message because of a block',
-  '图片无法安全处理，已拒绝保存原文件': 'The image couldn\'t be processed safely and wasn\'t saved',
+  '图片无法安全处理，已拒绝保存原文件':
+      'The image couldn\'t be processed safely and wasn\'t saved',
   '好友申请尚未就绪': 'Friend requests aren\'t ready yet',
   '媒体存储额度已满': 'Your media storage is full',
   '字段过长': 'Too long',
@@ -1101,7 +1221,8 @@ const Map<String, String> i18nEn = {
   '截图数据无法读取': 'The screenshot can\'t be read',
   '截图文件太小或不完整': 'The screenshot is too small or incomplete',
   '截止时间必须是未来的时间': 'The deadline must be in the future',
-  '所有者不能直接退出，请先转让或解散社区': 'The owner can\'t leave. Transfer or dissolve the community first',
+  '所有者不能直接退出，请先转让或解散社区':
+      'The owner can\'t leave. Transfer or dissolve the community first',
   '找不到会话': 'Chat not found',
   '找不到勾选的消息': 'Selected messages not found',
   '找不到要举报的帖子': 'Post not found',
@@ -1141,7 +1262,8 @@ const Map<String, String> i18nEn = {
   '消息不存在或已删除': 'Message not found or deleted',
   '消息功能尚未就绪': 'Messaging isn\'t ready yet',
   '消息过长': 'Message is too long',
-  '热门列表已被其他人修改，请刷新后再排': 'Someone else changed the featured list. Refresh and try again',
+  '热门列表已被其他人修改，请刷新后再排':
+      'Someone else changed the featured list. Refresh and try again',
   '生日不能是未来': 'Birthday can\'t be in the future',
   '用户不存在': 'User not found',
   '用户尚未提交「我已付款」': 'The user hasn\'t marked it as paid yet',
@@ -1240,7 +1362,8 @@ const Map<String, String> i18nEn = {
   '虚假广告': 'Misleading ad',
   '为什么会看到这条推广': 'Why am I seeing this?',
   '关于推广': 'About sponsored posts',
-  '带「推广」标记的内容是平台投放的广告，按固定频率出现在信息流里，不代表你关注的人发布。选择「不感兴趣」后，这条推广不会再出现。': 'Posts marked "Sponsored" are ads placed by the platform at a fixed rate in your feed. They aren\'t posted by people you follow. Choose "Not interested" and this ad won\'t show again.',
+  '带「推广」标记的内容是平台投放的广告，按固定频率出现在信息流里，不代表你关注的人发布。选择「不感兴趣」后，这条推广不会再出现。':
+      'Posts marked "Sponsored" are ads placed by the platform at a fixed rate in your feed. They aren\'t posted by people you follow. Choose "Not interested" and this ad won\'t show again.',
   '已减少这类推广': 'You\'ll see this ad less',
   '了解详情': 'Learn more',
   '不感兴趣': 'Not interested',
@@ -1255,7 +1378,8 @@ const Map<String, String> i18nEn = {
   '正在录音…': 'Recording…',
   '更多功能': 'More',
   '说话时间太短': 'Too short to send',
-  '没有麦克风权限，请在系统设置里允许 VEXO 使用麦克风': 'Microphone access is off. Allow VEXO to use the microphone in Settings.',
+  '没有麦克风权限，请在系统设置里允许 VEXO 使用麦克风':
+      'Microphone access is off. Allow VEXO to use the microphone in Settings.',
   '没有找到麦克风': 'No microphone found',
   '无法开始录音': 'Couldn\'t start recording',
   '语音暂时无法播放': 'Can\'t play this voice message right now',
@@ -1277,7 +1401,8 @@ const Map<String, String> i18nEn = {
   '例如：上海市徐汇区 西岸美术馆': 'e.g. West Bund Art Museum, Shanghai',
   '例如：下次线下活动想去哪？': 'e.g. Where should our next meetup be?',
   '例如：前端, UI 设计, 文案': 'e.g. Frontend, UI design, Copywriting',
-  '例如：吉他入门、Python 爬虫、雅思口语': 'e.g. Guitar basics, Python scraping, IELTS speaking',
+  '例如：吉他入门、Python 爬虫、雅思口语':
+      'e.g. Guitar basics, Python scraping, IELTS speaking',
   '例如：周末摄影漫步': 'e.g. Weekend photo walk',
   '例如：想学剪辑、想找人练英语口语': 'e.g. Learn video editing, practice spoken English',
   '例如：我会前端开发，每周能投入 5 小时': 'e.g. I do frontend and can give 5 hours a week',
@@ -1288,7 +1413,8 @@ const Map<String, String> i18nEn = {
   '共创项目': 'Projects',
   '分类': 'Category',
   '加入申请': 'Join requests',
-  '加入项目后可以查看任务、公告和共享资料。': 'Join the project to see tasks, announcements and shared files.',
+  '加入项目后可以查看任务、公告和共享资料。':
+      'Join the project to see tasks, announcements and shared files.',
   '单选': 'Single choice',
   '多选': 'Multiple choice',
   '发布公告': 'Post announcement',
@@ -1308,7 +1434,8 @@ const Map<String, String> i18nEn = {
   '名额已满': 'Full',
   '咨询': 'Ask',
   '地点': 'Place',
-  '完成后项目会进入成果展示，不能再修改任务和成员。': 'Once completed, the project moves to the showcase and tasks and members are locked.',
+  '完成后项目会进入成果展示，不能再修改任务和成员。':
+      'Once completed, the project moves to the showcase and tasks and members are locked.',
   '完成项目': 'Complete project',
   '完成项目并展示成果': 'Complete and showcase results',
   '审核中': 'Pending',
@@ -1355,7 +1482,8 @@ const Map<String, String> i18nEn = {
   '搜索技能，例如 吉他、Python': 'Search skills, e.g. guitar, Python',
   '搜索项目、技能': 'Search projects or skills',
   '文件已被删除': 'File was deleted',
-  '文件支持 PDF、ZIP、TXT、Word、图片，仅项目成员可见。': 'PDF, ZIP, TXT, Word or images. Visible to members only.',
+  '文件支持 PDF、ZIP、TXT、Word、图片，仅项目成员可见。':
+      'PDF, ZIP, TXT, Word or images. Visible to members only.',
   '新任务，例如：完成首页设计稿': 'New task, e.g. Home page mockup',
   '无法分享': 'Can\'t share',
   '无法发起咨询': 'Couldn\'t start the chat',
@@ -1369,7 +1497,8 @@ const Map<String, String> i18nEn = {
   '标题（可选）': 'Title (optional)',
   '正在上传封面…': 'Uploading cover…',
   '正在打开…': 'Opening…',
-  '每人只能投一次，投票后可以看到实时结果。': 'One vote per person. Live results show after you vote.',
+  '每人只能投一次，投票后可以看到实时结果。':
+      'One vote per person. Live results show after you vote.',
   '没有匹配的技能交换': 'No matching skill exchanges',
   '没有匹配的项目': 'No matching projects',
   '活动': 'Event',
@@ -1389,7 +1518,8 @@ const Map<String, String> i18nEn = {
   '目标': 'Goal',
   '移除封面': 'Remove cover',
   '立即报名': 'Sign up now',
-  '简单介绍你自己和能做的事，发起人审核通过后你会加入项目群聊。': 'Briefly introduce yourself. Once approved, you\'ll join the project group chat.',
+  '简单介绍你自己和能做的事，发起人审核通过后你会加入项目群聊。':
+      'Briefly introduce yourself. Once approved, you\'ll join the project group chat.',
   '粘贴链接：GitHub、飞书、腾讯文档…': 'Paste a link: GitHub, Feishu, Tencent Docs…',
   '线上': 'Online',
   '线上活动': 'Online event',
@@ -1425,7 +1555,8 @@ const Map<String, String> i18nEn = {
   '进度': 'Progress',
   '进行中': 'Active',
   '进行中（停止招募）': 'Active (stop recruiting)',
-  '退出后会离开项目群聊，需要重新申请才能加入。': 'You\'ll leave the group chat and need to apply again to rejoin.',
+  '退出后会离开项目群聊，需要重新申请才能加入。':
+      'You\'ll leave the group chat and need to apply again to rejoin.',
   '退出这个项目？': 'Leave this project?',
   '退出项目': 'Leave project',
   '选项': 'Option',
@@ -1482,8 +1613,10 @@ const Map<String, String> i18nEn = {
   '只有任务创建人或负责人能删除': 'Only the task creator or owner can delete this',
   '只有发布人或负责人能删除': 'Only the poster or owner can delete this',
   '只有发起人能查看报名名单': 'Only the organizer can see sign-ups',
-  '只有官方账号或官方授权账号可以发起投票': 'Only official or authorized accounts can create polls',
-  '只有官方账号或官方授权账号可以发起活动': 'Only official or authorized accounts can create events',
+  '只有官方账号或官方授权账号可以发起投票':
+      'Only official or authorized accounts can create polls',
+  '只有官方账号或官方授权账号可以发起活动':
+      'Only official or authorized accounts can create events',
   '只有项目成员可以操作': 'Only project members can do this',
   '只有项目负责人可以操作': 'Only the project owner can do this',
   '只能使用自己上传的封面': 'Use a cover you uploaded',
@@ -1494,7 +1627,8 @@ const Map<String, String> i18nEn = {
   '对方不是项目成员': 'This person isn\'t a member',
   '封面需是已上传的图片': 'Cover must be an uploaded image',
   '成果介绍请填 1–1000 字': 'Summary must be 1–1000 characters',
-  '成果链接需以 http:// 或 https:// 开头': 'Result links must start with http:// or https://',
+  '成果链接需以 http:// 或 https:// 开头':
+      'Result links must start with http:// or https://',
   '技能交换不存在': 'Skill exchange not found',
   '报名人数已满': 'This event is full',
   '标题最多 60 字': 'Title can be up to 60 characters',
@@ -1505,12 +1639,14 @@ const Map<String, String> i18nEn = {
   '活动开始时间必须是未来的时间': 'Start time must be in the future',
   '申请留言最多 200 字': 'Message can be up to 200 characters',
   '类型不正确': 'Invalid type',
-  '线上链接需以 http:// 或 https:// 开头': 'Online link must start with http:// or https://',
+  '线上链接需以 http:// 或 https:// 开头':
+      'Online link must start with http:// or https://',
   '补充说明最多 500 字': 'Notes can be up to 500 characters',
   '请填写 1–60 字的活动标题': 'Event title must be 1–60 characters',
   '请填写活动地点，或选择线上活动': 'Enter a place, or choose online',
   '请选择一个分类': 'Choose a category',
-  '负责人不能退出项目，可以结束或取消项目': 'Owners can\'t leave. Complete or cancel the project instead',
+  '负责人不能退出项目，可以结束或取消项目':
+      'Owners can\'t leave. Complete or cancel the project instead',
   '这是你自己发布的技能交换': 'This is your own post',
   '这条动态已经有活动了': 'This post already has an event',
   '这条技能交换不存在': 'Skill exchange not found',
@@ -1528,7 +1664,8 @@ const Map<String, String> i18nEn = {
   '翻译': 'Translate',
   '隐藏翻译': 'Hide translation',
   '翻译加密消息': 'Translate encrypted message',
-  '这是端到端加密的私聊。翻译时，只会把这一条消息的文字发送给 AI 服务（智谱）处理，用完即弃，服务器不保存。': 'This is an end-to-end encrypted chat. Translating sends only this message\'s text to the AI service (Zhipu) for processing; it isn\'t stored.',
+  '这是端到端加密的私聊。翻译时，只会把这一条消息的文字发送给 AI 服务（智谱）处理，用完即弃，服务器不保存。':
+      'This is an end-to-end encrypted chat. Translating sends only this message\'s text to the AI service (Zhipu) for processing; it isn\'t stored.',
   '翻译，以后不再提示': 'Translate, don\'t ask again',
   '没有可以翻译的文字': 'Nothing to translate',
   '翻译暂时不可用，请稍后再试': 'Translation is unavailable right now. Try again later.',
@@ -1536,9 +1673,11 @@ const Map<String, String> i18nEn = {
   '翻译失败': 'Translation failed',
   'AI 帮你匹配': 'AI match',
   '找找看': 'Find matches',
-  '根据你发布的技能交换，找「会你想学的、又想学你会的」人': 'Based on your post, finds people who teach what you want and want what you teach',
+  '根据你发布的技能交换，找「会你想学的、又想学你会的」人':
+      'Based on your post, finds people who teach what you want and want what you teach',
   '正在为你匹配…': 'Finding matches…',
-  '先发布一条你的技能交换（会什么、想学什么），AI 才能帮你找到合适的人。': 'Post your own skill exchange (what you can teach and want to learn) first, then AI can find matches.',
+  '先发布一条你的技能交换（会什么、想学什么），AI 才能帮你找到合适的人。':
+      'Post your own skill exchange (what you can teach and want to learn) first, then AI can find matches.',
   '暂时没有找到合适的人，过几天再来看看': 'No good matches yet. Check back in a few days.',
   'AI 暂时不可用，已按关键词为你匹配': 'AI is unavailable; matched by keywords instead',
   '互相匹配': 'Mutual match',
@@ -1571,23 +1710,36 @@ const Map<String, String> i18nEn = {
   '打开项目工作台': 'Open project workspace',
   '项目详情 ›': 'Project details ›',
   '只有项目成员可以查看工作台': 'Only project members can see the workspace',
-  '任务、公告和共享资料在项目群聊里：打开「项目群聊」，点右上角的「工作台」。': 'Tasks, notices and files live in the project chat: open Project chat and tap Workspace at the top right.',
-  '加入项目后可以在项目群聊里查看任务、公告和共享资料。': 'After joining, you can see tasks, notices and files in the project chat.',
+  '任务、公告和共享资料在项目群聊里：打开「项目群聊」，点右上角的「工作台」。':
+      'Tasks, notices and files live in the project chat: open Project chat and tap Workspace at the top right.',
+  '加入项目后可以在项目群聊里查看任务、公告和共享资料。':
+      'After joining, you can see tasks, notices and files in the project chat.',
   '项目成员的加入和移出在共创项目页管理。': 'Members join and leave from the project page.',
   '下拉刷新': 'Pull to refresh',
   '松开刷新': 'Release to refresh',
   '正在刷新…': 'Refreshing…',
   '已刷新': 'Updated',
-  '发起人不能退出项目，可以结束或取消项目': 'The organizer can\'t leave. Complete or cancel the project instead',
+  '发起人不能退出项目，可以结束或取消项目':
+      'The organizer can\'t leave. Complete or cancel the project instead',
   '不能移出发起人': 'The organizer can\'t be removed',
   '发起人不需要设为负责人': 'The organizer doesn\'t need to be a lead',
-  '项目群聊只能通过共创页申请加入': 'People join project chats by applying on the project page',
+  '项目群聊只能通过共创页申请加入':
+      'People join project chats by applying on the project page',
   '项目群聊人数已达招募人数': 'The project chat has reached the headcount',
-  '项目群聊的群主是项目发起人，不能转让': 'The project chat owner is the organizer and can\'t be transferred',
+  '项目群聊的群主是项目发起人，不能转让':
+      'The project chat owner is the organizer and can\'t be transferred',
   'AI 翻译': 'AI translation',
   '翻译中…': 'Translating…',
-  '回答由 AI 根据 VEXO 帮助资料生成，仅供参考；请不要在这里发送密码或验证码。': 'Answers are generated by AI from VEXO help pages and may be imperfect. Don\'t share passwords or codes here.',
+  '回答由 AI 根据 VEXO 帮助资料生成，仅供参考；请不要在这里发送密码或验证码。':
+      'Answers are generated by AI from VEXO help pages and may be imperfect. Don\'t share passwords or codes here.',
   '有问题问我：会员、隐私、共创…': 'Ask me about VIP, privacy, projects…',
-  '你好！我是 VEXO 助手，可以回答使用上的问题：账号、聊天、共创、会员等等。': 'Hi! I\'m the VEXO Assistant. Ask me about accounts, chats, projects, VIP and more.',
+  '你好！我是 VEXO 助手，可以回答使用上的问题：账号、聊天、共创、会员等等。':
+      'Hi! I\'m the VEXO Assistant. Ask me about accounts, chats, projects, VIP and more.',
   'AI 暂时不可用，以下是最相关的帮助资料': 'AI is busy — here is the closest help article',
+  '关键词匹配': 'keyword match',
+  '不想看': 'Not interested',
+  'VIP 额度': 'VIP quota',
+  '转发了你的帖子': 'reposted your post',
+  '收藏了你的帖子': 'saved your post',
+  '新通知': 'New notification',
 };
