@@ -40,7 +40,7 @@ class CommentTile extends StatelessWidget {
               ),
               if (depth >= 2 && comment.replyName.isNotEmpty)
                 Text(
-                  '回复 @${comment.replyName}',
+                  trf('回复 @{0}', [comment.replyName]),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               MarkdownText(comment.text,
@@ -56,7 +56,7 @@ class CommentTile extends StatelessWidget {
                     TextButton(
                       onPressed: () => controller.like(comment),
                       child: Text(
-                        '赞 ${comment.likeCount}',
+                        trf('赞 {0}', [comment.likeCount]),
                         style: TextStyle(
                           color: comment.liked
                               ? Theme.of(context).colorScheme.primary
