@@ -651,7 +651,7 @@ class _ChatDetailViewState extends ConsumerState<ChatDetailView> {
             ),
             if (_replyTo != null)
               _FactBar(
-                text: '回复：${messageSummary(_replyTo)}',
+                text: trf('回复：{0}', [messageSummary(_replyTo)]),
                 onClose: () => setState(() => _replyTo = null),
               ),
             if (_sendError != null) _FactBar(text: _sendError!),
@@ -922,7 +922,7 @@ class _MessageBubble extends StatelessWidget {
       MessageKind.audio => _MediaPlaceholder(
         icon: Icons.mic,
         label: m.media != null && m.media!.duration > 0
-            ? '语音 ${m.media!.duration}秒'
+            ? trf('语音 {0}秒', [m.media!.duration])
             : '[语音]',
         color: color,
       ),
