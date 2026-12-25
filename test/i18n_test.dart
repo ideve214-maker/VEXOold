@@ -13,4 +13,12 @@ void main() {
     expect(tr('3分钟前'), '3 min ago');
     expect(tr('这是一段用户写的话'), '这是一段用户写的话');
   });
+  test('带插值模板：参数含中文也翻界面部分', () {
+    i18nEnglish = true;
+    expect(trf('订单 {0}', [42]), 'Order 42');
+    expect(trf('举报 {0}', ['小明']), 'Report 小明');
+    expect(trf('{0}人报名{1}', [3, ' / cap 10']), '3 signed up / cap 10');
+    i18nEnglish = false;
+    expect(trf('订单 {0}', [42]), '订单 42');
+  });
 }
