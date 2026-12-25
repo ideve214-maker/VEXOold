@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../core/i18n/i18n.dart';
 import '../../chat/data/chat_dto.dart'
     show chatBool, chatIdString, chatIntOrNull, chatStrOrNull;
 
@@ -99,10 +100,10 @@ class AppNotification {
   String get displayTitle {
     const act = {'repost': '转发了你的帖子', 'save': '收藏了你的帖子', 'favorite': '收藏了你的帖子'};
     final verb = act[kind];
-    if (verb != null && actorName.isNotEmpty) return '$actorName $verb';
+    if (verb != null && actorName.isNotEmpty) return '$actorName ${tr(verb)}';
     if (title.isNotEmpty) return title;
-    if (verb != null) return '有人$verb';
-    return body.isNotEmpty ? body : '新通知';
+    if (verb != null) return trf('有人{0}', [tr(verb)]);
+    return body.isNotEmpty ? body : tr('新通知');
   }
 
   String get displayBody => title.isNotEmpty ? body : '';
