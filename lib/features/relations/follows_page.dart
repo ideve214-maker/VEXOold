@@ -61,8 +61,8 @@ class _FollowsPageState extends ConsumerState<FollowsPage> {
                   children: [
                     SegmentBar(
                       labels: [
-                        '关注 ${relations.following.length}',
-                        '粉丝 ${relations.followers.length}',
+                        trf('关注 {0}', [relations.following.length]),
+                        trf('粉丝 {0}', [relations.followers.length]),
                       ],
                       selected: _tab,
                       onChanged: (i) => setState(() => _tab = i),
