@@ -41,7 +41,7 @@ class _CommentComposerState extends State<CommentComposer> {
                   children: [
                     Expanded(
                       child: Text(
-                        '回复 @${c.replyTo!.authorName}',
+                        trf('回复 @{0}', [c.replyTo!.authorName]),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
