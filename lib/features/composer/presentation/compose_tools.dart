@@ -187,7 +187,7 @@ class ComposeTools extends ConsumerWidget {
               TextField(controller: question, maxLength: 200, decoration: InputDecoration(labelText: tr('投票问题'))),
               for (var i = 0; i < options.length; i++)
                 Row(children: [
-                  Expanded(child: TextField(controller: options[i], maxLength: 80, decoration: InputDecoration(labelText: '选项 ${i + 1}'))),
+                  Expanded(child: TextField(controller: options[i], maxLength: 80, decoration: InputDecoration(labelText: trf('选项 {0}', [i + 1])))),
                   if (options.length > 2)
                     IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => options.removeAt(i).dispose())),
                 ]),
@@ -420,7 +420,7 @@ class ComposeTools extends ConsumerWidget {
                 onPressed: controller.busy ? null : () => _location(context),
               ),
               ActionChip(
-                label: Text('标记好友 ${controller.draft.tags.length}'),
+                label: Text(trf('标记好友 {0}', [controller.draft.tags.length])),
                 onPressed:
                     controller.busy || controller.binding.tagPeople == null
                     ? null
@@ -446,7 +446,7 @@ class ComposeTools extends ConsumerWidget {
               leading: const Icon(Icons.poll_outlined),
               title: Text('${controller.draft.poll!['question']}'),
               subtitle: Text(
-                  '${(controller.draft.poll!['options'] as List).length} 个选项 · ${controller.draft.poll!['allowMultiple'] == true ? '多选' : '单选'}'),
+                  trf('{0} 个选项 · {1}', [(controller.draft.poll!['options'] as List).length, controller.draft.poll!['allowMultiple'] == true ? tr('多选') : tr('单选')])),
               trailing: IconButton(
                 tooltip: tr('移除'),
                 icon: const Icon(Icons.close),
@@ -471,7 +471,7 @@ class ComposeTools extends ConsumerWidget {
             onPressed: controller.busy ? null : () => _pick(context),
             icon: const Icon(Icons.photo_library_outlined),
             label: Text(
-              '照片 / 视频 ${controller.draft.attachments.length}/${controller.maxAttachments}',
+              trf('照片 / 视频 {0}/{1}', [controller.draft.attachments.length, controller.maxAttachments]),
             ),
           ),
         for (var i = 0; i < controller.draft.attachments.length; i++)
