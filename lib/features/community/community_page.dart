@@ -156,8 +156,8 @@ class _CommunityPageState extends ConsumerState<CommunityPage> {
                     ),
                     SegmentBar(
                       labels: [
-                        '发现 ${controller.discoverCommunities.length}',
-                        '已加入 ${controller.joinedCommunities.length}',
+                        trf('发现 {0}', [controller.discoverCommunities.length]),
+                        trf('已加入 {0}', [controller.joinedCommunities.length]),
                       ],
                       selected: _tab,
                       onChanged: (i) => setState(() => _tab = i),
