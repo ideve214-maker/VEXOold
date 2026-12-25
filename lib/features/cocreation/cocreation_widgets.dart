@@ -4,6 +4,7 @@ import '../../core/theme/vexo_theme.dart';
 import '../feed/data/post_dto.dart';
 import '../profile/profile_widgets.dart';
 import 'data/cocreation_dto.dart';
+import '../../core/i18n/i18n.dart';
 
 /// 阶段4 共创页面共享组件。深色、文案只写事实、最小点击 48dp。
 
@@ -190,7 +191,7 @@ class ProjectCard extends StatelessWidget {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  FactChip(label: '成员 ${p.memberCount}/${p.capacity}'),
+                  FactChip(label: trf('成员 {0}/{1}', [p.memberCount, p.capacity])),
                   if (p.isOwner) const FactChip(label: '我发起的'),
                   if (p.myStatus == ProjectMyStatus.requested)
                     const FactChip(label: '已申请'),
@@ -208,7 +209,7 @@ class ProjectCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '任务 ${p.progress.done}/${p.progress.total}',
+                  trf('任务 {0}/{1}', [p.progress.done, p.progress.total]),
                   style: const TextStyle(
                     fontSize: 12,
                     color: VexoColors.tertiary,
