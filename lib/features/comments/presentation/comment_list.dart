@@ -82,7 +82,7 @@ class CommentList extends StatelessWidget {
                           child: TextButton(
                             onPressed: () => controller.toggle(root.id),
                             child: Text(
-                              open ? '收起回复' : '展开 ${replies.length - 3} 条回复',
+                              open ? '收起回复' : trf('展开 {0} 条回复', [replies.length - 3]),
                             ),
                           ),
                         ),
