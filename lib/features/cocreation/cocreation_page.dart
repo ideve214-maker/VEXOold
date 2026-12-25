@@ -87,8 +87,8 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
       text = '暂时没有匹配的技能交换。';
     } else {
       text =
-          '为你找到 ${match.items.length} 条匹配'
-          '${match.isRuleFallback ? '（关键词匹配）' : ''}：'
+          '${trf('为你找到 {0} 条匹配', [match.items.length])}'
+          '${match.isRuleFallback ? tr('（关键词匹配）') : ''}：'
           '${match.items.map((i) => i.post.offers).where((o) => o.isNotEmpty).take(3).join('、')}';
     }
     return Padding(
@@ -140,8 +140,8 @@ class _CocreationPageState extends ConsumerState<CocreationPage> {
                   children: [
                     SegmentBar(
                       labels: [
-                        '技能交换 ${controller.exchangePosts.length}',
-                        '共创项目 ${controller.projects.length}',
+                        trf('技能交换 {0}', [controller.exchangePosts.length]),
+                        trf('共创项目 {0}', [controller.projects.length]),
                       ],
                       selected: _tab,
                       onChanged: (i) => setState(() => _tab = i),
