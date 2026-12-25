@@ -174,7 +174,7 @@ class CommunityRow extends StatelessWidget {
                           ),
                         ),
                       Text(
-                        '${formatCount(c.memberCount)} 名成员',
+                        trf('{0} 名成员', [formatCount(c.memberCount)]),
                         style: const TextStyle(
                           fontSize: 12,
                           color: VexoColors.tertiary,
