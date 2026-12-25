@@ -131,7 +131,7 @@ class MediaRepository {
     final uri = v.startsWith('https://') || v.startsWith('http://')
         ? Uri.parse(v)
         : Uri.parse('$cdOrigin${v.startsWith('/') ? v : '/$v'}');
-    if ((uri.scheme != 'https' && uri.scheme != 'http') ||
+    if (uri.scheme != 'https' ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
         uri.queryParameters.keys.any(
