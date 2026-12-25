@@ -60,8 +60,8 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
                   children: [
                     SegmentBar(
                       labels: [
-                        '好友 ${relations.friends.length}',
-                        '申请 $requestCount',
+                        trf('好友 {0}', [relations.friends.length]),
+                        trf('申请 {0}', [requestCount]),
                       ],
                       selected: _tab,
                       onChanged: (i) => setState(() => _tab = i),
@@ -91,7 +91,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage> {
     final mutual = entry.mutualFriends;
     return UserRow(
       author: author,
-      subtitle: mutual != null && mutual > 0 ? '共同好友 $mutual' : null,
+      subtitle: mutual != null && mutual > 0 ? trf('共同好友 {0}', [mutual]) : null,
       trailing: trailing,
       onTap: () => context.push('/user/${entry.userId}'),
     );
