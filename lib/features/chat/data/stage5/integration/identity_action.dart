@@ -119,8 +119,8 @@ class _IdentityReviewState extends State<IdentityReview> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        Text('账号  ${e.peerId}\n设备  ${e.deviceId}'),
-                        if (_number != null) Text('安全号码\n$_number'),
+                        Text(trf('账号  {0}\n设备  {1}', [e.peerId, e.deviceId])),
+                        if (_number != null) Text(trf('安全号码\n{0}', [_number])),
                         if (_error != null) Text(_error!),
                         Wrap(
                           children: [
