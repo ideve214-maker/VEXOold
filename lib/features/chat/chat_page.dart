@@ -169,7 +169,7 @@ class _ConversationList extends StatelessWidget {
             ListTile(
               minTileHeight: VexoMetrics.tap,
               title: Text(
-                '已隐藏会话 ${hidden.length}',
+                trf('已隐藏会话 {0}', [hidden.length]),
                 style: const TextStyle(color: VexoColors.secondary),
               ),
               trailing: Icon(
@@ -248,7 +248,7 @@ class _ConversationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final conv = conversation;
     final summary = conv.hasDraft
-        ? '[草稿] ${messageSummary(conv.lastMessage)}'
+        ? trf('[草稿] {0}', [messageSummary(conv.lastMessage)])
         : messageSummary(conv.lastMessage);
     return Material(
       color: selected
