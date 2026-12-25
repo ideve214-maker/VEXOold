@@ -1,7 +1,7 @@
 name: client
 description: VEXO native stage 1
 publish_to: none
-version: 2.1.8+1
+version: 2.1.8+20108
 environment:
   sdk: '>=3.9.0 <4.0.0'
   flutter: '>=3.35.0'
