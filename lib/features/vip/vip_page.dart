@@ -244,8 +244,10 @@ class _StatusCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                '到期 ${formatChatTime(me!.until)}'
-                '${me!.daysLeft != null ? ' · 剩余 ${me!.daysLeft} 天' : ''}',
+                trf('到期 {0}', [formatChatTime(me!.until)]) +
+                    (me!.daysLeft != null
+                        ? trf(' · 剩余 {0} 天', [me!.daysLeft])
+                        : ''),
                 style: const TextStyle(color: VexoColors.secondary),
               ),
             ),
@@ -253,7 +255,7 @@ class _StatusCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                '已于 ${formatChatTime(me!.expiredAt)} 到期',
+                trf('已于 {0} 到期', [formatChatTime(me!.expiredAt)]),
                 style: const TextStyle(color: VexoColors.secondary),
               ),
             ),
@@ -332,7 +334,7 @@ class _OrderTileState extends State<_OrderTile> {
             children: [
               Expanded(
                 child: Text(
-                  order.code.isEmpty ? '订单 ${order.id}' : order.code,
+                  order.code.isEmpty ? trf('订单 {0}', [order.id]) : order.code,
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -400,7 +402,7 @@ class _OrderTileState extends State<_OrderTile> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '拒绝原因：${order.rejectReason}',
+                trf('拒绝原因：{0}', [order.rejectReason]),
                 style: const TextStyle(color: VexoColors.danger, fontSize: 13),
               ),
             ),
