@@ -156,9 +156,9 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
         _head(p),
         _actions(p),
         ..._requests(controller, p),
-        _title('任务 ${p.progress.done}/${p.progress.total}'),
+        _title(trf('任务 {0}/{1}', [p.progress.done, p.progress.total])),
         ..._tasks(controller, p),
-        _title('成员 ${p.memberCount}/${p.capacity}'),
+        _title(trf('成员 {0}/{1}', [p.memberCount, p.capacity])),
         ..._members(controller, p),
         ..._records(controller, p),
       ],
@@ -177,7 +177,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
             _head(p),
             _actions(p),
             ..._requests(controller, p),
-            _title('任务 ${p.progress.done}/${p.progress.total}'),
+            _title(trf('任务 {0}/{1}', [p.progress.done, p.progress.total])),
             ..._tasks(controller, p),
           ],
         ),
@@ -189,7 +189,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
           key: PageStorageKey('project-side-${p.id}'),
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            _title('成员 ${p.memberCount}/${p.capacity}'),
+            _title(trf('成员 {0}/{1}', [p.memberCount, p.capacity])),
             ..._members(controller, p),
             ..._records(controller, p),
           ],
@@ -237,7 +237,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
           spacing: 6,
           runSpacing: 6,
           children: [
-            FactChip(label: '成员 ${p.memberCount}/${p.capacity}'),
+            FactChip(label: trf('成员 {0}/{1}', [p.memberCount, p.capacity])),
             if (p.isOwner) const FactChip(label: '我发起的'),
             if (p.myStatus == ProjectMyStatus.requested)
               const FactChip(label: '已申请'),
@@ -318,7 +318,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
   List<Widget> _requests(CocreationController controller, ProjectDto p) {
     if (!p.canReviewRequests || p.requests.isEmpty) return const [];
     return [
-      _title('待审核申请 ${p.requests.length}'),
+      _title(trf('待审核申请 {0}', [p.requests.length])),
       for (final request in p.requests)
         UserRow(
           key: ValueKey('project-request-${request.userId}'),
@@ -401,7 +401,7 @@ class _ProjectDetailPageState extends ConsumerState<ProjectDetailPage> {
           ),
           subtitle: task.assignee == null
               ? null
-              : Text('负责人 ${task.assignee!.displayLabel}'),
+              : Text(trf('负责人 {0}', [task.assignee!.displayLabel])),
           trailing: p.canDeleteTask(task, controller.accountId)
               ? IconButton(
                   tooltip: tr('删除任务'),
