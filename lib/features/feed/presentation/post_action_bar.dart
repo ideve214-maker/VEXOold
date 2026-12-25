@@ -153,7 +153,7 @@ class PostActionBar extends StatelessWidget {
                   Flexible(
                     child: Text(
                       count >= 10000
-                          ? '${(count / 10000).toStringAsFixed(1)}万'
+                          ? trf('{0}万', [(count / 10000).toStringAsFixed(1)])
                           : count.toString(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
