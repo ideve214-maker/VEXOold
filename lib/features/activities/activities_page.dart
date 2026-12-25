@@ -73,7 +73,7 @@ class ActivityTile extends StatelessWidget {
           activityStateLabel(a.state),
           if (a.startsAt != null) formatChatTime(a.startsAt),
           a.online ? '线上' : (a.place.isNotEmpty ? a.place : ''),
-          '${a.count}人报名${a.cap != null ? ' / ${a.cap}' : ''}',
+          trf('{0}人报名{1}', [a.count, a.cap != null ? ' / ${a.cap}' : '']),
           if (a.joined) '已报名',
           if (a.full && !a.joined) '已满员',
         ].where((s) => s.isNotEmpty).join(' · '),
@@ -137,16 +137,16 @@ class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
                       [
                         activityStateLabel(a.state),
                         if (a.startsAt != null)
-                          '开始 ${formatChatTime(a.startsAt)}',
-                        if (a.endsAt != null) '结束 ${formatChatTime(a.endsAt)}',
+                          trf('开始 {0}', [formatChatTime(a.startsAt)]),
+                        if (a.endsAt != null) trf('结束 {0}', [formatChatTime(a.endsAt)]),
                         a.online ? '线上' : (a.place.isNotEmpty ? a.place : ''),
                       ].where((s) => s.isNotEmpty).join(' · '),
                       style: const TextStyle(color: VexoColors.secondary),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '${a.count}人报名${a.cap != null ? ' / 上限 ${a.cap}' : ''}'
-                      '${a.full ? ' · 已满员' : ''}',
+                      trf('{0}人报名{1}', [a.count, a.cap != null ? trf(' / 上限 {0}', [a.cap]) : '']) +
+                          (a.full ? ' · ${tr('已满员')}' : ''),
                       style: const TextStyle(color: VexoColors.secondary),
                     ),
                     if (a.description.isNotEmpty) ...[
@@ -189,7 +189,7 @@ class _ActivityDetailPageState extends ConsumerState<ActivityDetailPage> {
                     if (a.mine && signups != null) ...[
                       const SizedBox(height: 20),
                       Text(
-                        '报名名单 ${signups.length}',
+                        trf('报名名单 {0}', [signups.length]),
                         style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w700,
@@ -245,11 +245,11 @@ class PollPage extends ConsumerWidget {
                     Text(
                       [
                         poll.allowMultiple ? '多选' : '单选',
-                        '${poll.totalVotes}票',
+                        trf('{0}票', [poll.totalVotes]),
                         if (poll.voted) '已投票',
                         if (poll.isExpiredAt(nowMs)) '已截止',
                         if (poll.closesAt != null)
-                          '截止 ${formatChatTime(poll.closesAt)}',
+                          trf('截止 {0}', [formatChatTime(poll.closesAt)]),
                       ].join(' · '),
                       style: const TextStyle(color: VexoColors.secondary),
                     ),
@@ -354,7 +354,7 @@ class _PollOptionTile extends StatelessWidget {
                     const Icon(Icons.check, size: 18, color: VexoColors.accent),
                   if (showResult && votes != null)
                     Text(
-                      '$votes票',
+                      trf('{0}票', [votes]),
                       style: const TextStyle(color: VexoColors.secondary),
                     ),
                 ],
