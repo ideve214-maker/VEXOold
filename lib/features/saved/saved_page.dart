@@ -71,8 +71,8 @@ class _SavedPageState extends ConsumerState<SavedPage> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Text(
             limit == null
-                ? '共 ${saved.count} 条'
-                : '共 ${saved.count} / $limit 条${saved.plan == 'vip' ? ' · VIP 额度' : ''}',
+                ? trf('共 {0} 条', [saved.count])
+                : trf('共 {0} / {1} 条{2}', [saved.count, limit, saved.plan == 'vip' ? tr(' · VIP 额度') : '']),
             style: const TextStyle(fontSize: 13, color: VexoColors.secondary),
           ),
         ),
