@@ -116,7 +116,7 @@ class _EntryRow extends StatelessWidget {
       children: [
         _Entry(
           icon: Icons.people_outline,
-          label: pendingRequests > 0 ? '好友 · $pendingRequests' : '好友',
+          label: pendingRequests > 0 ? trf('好友 · {0}', [pendingRequests]) : '好友',
           onTap: () => context.push('/me/friends'),
         ),
         _Entry(
