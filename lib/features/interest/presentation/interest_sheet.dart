@@ -50,7 +50,7 @@ class _InterestSheetState extends State<InterestSheet> {
                   .map(
                     (e) => ChoiceChip(
                       label: Text(
-                        '${e.value}${_dislike.contains(e.key) ? " · 不想看" : ""}',
+                        '${tr(e.value)}${_dislike.contains(e.key) ? ' · ${tr('不想看')}' : ''}',
                       ),
                       selected:
                           _like.contains(e.key) || _dislike.contains(e.key),
@@ -141,7 +141,7 @@ Future<void> showNotInterested(
                 binding.onInterestHidden != null)
               ListTile(
                 title: Text(
-                  '少推「${interestCategories[category] ?? category}」类内容',
+                  trf('少推「{0}」类内容', [interestCategories[category] ?? category]),
                 ),
                 onTap: () => Navigator.pop(ctx, InterestReason.category),
               ),
@@ -149,7 +149,7 @@ Future<void> showNotInterested(
                 post.source.toString().isNotEmpty &&
                 binding.onInterestHidden != null)
               ListTile(
-                title: Text('不看${post.sourceLabel ?? post.source}的帖子'),
+                title: Text(trf('不看{0}的帖子', [post.sourceLabel ?? post.source])),
                 onTap: () => Navigator.pop(ctx, InterestReason.source),
               ),
           ],
