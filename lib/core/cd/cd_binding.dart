@@ -7,6 +7,7 @@ import '../../features/feed/state/post_entities.dart';
 import '../media/media_repository.dart';
 import 'cd_api.dart';
 import 'cd_real_binding.dart';
+import '../../core/i18n/i18n.dart';
 
 /// Presentation-only placement descriptor, NOT a second post DTO or feed
 /// state. The A/B mix result maps to these keys without re-mixing in C/D.
@@ -172,14 +173,14 @@ String timeLabel(Object? value) {
   if (d == null) return '';
   final now = DateTime.now(), diff = now.difference(d);
   if (diff.inSeconds < 60) return '刚刚';
-  if (diff.inMinutes < 60) return '${diff.inMinutes} 分钟前';
+  if (diff.inMinutes < 60) return trf('{0} 分钟前', [diff.inMinutes]);
   String z(int n) => n.toString().padLeft(2, '0');
   final hm = '${z(d.hour)}:${z(d.minute)}';
-  if (DateUtilsLike.same(now, d)) return '今天 $hm';
+  if (DateUtilsLike.same(now, d)) return trf('今天 {0}', [hm]);
   if (DateUtilsLike.same(now.subtract(const Duration(days: 1)), d)) {
-    return '昨天 $hm';
+    return trf('昨天 {0}', [hm]);
   }
-  return '${d.year == now.year ? "" : "${d.year}年"}${d.month}月${d.day}日 $hm';
+  return trf('{0}{1}月{2}日 {3}', [d.year == now.year ? "" : trf('{0}年', [d.year]), d.month, d.day, hm]);
 }
 
 class DateUtilsLike {
