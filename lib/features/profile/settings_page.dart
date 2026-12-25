@@ -11,6 +11,8 @@ import '../../core/theme/vexo_theme.dart';
 import '../auth/session.dart';
 import '../profile/profile_widgets.dart';
 import '../relations/state/relations_controller.dart';
+import '../chat/data/e2ee_engine.dart';
+import '../safety/data/export_decrypt.dart';
 import '../safety/data/safety_dto.dart';
 import '../safety/state/safety_controller.dart';
 import '../settings/data/settings_dto.dart';
@@ -608,6 +610,12 @@ class _SafetySettingsPageState extends ConsumerState<SafetySettingsPage> {
       ).showSnackBar(SnackBar(content: Text(tr('导出失败'))));
       return;
     }
+    // 私聊密文本机解密后写入导出文件（照套壳版 e2eeDecryptExport）；
+    // 解不了的保留密文并标注，不阻断导出。
+    try {
+      await decryptExportOnClient(data, ref.read(e2eeEngineProvider));
+    } catch (_) {}
+    if (!mounted) return;
     final bytes = Uint8List.fromList(
       utf8.encode(const JsonEncoder.withIndent('  ').convert(data)),
     );
