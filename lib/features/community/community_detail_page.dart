@@ -51,7 +51,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
     final yes = await confirmAction(
       context,
       title: '退出社区',
-      body: '退出「${c.name}」后，频道消息不再显示。',
+      body: trf('退出「{0}」后，频道消息不再显示。', [c.name]),
       confirmLabel: '退出',
     );
     if (!yes || !mounted) return;
@@ -65,7 +65,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
     final yes = await confirmAction(
       context,
       title: '解散社区',
-      body: '解散「${c.name}」后，社区、频道与成员关系全部移除。',
+      body: trf('解散「{0}」后，社区、频道与成员关系全部移除。', [c.name]),
       confirmLabel: '解散',
     );
     if (!yes || !mounted) return;
@@ -135,10 +135,10 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
         _header(c),
         _actions(c),
         const Divider(height: 1),
-        _sectionTitle('频道 ${c.channels.length}'),
+        _sectionTitle(trf('频道 {0}', [c.channels.length])),
         ..._channelTiles(c),
         const Divider(height: 1),
-        _sectionTitle('成员 ${formatCount(c.memberCount)}'),
+        _sectionTitle(trf('成员 {0}', [formatCount(c.memberCount)])),
         ..._memberTiles(c),
       ],
     ),
@@ -155,7 +155,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
             _header(c),
             _actions(c),
             const Divider(height: 1),
-            _sectionTitle('频道 ${c.channels.length}'),
+            _sectionTitle(trf('频道 {0}', [c.channels.length])),
             ..._channelTiles(c),
           ],
         ),
@@ -166,7 +166,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
         child: ListView(
           key: PageStorageKey('community-members-${c.id}'),
           children: [
-            _sectionTitle('成员 ${formatCount(c.memberCount)}'),
+            _sectionTitle(trf('成员 {0}', [formatCount(c.memberCount)])),
             ..._memberTiles(c),
           ],
         ),
@@ -231,7 +231,7 @@ class _CommunityDetailPageState extends ConsumerState<CommunityDetailPage> {
                       ],
                     ),
                     Text(
-                      '${formatCount(c.memberCount)} 名成员',
+                      trf('{0} 名成员', [formatCount(c.memberCount)]),
                       style: const TextStyle(
                         fontSize: 13,
                         color: VexoColors.secondary,
