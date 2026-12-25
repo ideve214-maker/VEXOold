@@ -97,10 +97,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       children: [
         SegmentBar(
           labels: [
-            '全部 ${results.total}',
-            '用户 ${results.users.length}',
-            '帖子 ${results.posts.length}',
-            '社区 ${results.communities.length}',
+            trf('全部 {0}', [results.total]),
+            trf('用户 {0}', [results.users.length]),
+            trf('帖子 {0}', [results.posts.length]),
+            trf('社区 {0}', [results.communities.length]),
           ],
           selected: _tab,
           onChanged: (i) => setState(() => _tab = i),
