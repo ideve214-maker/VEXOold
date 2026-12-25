@@ -121,7 +121,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
     final yes = await confirmAction(
       context,
       title: '删除频道',
-      body: '删除「${channel.name}」后，频道消息全部移除。',
+      body: trf('删除「{0}」后，频道消息全部移除。', [channel.name]),
       confirmLabel: '删除',
     );
     if (!yes || !mounted) return;
@@ -148,7 +148,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
     final yes = await confirmAction(
       context,
       title: '移出成员',
-      body: '将「${member.user.displayLabel}」移出社区。',
+      body: trf('将「{0}」移出社区。', [member.user.displayLabel]),
       confirmLabel: '移出',
     );
     if (!yes || !mounted) return;
@@ -305,7 +305,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
         ? '已撤销'
         : invite.exhausted
         ? '已用完'
-        : '已用 ${invite.uses}${invite.maxUses == null ? '' : '/${invite.maxUses}'} 次';
+        : trf('已用 {0}{1} 次', [invite.uses, invite.maxUses == null ? '' : '/${invite.maxUses}']);
     return ListTile(
       key: ValueKey('invite-${invite.id}'),
       minTileHeight: 56,
@@ -365,7 +365,7 @@ class _CommunityManagePageState extends ConsumerState<CommunityManagePage> {
                 for (final role in assignable)
                   PopupMenuItem(
                     value: role.name,
-                    child: Text('设为${role.label}'),
+                    child: Text(trf('设为{0}', [tr(role.label)])),
                   ),
                 if (canKick)
                   PopupMenuItem(value: 'kick', child: Text(tr('移出社区'))),
