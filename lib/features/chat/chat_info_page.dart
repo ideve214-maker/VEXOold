@@ -72,7 +72,7 @@ class _ChatInfoPageState extends ConsumerState<ChatInfoPage> {
                                 const SizedBox(height: 4),
                                 Text(
                                   conv.isGroup
-                                      ? '群聊 · ${conv.memberCount ?? conv.members.length}人'
+                                      ? trf('群聊 · {0}人', [conv.memberCount ?? conv.members.length])
                                       : '端到端加密私聊',
                                   style: const TextStyle(
                                     fontSize: 13,
@@ -81,7 +81,7 @@ class _ChatInfoPageState extends ConsumerState<ChatInfoPage> {
                                 ),
                                 if (conv.myNickname.isNotEmpty)
                                   Text(
-                                    '我的群昵称：${conv.myNickname}',
+                                    trf('我的群昵称：{0}', [conv.myNickname]),
                                     style: const TextStyle(
                                       fontSize: 13,
                                       color: VexoColors.secondary,
@@ -114,7 +114,7 @@ class _ChatInfoPageState extends ConsumerState<ChatInfoPage> {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                         child: Text(
-                          '成员 ${conv.memberCount ?? conv.members.length}',
+                          trf('成员 {0}', [conv.memberCount ?? conv.members.length]),
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
