@@ -61,7 +61,7 @@ class WeatherCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '今日天气 ${timeLabel(now["obsTime"])}',
+                      trf('今日天气 {0}', [timeLabel(now["obsTime"])]),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
